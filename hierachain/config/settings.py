@@ -91,7 +91,7 @@ class Settings:
 
     # Consensus settings
     # MainChain Inter-Organization Consensus Type
-    # Options: "proof_of_federation" (Consortium Alliance default), "proof_of_authority" (Single MainChain)
+    # Options: "proof_of_authority" or the legacy "proof_of_federation" selector.
     MAINCHAIN_CONSENSUS = os.getenv(
         "HRC_MAINCHAIN_CONSENSUS",
         os.getenv("HRC_CONSENSUS_TYPE", "proof_of_authority")
@@ -134,6 +134,7 @@ class Settings:
     API_KEY_REVOCATIONS_DB = os.getenv("HRC_API_KEY_REVOCATIONS_DB", "data/api_key_revocations.sqlite3")
     API_STATE_DB = os.getenv("HRC_API_STATE_DB", "").strip()
     CROSS_CHAIN_TRANSACTION_TTL_SECONDS = int(os.getenv("HRC_2PC_TTL_SECONDS", "86400"))
+    FEDERATION_CHANNEL = os.getenv("HRC_FEDERATION_CHANNEL", "").strip()
     
     # Validator Identity
     VALIDATOR_IDENTITY_PATH = os.getenv("HRC_VALIDATOR_IDENTITY", "validator_key.json")
@@ -305,6 +306,7 @@ class ProductionSettings(Settings):
     
     # === SECURITY: Authentication is mandatory in production ===
     AUTH_ENABLED = True
+    P2P_ENABLED = os.getenv("HRC_P2P_ENABLED", "false").lower() == "true"
     
     # === CORS: Restricted in production ===
     # Override with env var HRC_CORS_ORIGINS for specific domains
@@ -345,6 +347,17 @@ def get_settings() -> Settings:
         return TestingSettings()
     else:
         return DevelopmentSettings()
+
+
+def validate_ledger_runtime(configuration: Settings, consensus_type: str) -> None:
+    if consensus_type not in {"proof_of_authority", "proof_of_federation"}:
+        raise ValueError(f"Unsupported consensus type: {consensus_type!r}")
+    if configuration.env != "production":
+        return
+    if consensus_type == "proof_of_federation":
+        raise RuntimeError("Production ledger runtime requires proof_of_authority")
+    if configuration.ENABLE_ZK_PROOFS or configuration.ZK_PROOF_REQUIRED_FOR_MAINCHAIN:
+        raise RuntimeError("Production ZK proving and verification are unavailable")
 
 
 class _LazySettings:

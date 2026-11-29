@@ -32,6 +32,8 @@ HRC_DATABASE_URL=postgresql://hiera:hiera_password@postgres-node1:5432/hierachai
 
 # Security - Authentication (MANDATORY in production)
 HRC_AUTH_ENABLED=true
+HRC_P2P_ENABLED=false
+HRC_PRIVATE_COLLECTION_KEY=
 # Set HRC_API_KEYS_FILE to a mounted JSON secret before starting production.
 # Set HRC_VALIDATOR_IDENTITY to a persistent node identity JSON file.
 # Set HRC_BLOCK_TRUSTED_KEYS_FILE to an operator-approved JSON map of node IDs to public keys.
