@@ -164,24 +164,44 @@ def _verify_anchor_exists(
 def _persist_proof_anchor(
     mainchain: Any, storage: Any, subchain_id: str, state_root: str, proof_hash: str
 ) -> bool:
-    """Finalize the proof and read back every signed block from durable storage."""
-    from hierachain.hierarchical.main_chain.proofs import _refresh_durable_proofs
+    """Finalize the proof and verify the persisted tip and newly appended blocks."""
+    from hierachain.hierarchical.main_chain.proofs import _index_verified_proofs
 
-    if storage is None or not all(
+    if storage is None or storage is not getattr(mainchain, "proof_storage", None) or not all(
         callable(getattr(storage, name, None))
         for name in ("save_block", "get_block_by_index")
     ):
         return False
 
     with mainchain.lock:
-        if _find_anchor_block(mainchain, subchain_id, state_root, proof_hash) is None:
+        anchor = _find_anchor_block(mainchain, subchain_id, state_root, proof_hash)
+        if anchor is None:
             if mainchain.finalize_block() is None:
                 return False
-        if _find_anchor_block(mainchain, subchain_id, state_root, proof_hash) is None:
-            return False
+            anchor = _find_anchor_block(mainchain, subchain_id, state_root, proof_hash)
+            if anchor is None:
+                return False
 
-        # ponytail: Recheck the full signed history; use a verified persisted tip if proof volume grows.
-        for block in mainchain.chain:
+        checkpoint = getattr(mainchain, "_verified_proof_tip", None)
+        use_checkpoint = checkpoint is not None and checkpoint[0] is storage
+        start_index = 0
+        previous_hash = "0"
+        if use_checkpoint:
+            _, tip_index, tip_hash = checkpoint
+            if tip_index >= len(mainchain.chain) or mainchain.chain[tip_index].hash != tip_hash:
+                return False
+            tip = storage.get_block_by_index(tip_index, mainchain.name)
+            if not isinstance(tip, dict) or tip.get("hash") != tip_hash:
+                return False
+            _block_from_dict(tip, mainchain.trusted_public_keys)
+            start_index = tip_index + 1
+            previous_hash = tip_hash
+
+        confirmed = []
+        for index in range(start_index, len(mainchain.chain)):
+            block = mainchain.chain[index]
+            if block.index != index or block.previous_hash != previous_hash:
+                return False
             stored = storage.get_block_by_index(block.index, mainchain.name)
             if stored is None:
                 data = block.to_dict()
@@ -196,10 +216,16 @@ def _persist_proof_anchor(
                 stored = storage.get_block_by_index(block.index, mainchain.name)
             if not isinstance(stored, dict) or stored.get("hash") != block.hash:
                 return False
-            _block_from_dict(stored, mainchain.trusted_public_keys)
+            confirmed.append(_block_from_dict(stored, mainchain.trusted_public_keys))
+            previous_hash = block.hash
 
-        _refresh_durable_proofs(mainchain)
-        return _verify_anchor_exists(mainchain, subchain_id, state_root, proof_hash)
+        if anchor.index < start_index - 1 and not _verify_anchor_exists(mainchain, subchain_id, state_root, proof_hash):
+            return False
+        if confirmed:
+            _index_verified_proofs(mainchain, confirmed, reset=not use_checkpoint)
+            tip = confirmed[-1]
+            mainchain._verified_proof_tip = (storage, tip.index, tip.hash)
+        return True
 
 
 # --- Resolution strategy lookup ---
