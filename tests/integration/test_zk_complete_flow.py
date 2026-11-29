@@ -1,5 +1,5 @@
 """
-Integration tests for ZK Proofs with Proof of Authority (PoA) and Proof of Federation (PoF) consensus mechanisms.
+Integration tests for ZK Proofs with the Proof of Authority (PoA) consensus mechanism.
 
 Tests cover normal operations, security scenarios, and system resilience.
 """
@@ -10,7 +10,7 @@ from types import SimpleNamespace
 import pytest
 
 from hierachain.config.settings import settings
-from hierachain.consensus import ProofOfAuthority, ProofOfFederation
+from hierachain.consensus import ProofOfAuthority
 from hierachain.core import Block
 from hierachain.security import ZKProvingError, get_zk_prover, reset_zk_prover
 from hierachain.security.verify import (
@@ -83,86 +83,6 @@ def zk_context():
 # =========================================================================
 # SCENARIO 1: NORMAL OPERATIONS (Happy Path)
 # =========================================================================
-
-def test_pof_zk_happy_path(zk_context):
-    """
-    Verify the complete lifecycle of ZK proof with Proof of Federation (PoF).
-    Similar to PoA but checks that PoF's distinct validation logic works with ZK.
-    """
-    from nacl.encoding import HexEncoder
-    from nacl.signing import SigningKey
-
-    # 1. Setup PoF instance with signing key
-    sk = SigningKey.generate()
-    sk_hex = sk.encode(HexEncoder).decode()
-    pof = ProofOfFederation(signing_key_hex=sk_hex)
-    validator_id = "VAL-FED-001"
-    pk_hex = sk.verify_key.encode(HexEncoder).decode()
-    pof.add_validator(validator_id, {"public_key": pk_hex})
-
-    # 2. Setup Previous Block
-    prev_block = Block(
-        index=50, 
-        events=[], 
-        previous_hash="root_hash_49", 
-        timestamp=time.time() - 10
-    )
-    prev_block.merkle_root = "a" * 64
-    
-    # 3. Setup New Block (Target)
-    new_index = 51
-    new_root = "b" * 64
-    
-    # 4. Generate Proof
-    proof_bytes = zk_context.prover.generate_proof_bytes(
-        prev_block.merkle_root, 
-        new_root, 
-        new_index
-    )
-
-    # 5. Create pre-consensus block, then sign its hash
-    pre_block = Block(
-        index=new_index,
-        events=[],
-        previous_hash=prev_block.hash,
-        timestamp=prev_block.timestamp + 10,
-    )
-    pre_block.merkle_root = new_root
-    signature = sk.sign(pre_block.hash.encode("utf-8")).signature.hex()
-    
-    # 6. Create PoF Consensus Event with real signature and block_hash
-    consensus_event = {
-        "entity_id": validator_id,
-        "event": "consensus_finalization",
-        "timestamp": time.time(),
-        "details": {
-            "leader_id": validator_id,
-            "signature": signature,
-            "zk_proof": proof_bytes.hex(),
-            "previous_state": prev_block.merkle_root,
-            "current_state": new_root,
-            "consensus_type": "proof_of_federation",
-            "block_hash": pre_block.hash
-        }
-    }
-    
-    block = Block(
-        index=new_index,
-        events=[consensus_event],
-        previous_hash=prev_block.hash,
-        timestamp=prev_block.timestamp + 10,
-    )
-    block.merkle_root = new_root
-    
-    # 7. Validate with PoF
-    is_valid = pof.validate_block(block, prev_block)
-    
-    assert is_valid is True
-    
-    # Verify stats increased (at least one successful verification)
-    v_stats = zk_context.verifier.get_stats()
-    assert v_stats["successful_verifications"] >= 1
-
 
 def test_full_lifecycle_success(zk_context):
     """
