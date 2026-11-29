@@ -5,6 +5,7 @@ Channel — secure data channel providing complete isolation between organizatio
 from __future__ import annotations
 
 import logging
+import math
 import threading
 import time
 from functools import wraps
@@ -17,6 +18,7 @@ from hierachain.hierarchical.channel.query import (
     _create_query_filter,
 )
 from hierachain.hierarchical.channel.types import ChannelStatus, Organization
+from hierachain.hierarchical.federation_records import FEDERATION_EVENT
 
 if TYPE_CHECKING:
     from hierachain.hierarchical.private_data import PrivateCollection
@@ -35,6 +37,44 @@ def _registry_operation(method: Callable[..., Any]) -> Callable[..., Any]:
             self._refresh_ledger()
             return method(self, *args, **kwargs)
     return wrapped
+
+
+def _member_role(organization: Organization, user_id: str) -> str | None:
+    member = organization.member_registry.get(user_id)
+    if not isinstance(member, dict):
+        return None
+    identity = member.get("identity")
+    role = member.get("role")
+    if (
+        isinstance(identity, dict) and identity.get("user_id") == user_id
+        and identity.get("org_id") == organization.org_id
+        and isinstance(role, str) and role and identity.get("role") == role
+    ):
+        return role
+    return None
+
+
+def _load_private_collections(
+    organizations: dict[str, Organization], state: dict[str, Any],
+    *, channel_id: str | None = None, allow_legacy_keys: bool = True,
+) -> dict[str, PrivateCollection]:
+    from hierachain.hierarchical.private_data import PrivateCollection
+
+    if not isinstance(state, dict):
+        raise RuntimeError("Invalid private collections snapshot")
+    restored: dict[str, PrivateCollection] = {}
+    for name, payload in state.items():
+        if not isinstance(name, str) or not isinstance(payload, dict):
+            raise RuntimeError("Invalid private collection snapshot")
+        if not allow_legacy_keys and "encryption_key" in payload:
+            raise RuntimeError("Private collection snapshot contains an unwrapped key")
+        members = {
+            org_id: organizations[org_id]
+            for org_id in payload.get("organizations", [])
+            if org_id in organizations
+        }
+        restored[name] = PrivateCollection.restore(name, members, payload, channel_id=channel_id)
+    return restored
 
 
 class Channel:
@@ -57,6 +97,8 @@ class Channel:
         self._persist_registry: Callable[[], bool] | None = None
         self._refresh_registry: Callable[[], None] | None = None
         self._registry_lock = threading.RLock()
+        self._finalization_timer: threading.Timer | None = None
+        self._finalization_stopped = False
 
         self.created_at = time.time()
         self.last_activity = time.time()
@@ -168,7 +210,7 @@ class Channel:
             self.private_collections.pop(name, None)
 
         if not self._persist_or_rollback(rollback):
-            return False
+            raise RuntimeError("Could not persist the private collection")
 
         self._log_channel_event(
             "private_collection_created",
@@ -178,22 +220,12 @@ class Channel:
         return True
 
     def restore_private_collections(self, state: dict[str, Any]) -> None:
-        from hierachain.hierarchical.private_data import PrivateCollection
+        self._set_private_collections(_load_private_collections(self.organizations, state))
 
-        restored: dict[str, PrivateCollection] = {}
-        for name, payload in state.items():
-            if not isinstance(payload, dict):
-                continue
-            member_ids = payload.get("organizations", [])
-            members = {
-                org_id: self.organizations[org_id]
-                for org_id in member_ids
-                if org_id in self.organizations
-            }
-            restored[name] = PrivateCollection.restore(name, members, payload)
-        for collection in restored.values():
+    def _set_private_collections(self, collections: dict[str, PrivateCollection]) -> None:
+        for collection in collections.values():
             collection._persist = self._persist_private_collections
-        self.private_collections = restored
+        self.private_collections = collections
 
     def _persist_private_collections(self) -> bool:
         if self._persist_registry is None:
@@ -214,28 +246,17 @@ class Channel:
         alone does not grant a role: this method resolves it in the live member
         registry captured from HierarchyManager and checks its registered org/role.
         """
-        if self.status != ChannelStatus.ACTIVE or submitter_org_id not in self.organizations:
+        if (
+            self.status != ChannelStatus.ACTIVE or submitter_org_id not in self.organizations
+            or event.get("event") == FEDERATION_EVENT
+        ):
             return False
 
         submitter_org = self.organizations[submitter_org_id]
         if not submitter_user_id:
             return False
 
-        member = submitter_org.member_registry.get(submitter_user_id)
-        if not isinstance(member, dict):
-            return False
-        identity = member.get("identity")
-        member_role = member.get("role")
-        if (
-            not isinstance(identity, dict)
-            or identity.get("user_id") != submitter_user_id
-            or identity.get("org_id") != submitter_org_id
-            or identity.get("role") != member_role
-            or not isinstance(member_role, str)
-            or not member_role
-        ):
-            return False
-
+        member_role = _member_role(submitter_org, submitter_user_id)
         if not self.policy.evaluate_write_access(submitter_org, member_role):
             return False
 
@@ -251,15 +272,82 @@ class Channel:
 
         self._record_event_statistics(enriched_event)
         self.last_activity = time.time()
-        self._finalize_if_full()
+        self._on_event_appended()
         return True
 
-    def _finalize_if_full(self) -> None:
+    def _on_event_appended(self) -> None:
         block_size = self.configuration.get("block_size", 500)
-        if not isinstance(block_size, int) or block_size <= 0:
+        if isinstance(block_size, int) and 0 < block_size <= len(self.ledger.current_block_events):
+            try:
+                self.ledger.finalize_block()
+            except Exception:
+                logger.exception("Could not finalize accepted channel events for %s", self.channel_id)
+        if self.ledger.current_block_events:
+            self._schedule_finalization()
+        else:
+            self._cancel_finalization()
+
+    def _finalization_delay(self) -> float:
+        configured = self.configuration.get("batch_timeout", 2.0)
+        timeout = 2.0
+        if (
+            isinstance(configured, (int, float)) and not isinstance(configured, bool)
+            and 0 < configured <= threading.TIMEOUT_MAX
+        ):
+            timeout = float(configured)
+        timestamp = self.ledger.current_block_events[0].get("timestamp")
+        if not isinstance(timestamp, (int, float)) or (isinstance(timestamp, float) and not math.isfinite(timestamp)):
+            return 0.0
+        now = time.time()
+        if timestamp <= now - timeout:
+            return 0.0
+        return max(0.0, timeout - (now - min(now, timestamp)))
+
+    def _schedule_finalization(self, minimum_delay: float = 0.0) -> None:
+        if self._finalization_stopped or self._finalization_timer is not None or not self.ledger.current_block_events:
             return
-        if len(self.ledger.current_block_events) >= block_size:
-            self.ledger.finalize_block()
+        delay = max(minimum_delay, self._finalization_delay())
+        timer = threading.Timer(delay, lambda: self._finalize_on_timeout(timer))
+        timer.daemon = True
+        self._finalization_timer = timer
+        timer.start()
+
+    def _finalize_on_timeout(self, timer: threading.Timer) -> None:
+        with self._registry_lock:
+            if self._finalization_timer is not timer:
+                return
+            self._finalization_timer = None
+            try:
+                if self._refresh_registry is not None:
+                    self._refresh_registry()
+                if self._finalization_stopped:
+                    return
+                self._refresh_ledger()
+                if self.ledger.current_block_events and self._finalization_delay() == 0.0:
+                    self.ledger.finalize_block()
+            except Exception:
+                logger.exception("Could not finalize channel batch for %s", self.channel_id)
+                self._schedule_finalization(minimum_delay=1.0)
+                return
+            self._schedule_finalization()
+
+    def _cancel_finalization(self) -> None:
+        if self._finalization_timer is not None:
+            self._finalization_timer.cancel()
+            self._finalization_timer = None
+
+    def _stop_finalization(self) -> None:
+        self._finalization_stopped = True
+        self._cancel_finalization()
+
+    def can_read(self, user_id: str | None) -> bool:
+        if not user_id:
+            return False
+        for organization in self.organizations.values():
+            role = _member_role(organization, user_id)
+            if role is not None and self.policy.evaluate_read_access(organization, role):
+                return True
+        return False
 
     def _refresh_ledger(self) -> None:
         for event in self.ledger.refresh():
@@ -296,7 +384,9 @@ class Channel:
 
     @_registry_operation
     def finalize_block(self) -> Any | None:
-        return self.ledger.finalize_block()
+        block = self.ledger.finalize_block()
+        self._cancel_finalization()
+        return block
 
     def restore_statistics(self) -> None:
         """Rebuild submission counters from the durable accepted event history."""
@@ -442,7 +532,10 @@ class Channel:
             "timestamp": time.time(),
             "details": details,
         }
-        return self.ledger.add_event(channel_event)
+        if not self.ledger.add_event(channel_event):
+            return False
+        self._on_event_appended()
+        return True
 
     def _persist_or_rollback(self, rollback: Callable[[], None]) -> bool:
         """Persist a registry mutation, restoring in-memory state if it fails."""

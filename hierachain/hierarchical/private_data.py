@@ -9,16 +9,45 @@ This significantly enhances data privacy in enterprise collaborations.
 import hashlib
 import json
 import logging
+import os
 import time
 from dataclasses import dataclass
 from enum import Enum
 from typing import Any, cast
 
+from cryptography.exceptions import InvalidTag
 from cryptography.fernet import Fernet, InvalidToken
+from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 
 from hierachain.serialization import dumps_canonical_json, loads_json
 
 logger = logging.getLogger(__name__)
+
+
+def _collection_key_cipher() -> AESGCM:
+    try:
+        raw_key = os.getenv("HRC_PRIVATE_COLLECTION_KEY", "").strip()
+        key = bytes.fromhex(raw_key)
+        if len(raw_key) == 64 and len(key) == 32:
+            return AESGCM(key)
+    except ValueError as exc:
+        raise RuntimeError("HRC_PRIVATE_COLLECTION_KEY must be a 32-byte hex key") from exc
+    raise RuntimeError("HRC_PRIVATE_COLLECTION_KEY must be a 32-byte hex key")
+
+
+def _wrap_collection_key(key: bytes, channel_id: str, name: str) -> str:
+    nonce = os.urandom(12)
+    context = dumps_canonical_json([channel_id, name])
+    return (nonce + _collection_key_cipher().encrypt(nonce, key, context)).hex()
+
+
+def _unwrap_collection_key(wrapped: str, channel_id: str, name: str) -> bytes:
+    try:
+        encoded = bytes.fromhex(wrapped)
+        context = dumps_canonical_json([channel_id, name])
+        return _collection_key_cipher().decrypt(encoded[:12], encoded[12:], context)
+    except (InvalidTag, TypeError, ValueError) as exc:
+        raise RuntimeError("Could not authenticate the stored private collection key") from exc
 
 
 def _check_submitter(entry: "PrivateDataEntry", query_params: dict[str, Any]) -> bool:
@@ -229,6 +258,8 @@ class PrivateCollection:
             )
 
             # Store the data
+            previous = self.data_store.get(key)
+            previous_activity = self.last_activity
             self.data_store[key] = entry
 
             # Update statistics
@@ -237,9 +268,13 @@ class PrivateCollection:
             self.last_activity = time.time()
 
             if callable(self._persist) and not self._persist():
-                self.data_store.pop(key, None)
+                if previous is None:
+                    self.data_store.pop(key, None)
+                else:
+                    self.data_store[key] = previous
                 self.statistics["total_entries"] -= 1
                 cast(dict[str, int], self.statistics["entries_by_org"])[submitter_org_id] -= 1
+                self.last_activity = previous_activity
                 return False
 
             return True
@@ -520,39 +555,56 @@ class PrivateCollection:
 
         return len(keys_to_purge)
 
-    def snapshot(self) -> dict[str, Any]:
-        """Serialize the collection for durable registry storage."""
-        return {
+    def snapshot(self, *, channel_id: str | None = None) -> dict[str, Any]:
+        """Serialize collection state, wrapping the key for persistent channels."""
+        state = {
             "config": dict(self.config),
             "status": self.status.value,
             "created_at": self.created_at,
             "last_activity": self.last_activity,
             "current_block_height": self.current_block_height,
-            "encryption_key": self.encryption_key.decode("ascii"),
             "data_store": {
                 key: entry.to_dict() for key, entry in self.data_store.items()
             },
             "statistics": dict(self.statistics),
             "organizations": list(self.organizations),
         }
+        if channel_id is None:
+            state["encryption_key"] = self.encryption_key.decode("ascii")
+        else:
+            state["wrapped_key"] = _wrap_collection_key(self.encryption_key, channel_id, self.name)
+        return state
 
     @classmethod
     def restore(
-        cls, name: str, organizations: dict[str, Any], state: dict[str, Any]
+        cls, name: str, organizations: dict[str, Any], state: dict[str, Any],
+        *, channel_id: str | None = None,
     ) -> "PrivateCollection":
         collection = cls(name, organizations, state.get("config", {}))
         collection.status = CollectionStatus(state.get("status", CollectionStatus.ACTIVE.value))
         collection.created_at = state.get("created_at", collection.created_at)
         collection.last_activity = state.get("last_activity", collection.last_activity)
         collection.current_block_height = state.get("current_block_height", 0)
-        encryption_key = state.get("encryption_key")
-        if isinstance(encryption_key, str) and encryption_key:
-            collection.encryption_key = encryption_key.encode("ascii")
-            collection.cipher_suite = Fernet(collection.encryption_key)
+        wrapped_key = state.get("wrapped_key")
+        legacy_key = state.get("encryption_key")
+        if isinstance(wrapped_key, str) and channel_id is not None and "encryption_key" not in state:
+            key = _unwrap_collection_key(wrapped_key, channel_id, name)
+        elif isinstance(legacy_key, str) and "wrapped_key" not in state:
+            key = legacy_key.encode("ascii")
+        else:
+            raise RuntimeError("Invalid stored private collection key")
         collection.data_store = {
             key: PrivateDataEntry.from_dict(entry)
             for key, entry in state.get("data_store", {}).items()
         }
+        if channel_id is not None and wrapped_key is None:
+            _collection_key_cipher()
+            legacy_cipher = Fernet(key)
+            for entry in collection.data_store.values():
+                entry.encrypted_value = collection.cipher_suite.encrypt(legacy_cipher.decrypt(entry.encrypted_value))
+        else:
+            collection.encryption_key = key
+            collection.cipher_suite = Fernet(key)
         statistics = state.get("statistics")
         if isinstance(statistics, dict):
             collection.statistics = statistics

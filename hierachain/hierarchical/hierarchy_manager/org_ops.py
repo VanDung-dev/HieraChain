@@ -10,6 +10,7 @@ from hierachain.hierarchical.hierarchy_manager.organization import (
     _build_collection_orgs,
     _init_organization_msp,
     _is_organization_admin,
+    _organization_member_role,
 )
 from hierachain.hierarchical.multi_org import MultiOrgNetwork
 from hierachain.hierarchical.private_data import PrivateCollection
@@ -98,7 +99,15 @@ class OrganizationOperationsMixin(HierarchyHost):
             channel = self.channels.get(channel_id)
             if channel is not None:
                 channel._refresh_ledger()
+                channel._schedule_finalization()
             return channel
+
+    def can_access_channel(self, channel_id: str, user_id: str | None) -> bool | None:
+        with self._registry_lock:
+            if not self._registry_mutating:
+                self._restore_hierarchy_registry()
+            channel = self.channels.get(channel_id)
+            return channel.can_read(user_id) if channel is not None else None
 
     def create_private_collection(
         self,
@@ -179,13 +188,6 @@ class OrganizationOperationsMixin(HierarchyHost):
                 if permission not in permissions:
                     continue
                 organization = self.organizations.get(org_id)
-                member = organization.members.get(user_id) if organization is not None else None
-                identity = member.get("identity") if isinstance(member, dict) else None
-                if (
-                    isinstance(member, dict) and isinstance(identity, dict) and identity.get("user_id") == user_id
-                    and identity.get("org_id") == org_id
-                    and isinstance(member.get("role"), str) and bool(member["role"])
-                    and identity.get("role") == member["role"]
-                ):
+                if _organization_member_role(organization, user_id) is not None:
                     return True
             return False

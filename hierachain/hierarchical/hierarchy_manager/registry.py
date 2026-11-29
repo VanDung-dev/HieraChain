@@ -14,6 +14,7 @@ from copy import deepcopy
 from typing import TYPE_CHECKING, Any
 
 from hierachain.hierarchical.channel import Channel
+from hierachain.hierarchical.channel.channel import _load_private_collections
 from hierachain.hierarchical.channel.policy import ChannelPolicy
 from hierachain.hierarchical.channel.types import ChannelStatus
 from hierachain.hierarchical.hierarchy_manager.organization import _build_channel_orgs
@@ -21,6 +22,7 @@ from hierachain.hierarchical.multi_org import MultiOrgNetwork, Organization
 
 if TYPE_CHECKING:
     from hierachain.hierarchical.hierarchy_manager.base import HierarchyManager
+    from hierachain.hierarchical.private_data import PrivateCollection
 
 logger = logging.getLogger(__name__)
 
@@ -35,6 +37,7 @@ def _hierarchy_registry_snapshot(self: HierarchyManager) -> dict[str, Any]:
                 raise ValueError("Channel organization is not in the manager registry")
     return {
         "_channel_ledger_version": 1,
+        **({"_private_collection_key_version": 1} if self.storage is not None else {}),
         "chain_access": deepcopy(self.chain_access),
         "organizations": {
             org_id: {
@@ -51,6 +54,7 @@ def _hierarchy_registry_snapshot(self: HierarchyManager) -> dict[str, Any]:
             channel_id: {
                 "organizations": list(channel.organizations),
                 "policy": {
+                    **channel.configuration,
                     "read": channel.policy.read_policy,
                     "write": channel.policy.write_policy,
                     "endorsement": channel.policy.endorsement_policy,
@@ -60,7 +64,7 @@ def _hierarchy_registry_snapshot(self: HierarchyManager) -> dict[str, Any]:
                 },
                 "status": channel.status.value,
                 "private_collections": {
-                    name: collection.snapshot()
+                    name: collection.snapshot(channel_id=channel_id if self.storage is not None else None)
                     for name, collection in channel.private_collections.items()
                 },
             }
@@ -116,15 +120,17 @@ def _restore_hierarchy_registry(self: HierarchyManager) -> None:
             if (self._registry_state or {}).get("_revision") is not None:
                 raise RuntimeError("Persisted hierarchy registry is missing")
             return
-        if state == self._registry_state and state.get("_channel_ledger_version") == 1:
-            return
-        self._apply_hierarchy_registry(state)
-        if state.get("_channel_ledger_version") == 1:
+        if state != self._registry_state:
+            self._apply_hierarchy_registry(state)
+        keys_current = state.get("_private_collection_key_version") == 1 or not any(
+            channel.private_collections for channel in self.channels.values()
+        )
+        if state.get("_channel_ledger_version") == 1 and keys_current:
             return
         # Snapshot validation precedes atomic migration of registry and ledgers.
         if self._persist_hierarchy_registry():
             return
-    raise RuntimeError("Failed to migrate channel ledger snapshots")
+    raise RuntimeError("Failed to migrate hierarchy registry")
 
 
 def _apply_hierarchy_registry(self: HierarchyManager, state: dict[str, Any]) -> None:
@@ -135,6 +141,7 @@ def _apply_hierarchy_registry(self: HierarchyManager, state: dict[str, Any]) -> 
         or not isinstance(state.get("channels"), dict)
         or ("_revision" in state and not isinstance(state["_revision"], str))
         or state.get("_channel_ledger_version") not in (None, 1)
+        or state.get("_private_collection_key_version") not in (None, 1)
     ):
         raise RuntimeError("Invalid hierarchy registry snapshot")
 
@@ -178,6 +185,7 @@ def _apply_hierarchy_registry(self: HierarchyManager, state: dict[str, Any]) -> 
 
     legacy = state.get("_channel_ledger_version") != 1
     prepared: dict[str, tuple[list[Any], ChannelPolicy, ChannelStatus, ChannelLedger | None]] = {}
+    private_collections: dict[str, dict[str, PrivateCollection]] = {}
     for channel_id, saved in state["channels"].items():
         if not isinstance(channel_id, str) or not isinstance(saved, dict):
             raise RuntimeError("Invalid channel in hierarchy registry")
@@ -186,6 +194,11 @@ def _apply_hierarchy_registry(self: HierarchyManager, state: dict[str, Any]) -> 
         if not isinstance(org_ids, list) or not isinstance(policy, dict):
             raise RuntimeError("Invalid channel in hierarchy registry")
         channel_orgs = _build_channel_orgs(org_ids, organizations)
+        private_collections[channel_id] = _load_private_collections(
+            {org.org_id: org for org in channel_orgs}, saved.get("private_collections", {}),
+            channel_id=channel_id if self.storage is not None else None,
+            allow_legacy_keys=state.get("_private_collection_key_version") is None,
+        )
         ledger = None
         if legacy or channel_id not in self.channels:
             ledger = ChannelLedger(self.main_chain.node_identity, self.main_chain.trusted_public_keys, channel_id)
@@ -223,14 +236,15 @@ def _apply_hierarchy_registry(self: HierarchyManager, state: dict[str, Any]) -> 
         else:
             channel.organizations = {org.org_id: org for org in channel_orgs}
             channel.policy = policy
+            saved_policy = state["channels"][channel_id]["policy"]
+            for key in channel.configuration.keys() & saved_policy.keys():
+                channel.configuration[key] = saved_policy[key]
             counts = channel.event_statistics["events_by_org"]
             channel.event_statistics["events_by_org"] = {
                 org.org_id: counts.get(org.org_id, 0) for org in channel_orgs
             }
         channel.status = channel_status
-        channel.restore_private_collections(
-            state["channels"][channel_id].get("private_collections", {})
-        )
+        channel._set_private_collections(private_collections[channel_id])
         if ledger is not None:
             channel.ledger = ledger
             channel.restore_statistics()
@@ -242,6 +256,7 @@ def _apply_hierarchy_registry(self: HierarchyManager, state: dict[str, Any]) -> 
         channels[channel_id] = channel
     for channel_id, channel in self.channels.items():
         if channel_id not in channels:
+            channel._stop_finalization()
             channel.organizations.clear()
             channel.status = ChannelStatus.CLOSED
     self.organizations = organizations

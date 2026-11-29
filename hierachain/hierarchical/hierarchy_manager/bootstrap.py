@@ -53,4 +53,8 @@ def initialize(manager: HierarchyManager, node_identity: Any | None) -> None:
             for chain in manager.sub_chains.values():
                 cleanup.callback(chain.shutdown)
             manager._restore_hierarchy_registry()
+            with manager._registry_lock:
+                for channel in manager.channels.values():
+                    cleanup.callback(channel._stop_finalization)
+                    channel._schedule_finalization()
         cleanup.pop_all()

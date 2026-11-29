@@ -11,7 +11,7 @@ import time
 from collections.abc import Callable
 from typing import Any
 
-from hierachain.config.settings import settings
+from hierachain.config.settings import settings, validate_ledger_runtime
 from hierachain.consensus import OrderingNode, OrderingService, OrderingStatus
 from hierachain.consensus.proof_of_authority import ProofOfAuthority
 from hierachain.consensus.proof_of_federation import ProofOfFederation
@@ -86,6 +86,8 @@ class SubChain(Blockchain):
                 "Allowed: alphanumeric, underscore, hyphen."
             )
 
+        consensus_type = (config or {}).get("consensus_type", "proof_of_authority")
+        validate_ledger_runtime(settings, consensus_type)
         super().__init__(
             name,
             node_identity=node_identity,
@@ -95,7 +97,6 @@ class SubChain(Blockchain):
         self.custom_config = config
 
         # Consensus Loading: SubChain defaults to PoA for intra-organization domain events
-        consensus_type = (config or {}).get("consensus_type", "proof_of_authority")
         if consensus_type == "proof_of_federation":
             new_consensus = ProofOfFederation(
                 f"{name}_PoF",

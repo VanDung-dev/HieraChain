@@ -16,6 +16,8 @@ import time
 from contextlib import ExitStack
 from typing import TYPE_CHECKING, Any
 
+from hierachain.config.settings import settings
+from hierachain.hierarchical.federation import Federation
 from hierachain.hierarchical.hierarchy_manager import bootstrap, storage_factory
 from hierachain.hierarchical.hierarchy_manager.chain_ops import ChainOperationsMixin
 from hierachain.hierarchical.hierarchy_manager.org_ops import (
@@ -75,6 +77,8 @@ class HierarchyManager(
         self._registry_lock = threading.RLock()
         self._registry_state: dict[str, Any] | None = None
         self._registry_mutating = False
+        self.federation_channel: str = settings.FEDERATION_CHANNEL
+        self.federation = Federation(self)
 
         self._transaction_manager: Any | None = None
         self._closed = False
@@ -87,6 +91,8 @@ class HierarchyManager(
             if self._closed:
                 return
             self._closed = True
+            for channel in self.channels.values():
+                channel._stop_finalization()
             with ExitStack() as cleanup:
                 if self.storage is not None:
                     cleanup.callback(self.storage.close)

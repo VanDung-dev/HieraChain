@@ -10,16 +10,25 @@ from hierachain.hierarchical.multi_org import create_organization
 
 def _is_organization_admin(organization: Any, user_id: str) -> bool:
     """Resolve an administrator from the current, internally consistent member registry."""
+    return _organization_member_role(organization, user_id) == "admin"
+
+
+def _organization_member_role(organization: Any, user_id: str) -> str | None:
+    if organization is None:
+        return None
     member = organization.members.get(user_id)
     identity = member.get("identity") if isinstance(member, dict) else None
-    return (
+    role = member.get("role") if isinstance(member, dict) else None
+    if (
         isinstance(member, dict)
-        and member.get("role") == "admin"
+        and isinstance(role, str) and role
         and isinstance(identity, dict)
         and identity.get("user_id") == user_id
         and identity.get("org_id") == organization.org_id
-        and identity.get("role") == "admin"
-    )
+        and identity.get("role") == role
+    ):
+        return role
+    return None
 
 
 def _trace_entity_history(

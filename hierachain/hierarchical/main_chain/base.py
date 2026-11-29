@@ -6,7 +6,7 @@ import logging
 import time
 from typing import Any
 
-from hierachain.config.settings import settings
+from hierachain.config.settings import settings, validate_ledger_runtime
 from hierachain.consensus.proof_of_authority import ProofOfAuthority
 from hierachain.consensus.proof_of_federation import ProofOfFederation
 from hierachain.core.block import Block
@@ -56,6 +56,7 @@ class MainChain(Blockchain):
         'registered_sub_chains',
         'sub_chain_metadata',
         'zk_verifier',
+        '_verified_proof_tip',
     )
 
     def __init__(
@@ -72,17 +73,17 @@ class MainChain(Blockchain):
             name: Name identifier for the Main Chain
             consensus_type: Optional consensus type override ("proof_of_authority" or "proof_of_federation")
         """
+        target_consensus = consensus_type or settings.MAINCHAIN_CONSENSUS
+        validate_ledger_runtime(settings, target_consensus)
         super().__init__(name, node_identity, trusted_public_keys)
 
         # Dynamic Consensus Loading
-        target_consensus = consensus_type or settings.MAINCHAIN_CONSENSUS
         if target_consensus == "proof_of_federation":
             self.consensus = ProofOfFederation(
                 "MainChain_PoF",
                 signing_key_hex=self.node_identity.signing_keypair.private_key,
             )
         else:
-            # Default back to PoA
             self.consensus = ProofOfAuthority("MainChain_PoA", block_interval=settings.BLOCK_INTERVAL)
 
         self.registered_sub_chains: set[str] = set()
@@ -93,6 +94,7 @@ class MainChain(Blockchain):
         self.recent_proofs: list[dict[str, Any]] = []
         self.proof_index: dict[str, list[int]] = {}  # sub_chain_name -> block_indices
         self.proof_storage: Any = None
+        self._verified_proof_tip: tuple[Any, int, str] | None = None
 
         # ZK Proof Verifier (initialized if ZK proofs are enabled)
         self.zk_verifier: ZKVerifier | None = None

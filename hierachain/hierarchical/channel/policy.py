@@ -19,8 +19,8 @@ class ChannelPolicy:
 
         self.custom_policies = policy_config.get("custom_policies", {})
 
-    def evaluate_read_access(self, organization: Organization) -> bool:
-        return self._evaluate_policy(self.read_policy, organization)
+    def evaluate_read_access(self, organization: Organization, member_role: str | None = None) -> bool:
+        return self._evaluate_policy(self.read_policy, organization, member_role)
 
     def evaluate_write_access(
         self, organization: Organization, member_role: str | None = None

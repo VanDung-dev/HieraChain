@@ -4,6 +4,7 @@ Proof helper functions for Main Chain.
 
 import logging
 import time
+from collections.abc import Iterable
 from typing import Any
 
 from hierachain.config.settings import settings
@@ -113,11 +114,17 @@ def _record_proof_on_main_chain(
 
 def _refresh_durable_proofs(chain: Any) -> None:
     """Build public proof counters and indexes from verified stored blocks."""
+    _index_verified_proofs(chain, chain.chain, reset=True)
+    tip = chain.chain[-1]
+    chain._verified_proof_tip = (chain.proof_storage, tip.index, tip.hash)
+
+
+def _index_verified_proofs(chain: Any, blocks: Iterable[Any], *, reset: bool = False) -> None:
     index: dict[str, list[int]] = {}
     latest: dict[str, dict[str, Any]] = {}
     recent: list[dict[str, Any]] = []
-    for block in chain.chain:
-        for event in _durable_block_events(chain, block, strict=True):
+    for block in blocks:
+        for event in block.to_event_list():
             if event.get("event") != "proof_submission":
                 continue
             details = event.get("details", {})
@@ -145,10 +152,17 @@ def _refresh_durable_proofs(chain: Any) -> None:
                 "metadata": event.get("metadata", {}),
                 "timestamp": event["timestamp"],
             })
-    chain.proof_count = len(recent)
-    chain.proof_index = index
-    chain.latest_proofs = latest
-    chain.recent_proofs = recent[-10:]
+    if reset:
+        chain.proof_count = 0
+        chain.proof_index = {}
+        chain.latest_proofs = {}
+        chain.recent_proofs = []
+    for sub_name, indices in index.items():
+        current = chain.proof_index.setdefault(sub_name, [])
+        current.extend(indices)
+    chain.proof_count += len(recent)
+    chain.latest_proofs.update(latest)
+    chain.recent_proofs = (chain.recent_proofs + recent)[-10:]
 
 
 def _verify_proof_in_main_chain(
