@@ -169,6 +169,38 @@ def test_sub_chain_summary(tmp_path: Path) -> None:
     assert summary["metadata"] == metadata
 
 
+def test_proof_persistence_reads_only_verified_tip_and_new_suffix(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    chain = MainChain("main")
+    chain.consensus.config["block_interval"] = 0
+    assert chain.register_sub_chain("sub", {"domain_type": "generic"})
+    storage = SQLiteAdapter(database_path=str(tmp_path / "proof-tip.db"))
+    try:
+        assert storage.store_chain(chain)
+        chain.proof_storage = storage
+        for digit in ("a", "b"):
+            assert chain.add_proof("sub", digit * 64, {"latest_merkle_root": digit * 64})
+            assert _persist_proof_anchor(chain, storage, "sub", digit * 64, digit * 64)
+        tip_index = chain.chain[-1].index
+        assert tip_index >= 2
+        reads: list[int] = []
+        original_read = storage.get_block_by_index
+
+        def record_read(index: int, chain_name: str | None = None) -> dict | None:
+            reads.append(index)
+            return original_read(index, chain_name)
+
+        monkeypatch.setattr(storage, "get_block_by_index", record_read)
+        assert chain.add_proof("sub", "c" * 64, {"latest_merkle_root": "c" * 64})
+        assert _persist_proof_anchor(chain, storage, "sub", "c" * 64, "c" * 64)
+        assert set(reads) == {tip_index, tip_index + 1}
+        assert chain.proof_count == 3
+        assert chain.verify_proof("a" * 64, "sub")
+    finally:
+        storage.close()
+
+
 def test_main_chain_stats(tmp_path: Path) -> None:
     """Test MainChain statistics"""
     main_chain = MainChain(name="StatsTestMainChain")

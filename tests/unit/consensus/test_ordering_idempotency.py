@@ -5,9 +5,13 @@ from __future__ import annotations
 import threading
 from queue import Queue
 from types import SimpleNamespace
+from typing import Any
 
 import pytest
 
+from hierachain.api.ledger.events import _build_event_data, _verify_request_signature
+from hierachain.api.ledger.schemas import EventRequest
+from hierachain.api.storage.endpoint_helpers import process_event_details
 from hierachain.consensus.ordering import admission, idempotency
 from hierachain.consensus.ordering.types import (
     EventStatus,
@@ -15,6 +19,38 @@ from hierachain.consensus.ordering.types import (
     OrderingStatus,
     PendingEvent,
 )
+from hierachain.consensus.ordering.utils import _verify_canonical_event
+from hierachain.security.security_utils import KeyPair
+from hierachain.security.verify.signature_verifier import SignatureVerifier
+
+
+@pytest.mark.parametrize("details", [None, {}, {"label": "A & B"}])
+def test_signed_ledger_event_uses_same_normalization_before_and_after_enqueue(
+    details: dict[str, str] | None,
+) -> None:
+    keypair = KeyPair.generate()
+    body: dict[str, Any] = {"entity_id": "one & two", "event_type": "created", "sender": keypair.public_key}
+    if details is not None:
+        body["details"] = details
+    signature = keypair.sign(SignatureVerifier.get_canonical_bytes(body))
+    request = EventRequest(**body, signature=signature)
+    _verify_request_signature(request)
+    event = _build_event_data(request, *process_event_details(request))
+
+    assert _verify_canonical_event(event)
+    if details is None:
+        assert "details" not in event
+        assert _verify_canonical_event({**event, "details": {}})
+        assert not _verify_canonical_event({**event, "details": {"unsigned": "value"}})
+    assert not _verify_canonical_event({**event, "entity_id": "different"})
+
+
+def test_ledger_request_rejects_inline_details_with_an_offchain_reference() -> None:
+    with pytest.raises(ValueError, match="Provide either details or details_cid"):
+        EventRequest(
+            entity_id="item", event_type="created", details={},
+            details_cid="Qm" + "a" * 44, details_nonce="ab" * 12,
+        )
 
 
 def _event(event_id: str = "event-1", channel_id: str = "orders") -> PendingEvent:

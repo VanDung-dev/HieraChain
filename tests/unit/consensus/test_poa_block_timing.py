@@ -63,11 +63,10 @@ def test_runtime_interval_default_and_override(interval: str | None, tmp_path: P
     expected = float(interval) if interval is not None else 0.0
     code = (
         "from hierachain.config.settings import settings; "
-        "from hierachain.consensus import ProofOfAuthority, ProofOfFederation; "
+        "from hierachain.consensus import ProofOfAuthority; "
         f"assert settings.BLOCK_INTERVAL == {expected!r}; "
         "poa = ProofOfAuthority(block_interval=settings.BLOCK_INTERVAL); "
-        f"assert poa.config['block_interval'] == {expected!r}; "
-        "assert ProofOfFederation().config['block_interval'] == 5.0"
+        f"assert poa.config['block_interval'] == {expected!r}"
     )
     result = subprocess.run(
         [sys.executable, "-c", code], env=env, capture_output=True, text=True, timeout=30,

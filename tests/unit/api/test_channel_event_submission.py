@@ -2,7 +2,10 @@
 
 from collections.abc import Iterator
 from pathlib import Path
+from threading import Event
 from typing import Any
+from unittest.mock import AsyncMock
+from uuid import uuid4
 
 import pytest
 from fastapi import FastAPI
@@ -12,6 +15,8 @@ from hierachain.adapters.database.sqlite_adapter import SQLiteAdapter
 from hierachain.api.business.router import business_router
 from hierachain.api.ledger.depds import get_hierarchy_manager
 from hierachain.api.ledger.events import router
+from hierachain.api.websocket import endpoints
+from hierachain.api.websocket.manager import WebSocketManager
 from hierachain.hierarchical.hierarchy_manager import HierarchyManager
 from hierachain.security.key_manager import KeyManager
 from hierachain.security.verify.api_key_verifier import APIKeyVerifier
@@ -568,7 +573,7 @@ def test_channel_event_submission_broadcasts_to_websocket_subscribers(
         broadcasts.append((chain_name, event_data))
 
     monkeypatch.setattr(
-        events_module, "ws_manager", SimpleNamespace(broadcast_event=broadcast_event)
+        events_module, "ws_manager", SimpleNamespace(broadcast_channel_event=broadcast_event)
     )
     app = FastAPI()
     app.state.auth_verifier = verifier
@@ -593,6 +598,7 @@ def test_channel_event_submission_broadcasts_to_websocket_subscribers(
 def test_private_collection_data_survives_restart(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
 ) -> None:
+    monkeypatch.setenv("HRC_PRIVATE_COLLECTION_KEY", "83" * 32)
     monkeypatch.setattr(
         HierarchyManager, "_create_storage",
         staticmethod(lambda: SQLiteAdapter(str(tmp_path / "private.sqlite"))),
@@ -606,7 +612,15 @@ def test_private_collection_data_survives_restart(
     assert channel.private_collections["records"].add_data(
         "record-1", {"value": 42}, {"endorsements": ["org"]}, "org"
     )
-    manager.storage.close()
+    snapshot = manager.storage.load_hierarchy_registry()["channels"]["private"]["private_collections"]["records"]
+    assert "encryption_key" not in snapshot
+    assert "wrapped_key" in snapshot
+    manager.close()
+
+    with monkeypatch.context() as wrong_key:
+        wrong_key.setenv("HRC_PRIVATE_COLLECTION_KEY", "41" * 32)
+        with pytest.raises(RuntimeError, match="Could not authenticate the stored private collection key"):
+            HierarchyManager()
 
     restored = HierarchyManager()
     restored_channel = restored.get_channel("private")
@@ -614,4 +628,88 @@ def test_private_collection_data_survives_restart(
     assert restored_channel.private_collections["records"].get_data(
         "record-1", "org"
     ) == {"value": 42}
-    restored.storage.close()
+    restored.close()
+
+
+def test_legacy_private_collection_is_rekeyed_on_restore(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setenv("HRC_PRIVATE_COLLECTION_KEY", "83" * 32)
+    monkeypatch.setattr(
+        HierarchyManager, "_create_storage",
+        staticmethod(lambda: SQLiteAdapter(str(tmp_path / "legacy-private.sqlite"))),
+    )
+    manager = HierarchyManager()
+    manager.create_organization("org", "Organization", ["admin"])
+    channel = manager.create_channel("private", ["org"])
+    assert channel.create_private_collection("records", ["org"], {"endorsement_policy": "ANY"})
+    collection = channel.private_collections["records"]
+    assert collection.add_data("record-1", {"value": 42}, {"endorsements": ["org"]}, "org")
+    legacy = manager.storage.load_hierarchy_registry()
+    previous_revision = legacy["_revision"]
+    legacy["_revision"] = uuid4().hex
+    legacy.pop("_private_collection_key_version")
+    legacy["channels"]["private"]["private_collections"]["records"] = collection.snapshot()
+    assert manager.storage.save_hierarchy_registry(legacy, expected_revision=previous_revision)
+    manager.close()
+
+    restored = HierarchyManager()
+    migrated = restored.get_channel("private").private_collections["records"]
+    assert migrated.encryption_key != collection.encryption_key
+    assert migrated.get_data("record-1", "org") == {"value": 42}
+    state = restored.storage.load_hierarchy_registry()
+    assert state["_private_collection_key_version"] == 1
+    assert "encryption_key" not in state["channels"]["private"]["private_collections"]["records"]
+
+
+@pytest.mark.asyncio
+async def test_channel_delivery_checks_current_role_even_with_a_same_named_chain(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(HierarchyManager, "_create_storage", staticmethod(lambda: None))
+    manager = HierarchyManager()
+    manager.create_organization("org", "Organization", ["admin"])
+    name = manager.main_chain.name
+    manager.create_channel(name, ["org"], {"read": "ADMIN"})
+    monkeypatch.setattr(endpoints, "get_hierarchy_manager", lambda: manager)
+    streams = WebSocketManager()
+    sockets = {user_id: AsyncMock() for user_id in ("admin", "other")}
+
+    for user_id, websocket in sockets.items():
+        context = {"user_id": user_id}
+        await streams.connect(
+            user_id, websocket, name,
+            authorize_chain=lambda resource, ctx=context: endpoints._can_stream_chain(resource, ctx),
+            authorize_resource=lambda resource, is_channel, ctx=context: endpoints._can_deliver(
+                resource, is_channel, ctx,
+            ),
+        )
+
+    await streams.broadcast_channel_event(name, {"entity_id": "private"})
+    sockets["admin"].send_text.assert_awaited_once()
+    sockets["other"].send_text.assert_not_awaited()
+    manager.organizations["org"].members.pop("admin")
+    await streams.broadcast_channel_event(name, {"entity_id": "private"})
+    sockets["admin"].send_text.assert_awaited_once()
+
+    await streams.broadcast_event(name, {"entity_id": "shared"})
+    sockets["other"].send_text.assert_awaited_once()
+
+
+def test_channel_finalizes_below_batch_size_after_timeout(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(HierarchyManager, "_create_storage", staticmethod(lambda: None))
+    manager = HierarchyManager()
+    manager.create_organization("org", "Organization", ["admin"])
+    channel = manager.create_channel("orders", ["org"], {"batch_timeout": 0.02, "block_size": 10})
+    finalized = Event()
+    original_finalize = channel.ledger.finalize_block
+
+    def finalize() -> Any:
+        block = original_finalize()
+        finalized.set()
+        return block
+
+    monkeypatch.setattr(channel.ledger, "finalize_block", finalize)
+    assert channel.submit_event({"entity_id": "order", "event": "created"}, "org", submitter_user_id="admin")
+    assert finalized.wait(5)
+    assert channel.query_events({"entity_id": "order"}, "org")[0]["event"] == "created"

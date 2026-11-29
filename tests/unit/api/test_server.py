@@ -43,6 +43,26 @@ def test_graphql_route_is_removed(monkeypatch: pytest.MonkeyPatch) -> None:
         assert client.get("/api/ledger/health").status_code == 200
 
 
+@pytest.mark.parametrize(("setting", "value", "message"), [
+    ("MAINCHAIN_CONSENSUS", "proof_of_federation", "requires proof_of_authority"),
+    ("P2P_ENABLED", True, "requires HRC_P2P_ENABLED=false"),
+    ("ENABLE_ZK_PROOFS", True, "Production ZK proving and verification are unavailable"),
+    ("ZK_PROOF_REQUIRED_FOR_MAINCHAIN", True, "Production ZK proving and verification are unavailable"),
+])
+def test_unsupported_production_modes_fail_before_api_key_loading(
+    monkeypatch: pytest.MonkeyPatch, setting: str, value: bool | str, message: str,
+) -> None:
+    monkeypatch.setenv("HRC_ENV", "production")
+    monkeypatch.setenv("HRC_AUTH_ENABLED", "true")
+    monkeypatch.setattr(ProductionSettings, "P2P_ENABLED", False)
+    monkeypatch.setattr(ProductionSettings, "MAINCHAIN_CONSENSUS", "proof_of_authority")
+    monkeypatch.setattr(ProductionSettings, "ENABLE_ZK_PROOFS", False)
+    monkeypatch.setattr(ProductionSettings, "ZK_PROOF_REQUIRED_FOR_MAINCHAIN", False)
+    monkeypatch.setattr(ProductionSettings, setting, value)
+    with pytest.raises(RuntimeError, match=message):
+        create_app()
+
+
 def test_json_responses_preserve_http_and_validation_contracts(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("HRC_AUTH_ENABLED", "false")
     monkeypatch.setenv("HRC_ENV", "test")
