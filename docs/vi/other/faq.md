@@ -30,9 +30,9 @@ Request REST/SDK dùng `entity_id`, `event_type` và object JSON `details`. Even
 
 Storage hierarchy bền vững hỗ trợ SQLite, PostgreSQL hoặc `RedisLedgerAdapter` với [điều kiện AOF bền dữ liệu](../modules/storage.md#redis-ledger). Redis cũng phục vụ adapter phụ trợ, auth state và rate limit. Memory chỉ tồn tại trong process.
 
-## ZK, contract, private data và ERP đã sẵn sàng production chưa?
+## Có những tính năng dữ liệu riêng tư nào?
 
-Tạo/xác minh ZK production, thực thi contract và ghi private data chưa triển khai. Thực thi contract/ghi private data trả HTTP 501. Connector ERP vendor có sẵn chỉ mô phỏng; ứng dụng phải cung cấp adapter thật.
+Business API tạo private collection. Caller Python đáng tin cậy có thể đọc và ghi mục dữ liệu, còn collection do manager quản lý khôi phục dữ liệu mã hóa từ storage bền vững. [API PoF](../consensus/pof.md) quản lý công bố, truy cập và thu hồi giữa các tổ chức. Ứng dụng đảm nhiệm truyền gói dữ liệu và tích hợp ERP. ZK production và thực thi contract chưa khả dụng.
 
 ## Điều tra latency hoặc lỗi 503 thế nào?
 

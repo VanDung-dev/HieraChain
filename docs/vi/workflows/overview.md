@@ -59,7 +59,7 @@ Các luồng được nhóm theo khu vực. Dùng bảng điều khiển bên d�
 
     ---
 
-    Hoàn thiện khối. Với lựa chọn PoA/PoF, xem [Cơ chế Đồng thuận](./consensus_mechanisms.md).
+    Hoàn tất block dùng PoA trong production. Xem [Cơ chế Đồng thuận](./consensus_mechanisms.md) và [chia sẻ PoF](../consensus/pof.md).
 
 
 * :material-server-security:{ .lg .middle } __Nhóm C: Quản lý cụm__

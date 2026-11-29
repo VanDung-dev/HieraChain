@@ -1,6 +1,6 @@
 ---
 title: "Giao diện đồng thuận cơ sở"
-description: "Giao diện trừu tượng PoA/PoF, kiểm tra nội dung sự kiện và xác minh ZK tùy chọn dùng chung."
+description: "Giao diện đồng thuận block cho PoA và PoF cũ, với kiểm tra event và ZK dùng chung."
 icon: material/puzzle-outline
 ---
 
@@ -8,7 +8,7 @@ icon: material/puzzle-outline
 
 ## Phạm vi
 
-`BaseConsensus` định nghĩa giao diện được PoA và PoF triển khai. Lớp cơ sở lưu `name` và `config`; các triển khai cụ thể cung cấp việc xác thực và hoàn tất khối.
+`BaseConsensus` định nghĩa giao diện được PoA và PoF cũ triển khai. Lớp cơ sở lưu `name` và `config`; các triển khai cụ thể cung cấp việc xác thực và hoàn tất khối.
 
 ## Phương thức trừu tượng
 
@@ -18,9 +18,9 @@ icon: material/puzzle-outline
 | `finalize_block(block)` | Trả về khối sau bước hoàn tất riêng của giao thức |
 | `can_create_block(authority_id=None)` | Trả về việc tạo khối có được phép hay không |
 
-PoA và PoF mở rộng `finalize_block()` bằng `authority_id` tùy chọn. Hàm finalizer đã cấu hình của orderer nối đồng thuận với việc tạo khối; block manager của ordering ký và lưu header đã hoàn tất riêng.
+PoA và PoF cũ mở rộng `finalize_block()` bằng `authority_id` tùy chọn. Hàm finalizer đã cấu hình của orderer nối đồng thuận với việc tạo khối; block manager của ordering ký và lưu header đã hoàn tất riêng.
 
-`get_validator_count()` là helper cụ thể trả về zero trong lớp cơ sở và được PoA/PoF ghi đè. Giao diện này không có phương thức `get_consensus_info()`.
+`get_validator_count()` là helper cụ thể trả về zero trong lớp cơ sở và được PoA và PoF cũ ghi đè. Giao diện này không có phương thức `get_consensus_info()`.
 
 ## Xác thực nội dung sự kiện
 
@@ -32,7 +32,7 @@ Kiểm tra thất bại trả về `False`. Bên gọi phải sử dụng kết 
 
 ## Helper ZK dùng chung
 
-Hàm cấp module `_verify_block_zk_proof()` được PoA và PoF gọi khi xác thực khối. `HRC_ENABLE_ZK_PROOFS` bật kiểm tra; xử lý bằng chứng thiếu phụ thuộc vào `HRC_ZK_REQUIRED_MAINCHAIN`. Mock phát triển kiểm tra commitment của public input; tạo/xác minh production chưa được triển khai. Kiểm tra hash và chữ ký thuộc các giao thức cụ thể và bộ xác minh khối.
+Hàm cấp module `_verify_block_zk_proof()` được PoA và PoF cũ gọi khi xác thực khối. `HRC_ENABLE_ZK_PROOFS` bật kiểm tra; xử lý bằng chứng thiếu phụ thuộc vào `HRC_ZK_REQUIRED_MAINCHAIN`. Mock phát triển kiểm tra commitment của public input; tạo/xác minh production chưa được triển khai. Kiểm tra hash và chữ ký thuộc các giao thức cụ thể và bộ xác minh khối.
 
 ## Liên quan
 

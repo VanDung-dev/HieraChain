@@ -38,8 +38,7 @@ journal.log_event(event_dict)
 ## 2. Consensus restart behavior
 
 On restart, the node reloads stored blocks and replays pending journal events.
-Check ledger readiness before accepting traffic. PoA/PoF do not elect a replacement
-leader or synchronize independent API replicas automatically.
+Check ledger readiness before accepting traffic. Production PoA requires the deployment to replace a failed writer and restore its ledger and signing identity. For PoF sharing, also restore the latest issuer channel history and registry, including revocations and withdrawals, before resuming authorization. See [key backup](../workflows/key-backup.md).
 
 ## 3. Deployment recovery responsibilities
 

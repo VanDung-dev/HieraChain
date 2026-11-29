@@ -16,7 +16,7 @@ Importing API client helpers, such as `hierachain.api.storage.ipfs_client`, does
 
 * FastAPI server (`server.py`) is the entry point. It sets up middleware, authentication, and routers.
 * Versioned REST API has three groups (ledger, business, admin) for core operations, business features, and system administration.
-* WebSocket gateway manages subscriptions and broadcast helpers; Sub-Chain and channel event submission calls `broadcast_event()`, while block-commit notifications require an application call to `broadcast_new_block()`.
+* The WebSocket gateway checks read access when delivering subscriptions. Sub-Chains use `broadcast_event()`, channels use `broadcast_channel_event()`, and applications use `broadcast_new_block()` for block-commit notifications.
 * IPFS integration handles off-chain data with AES-256-GCM encryption. Large payloads stay off chain and only the CID is stored on chain.
 
 ## Architecture and security
@@ -78,7 +78,7 @@ These endpoints are for node and system operations:
 
 Connect to `/ws`. To select a chain when connecting, pass `chain_name`, for example `/ws?chain_name=supply_chain`.
 
-When authentication is enabled, send the `X-API-Key` header in the WebSocket handshake. The connection and each subscription require both `chains` and `events` permissions because the current stream sends both kinds of messages to chain subscribers. Sub-Chain and channel event submission call `broadcast_event()` automatically. Block-commit paths do not call `broadcast_new_block()`; an application must supply that block notification integration.
+When authentication is enabled, send the `X-API-Key` header in the WebSocket handshake. The connection and each subscription require both `chains` and `events` permissions. Sub-Chain deliveries use chain read grants. Channel deliveries check the authenticated user's current membership and role against the channel read policy. Applications integrate block notifications through `broadcast_new_block()`.
 
 ### Main message types
 

@@ -8,7 +8,7 @@ icon: material/connection
 
 ## Overview
 
-The WebSocket API accepts chain/event subscriptions and provides broadcast helpers. Sub-Chain and channel event submission now call `broadcast_event()` automatically. Block-commit paths still do not call `broadcast_new_block()`; applications must connect a block source to that helper before subscribers receive block notifications. An asyncio ping task removes connections when a send fails or exceeds its timeout; it does not wait for a client pong.
+The WebSocket API accepts chain and channel subscriptions. Sub-Chain submission calls `broadcast_event()` and channel submission calls `broadcast_channel_event()`. Each channel delivery checks the authenticated member's current read policy, including when a Sub-Chain has the same name. Applications connect a block source to `broadcast_new_block()` for block notifications. An asyncio ping task removes connections when a send fails or times out.
 
 `WebSocketManager` is a singleton (`ws_manager`) shared by the routes within one API process. Multiple workers have separate connection registries.
 
@@ -111,7 +111,7 @@ sequenceDiagram
 | 3. Register | `ConnectionRegistry.add()` stores connection by `connection_id` |
 | 4. Subscribe | `SubscriptionManager.subscribe_to_chain()` links connection to chain |
 | 5. Optional filter | Only `broadcast_event_type()` applies the event-type subscription; `broadcast_event()` sends to all subscribers of the chain. |
-| 6. Broadcast | Event submission calls `broadcast_event()` automatically; an application call to `broadcast_new_block()` fans out block notifications to subscribers |
+| 6. Broadcast | Submission calls `broadcast_event()` for a Sub-Chain or `broadcast_channel_event()` for a channel. Applications call `broadcast_new_block()` for block notifications. |
 | 7. Ping loop | An asyncio task sends JSON pings every 30s; send failures or a 10s send timeout cause disconnection |
 
 ## Error handling
@@ -132,7 +132,7 @@ sequenceDiagram
 | Disconnect | `WebSocketManager.disconnect()` | `api/websocket/manager.py` |
 | Subscribe | `WebSocketManager.subscribe()` | `api/websocket/manager.py` |
 | Broadcast block | `WebSocketManager.broadcast_new_block()` | `api/websocket/manager.py` |
-| Broadcast event | `WebSocketManager.broadcast_event()` | `api/websocket/manager.py` |
+| Broadcast event | `WebSocketManager.broadcast_event()`, `WebSocketManager.broadcast_channel_event()` | `api/websocket/manager.py` |
 | Ping loop | `PingLoopRunner` | `api/websocket/handlers.py` |
 | Message builder | `build_block_added()` / `build_event_message()` | `api/websocket/builders.py` |
 | Connection store | `ConnectionRegistry` | `api/websocket/registry.py` |

@@ -8,7 +8,7 @@ icon: material/server-network
 
 ## Runtime boundaries
 
-An API process initializes a `HierarchyManager` with MainChain and registered Sub-Chains. MainChain/Sub-Chain use PoA or PoF. Deploying multiple API replicas alone does not establish replicated consensus or leader failover. See [Consensus scope](../workflows/consensus_mechanisms.md).
+An API process initializes a `HierarchyManager` with MainChain and registered Sub-Chains. Production uses PoA with a single writer per chain. Configure issuer-controlled sharing with `HRC_FEDERATION_CHANNEL`. [PoF setup](../consensus/pof.md) · [Consensus scope](../workflows/consensus_mechanisms.md)
 
 ## Network and configuration
 
@@ -17,11 +17,11 @@ An API process initializes a `HierarchyManager` with MainChain and registered Su
 | `HRC_API_PORT` | `2661` | REST and WebSocket API |
 | `HRC_P2P_PORT` | `5555` | ZeroMQ transport; container manifests override it |
 | `HRC_PEERS` | Empty | Comma-separated seed peers; `peer-id@host:port` identifies a peer |
-| `HRC_P2P_ENABLED` | `true` | Starts the API lifecycle's network layer |
+| `HRC_P2P_ENABLED` | `true` in dev/test, `false` in production | Starts the development API's network layer |
 
 Use `python -m hierachain` or `hrc node start`. Provision distinct identities, trusted block keys, production API keys and SQL credentials before startup. A health response is liveness; readiness uses `/api/ledger/ready`. Keep the database and each node's `data/` journals persistent. Shared SQL registry storage does not remove the ordering journal's writer ownership requirements.
 
-Terminate HTTPS and configure public access limits at the gateway. Restrict P2P access to the intended network. The API P2P startup path passes seed nodes and transport keys to `NetworkClient`; it provides no cryptographic peer identity or message-signature verification. Optional IPFS requires its daemon and a real 32-byte encryption key. See [Secure deployment](../how-to/secure-deployment.md) and [Configuration](../reference/config.md).
+Terminate HTTPS and configure public access limits at the gateway. Keep the development P2P listener on a trusted network and set `HRC_P2P_ENABLED=false` for production. Optional IPFS requires its daemon and a 32-byte encryption key. See [Secure deployment](../how-to/secure-deployment.md) and [Configuration](../reference/config.md).
 
 ## Kubernetes assets
 

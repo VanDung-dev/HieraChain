@@ -36,7 +36,13 @@ Sao lưu và khôi phục tệp khóa CLI là thao tác thủ công. Sau khi kh�
 
 Provider này dùng mã hóa dẫn xuất từ mật khẩu cho tệp vault cục bộ. Phát triển và kiểm thử là phạm vi sử dụng được tài liệu nguồn nêu, nhưng mã không có điều kiện môi trường để chặn sử dụng trong production; mức độ phù hợp phụ thuộc vào biện pháp kiểm soát và yêu cầu của hệ thống triển khai. Tích hợp HSM hoặc KMS trong production cần `KeyProvider` riêng của ứng dụng. Kho khóa là một key provider, không thay thế JSON danh tính nút đầy đủ.
 
-`HRC_VAULT_TOKEN` và `HRC_VAULT_PATH` do tích hợp Vault của ứng dụng đọc; chúng không cung cấp mật khẩu cho `FileVaultProvider`. Thay đổi đồng thuận không kích hoạt sao lưu tự động.
+`FileVaultProvider` nhận mật khẩu qua constructor. Người vận hành cấu hình sao lưu cho deployment.
+
+## Private collection và federation
+
+Sao lưu `HRC_PRIVATE_COLLECTION_KEY` trong kho bí mật được bảo vệ, tách khỏi snapshot registry. Khôi phục đúng khóa cùng registry tương ứng để mở khóa collection. Giữ an toàn cho bản sao trước migration nếu bản sao còn chứa khóa collection dạng thô.
+
+Với PoF, lưu lịch sử có chữ ký của channel kiểm soát bên phát hành, hierarchy registry, danh tính nút và các khóa tin cậy. Khôi phục và xác minh lịch sử trước khi phục vụ cấp quyền. Bên nhận ghim khóa công khai của bên phát hành và giữ khóa ký riêng nếu gửi biên nhận import. Bản sao lưu của bên nhận không khôi phục được grant đã bị thu hồi.
 
 ## Liên quan
 

@@ -33,9 +33,9 @@ Nếu `ZmqNode.start()` thất bại, nó đóng socket và context của transp
 
 ## Cấu hình P2P (Environment Variables)
 
-| Biến môi trường | Chức năng | Giá trị khuyến nghị (Prod) |
+| Biến môi trường | Chức năng | Giá trị |
 | :--- | :--- | :--- |
-| `HRC_P2P_ENABLED` | Bật lớp mạng P2P | `true` khi dùng peer |
+| `HRC_P2P_ENABLED` | Bật lớp mạng P2P của API phát triển | `true` trong phát triển và kiểm thử, `false` trong production |
 | `HRC_P2P_HOST` / `HRC_P2P_PORT` | Địa chỉ bind cục bộ | Theo môi trường triển khai |
 | `HRC_PEERS` | Danh sách seed node phân tách bằng dấu phẩy (`node_id@ip:port`) | Danh sách peer đã biết |
 

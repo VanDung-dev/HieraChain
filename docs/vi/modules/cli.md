@@ -37,7 +37,7 @@ Dùng để khởi tạo và theo dõi cấu trúc phân cấp của các chuỗ
     *   Hierarchy manager hiện tại gắn sub-chain vào `main`; yêu cầu parent lồng tên khác sẽ bị từ chối rõ ràng.
 
 *   **`hrc chain list`**: Liệt kê toàn bộ các chuỗi hiện có và số lượng block của chúng.
-*   **`hrc chain submit-proof`**: Hiện trả exit code khác 0. Dùng endpoint REST gửi proof có xác thực và SQL storage bền vững.
+*   **`hrc chain submit-proof`**: Hiện trả exit code khác 0. Dùng endpoint REST gửi proof có xác thực và backend ledger bền vững được hỗ trợ.
 
 ### Nhóm lệnh `event` (Quản lý Sự kiện)
 
@@ -107,7 +107,7 @@ hrc --config ./my_data/config.yaml event add logistics_01 start_operation --enti
 # Start the API with the same node configuration
 hrc --config ./my_data/config.yaml node start
 
-# Submit proofs through the authenticated REST API backed by durable SQL storage
+# Submit proofs through the authenticated REST API backed by supported durable ledger storage
 curl -X POST -H "X-API-Key: $HRC_API_KEY" http://localhost:2661/api/ledger/chains/logistics_01/submit-proof
 ```
 

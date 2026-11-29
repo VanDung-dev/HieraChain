@@ -10,12 +10,14 @@ icon: material/numeric-1-circle
 
 Mô tả các endpoint REST trong phiên bản API Ledger dùng để tương tác với HieraChain: quản lý chuỗi, ghi sự kiện, gửi bằng chứng (proof), truy vết thực thể, thống kê và truy xuất block.
 
+Các ví dụ gửi event bằng `curl` chưa có chữ ký dùng cho môi trường phát triển. Cả hai endpoint gửi event yêu cầu payload có chữ ký trong production. Xem [Ký request gửi event](#signing-event-requests).
+
 #### Phụ lục: Ví dụ Gửi Sự kiện kèm IPFS
 
 Khi doanh nghiệp cần lưu trữ các tệp tin lớn (hợp đồng PDF, ảnh sản phẩm) mà không muốn làm phình to blockchain:
 
-1. **Bước 1**: Upload tệp lên IPFS và nhận `CID`.
-2. **Bước 2**: Gửi sự kiện vào HieraChain với `details_cid`.
+1. Mã hóa và tải dữ liệu lên thông qua tích hợp IPFS đã cấu hình, rồi giữ lại `cid`, `nonce` và metadata AAD nếu có.
+2. Gửi tham chiếu qua `details_cid`, `details_nonce` và `details_metadata` nếu đã dùng metadata. Chỉ dùng `details` khi lưu nội tuyến. Request có cả `details` và `details_cid` trả về HTTP 422.
 
 ```bash
 curl -X POST "http://localhost:2661/api/ledger/chains/supply_chain/events" \
@@ -29,7 +31,7 @@ curl -X POST "http://localhost:2661/api/ledger/chains/supply_chain/events" \
      }'
 ```
 
-Dữ liệu này sẽ được HieraChain bảo chứng tính toàn vẹn thông qua mã băm, trong khi nội dung thực tế được lưu trữ an toàn trên mạng lưới IPFS.
+Ledger ghi nhận CID và metadata của event. Việc tải dữ liệu phụ thuộc vào node IPFS đã cấu hình. Để giải mã, cần đúng khóa, nonce và AAD đã dùng ban đầu. Xem [lưu trữ IPFS](../workflows/ipfs-storage.md).
 
 ## Tổng quan endpoint
 
@@ -59,8 +61,8 @@ sequenceDiagram
 
 * GET `/api/ledger/health`: Liveness.
 * GET `/api/ledger/ready`: Readiness khởi tạo/phục hồi hierarchy; HTTP 503 khi chưa khả dụng.
-* GET `/api/ledger/chains`: Liệt kê Main Chain và tất cả Sub-Chain.
-* POST `/api/ledger/chains/{chain_name}/create`: Tạo Sub-Chain mới (nếu chưa có Main Chain sẽ tự tạo). Yêu cầu user đã xác thực có quyền `chains:manage`.
+* GET `/api/ledger/chains`: Liệt kê Main Chain và các Sub-Chain mà bên gọi có quyền đọc.
+* POST `/api/ledger/chains/{chain_name}/create`: Tạo Sub-Chain với query parameter tùy chọn `chain_type` (mặc định `generic`). Khi bật xác thực, key cần có `chains` và `chains:manage`. Trả về `201` nếu tạo mới hoặc `200` nếu chain đã tồn tại.
 * POST `/api/ledger/chains/{chain_name}/events`: Thêm sự kiện vào Sub-Chain. Yêu cầu quyền `events`; `user_id` từ API key đã xác thực trở thành `submitted_by`, cặp `sender`/`signature` nếu có được xác minh trên payload canonical của request. Production từ chối event không ký bằng HTTP 422.
 * POST `/api/ledger/channels/{channel_id}/organizations/{org_id}/events`: Thêm sự kiện vào channel bằng user của API key đã xác thực và role ghi đã đăng ký trong organization.
 * POST `/api/ledger/chains/{chain_name}/submit-proof`: Gửi proof từ Sub-Chain lên Main Chain.
@@ -84,7 +86,7 @@ curl -X POST "http://localhost:2661/api/ledger/channels/supply_chain/organizatio
      }'
 ```
 
-Channel không tồn tại trả về `404`; thiếu user đã xác thực hoặc user không có write role phù hợp trong organization trả về `403`. Phải bật xác thực API key và key cần có quyền `events`. `HierarchyManager` đang hoạt động phải khôi phục channel cùng member registry từ storage bền vững đã cấu hình, hoặc các registry phải được provision trong bộ nhớ trước request. Channel được quản lý bằng SQLite/PostgreSQL lưu record event và block có chữ ký trong stream append-only riêng, refresh theo sequence khi restart hoặc giữa các worker. Ghi event không ghi lại toàn bộ registry. Backend memory chỉ tồn tại trong process.
+Channel không tồn tại trả về `404`; thiếu user đã xác thực hoặc user không có write role phù hợp trong organization trả về `403`. Phải bật xác thực API key và key cần có quyền `events`. `HierarchyManager` đang hoạt động phải khôi phục channel cùng member registry từ storage bền vững đã cấu hình, hoặc các registry phải được provision trong bộ nhớ trước request. Channel được quản lý bằng SQLite, PostgreSQL hoặc `RedisLedgerAdapter` lưu event đang chờ và block có chữ ký trong stream append-only riêng. ACK xác nhận đã tiếp nhận event. Block hoàn tất khi batch đủ kích thước, hết thời gian chờ hoặc có yêu cầu finalize tường minh. Ghi event không ghi lại toàn bộ registry. Backend memory chỉ tồn tại trong process.
 
 ## Schema chính (trích từ `hierachain/api/ledger/schemas.py`)
 
@@ -134,6 +136,34 @@ Channel không tồn tại trả về `404`; thiếu user đã xác thực hoặ
     * `proof_count: int | None`
     * `registered_sub_chains: int | None`
 
+## Ký request gửi event {#signing-event-requests}
+
+Truyền `KeyPair` Ed25519 của ứng dụng để tạo request. Ký body đã qua xác thực schema, gồm `sender` và bỏ trường `signature`. Gửi kết quả bằng API key có quyền ghi tương ứng.
+
+```python
+from time import time
+from uuid import uuid4
+
+from hierachain.api.ledger.schemas import EventRequest
+from hierachain.security.security_utils import KeyPair
+from hierachain.security.verify.signature_verifier import SignatureVerifier
+
+
+def build_signed_event(signing_key: KeyPair) -> dict:
+    request = EventRequest(
+        entity_id="PRODUCT-2024-001",
+        event_type="quality_check",
+        event_id=str(uuid4()),
+        timestamp=time(),
+        details={"result": "passed"},
+        sender=signing_key.public_key,
+    ).model_dump(exclude_none=True)
+    request["signature"] = signing_key.sign(SignatureVerifier.get_canonical_bytes(request))
+    return request
+```
+
+Gửi dictionary trả về dưới dạng JSON đến endpoint event. Giữ nguyên dictionary đã ký để gửi lại với cùng `event_id` và `timestamp`.
+
 ## Ví dụ sử dụng
 
 Giả định server đang chạy tại `http://localhost:2661`:
@@ -174,17 +204,19 @@ curl -X POST http://localhost:2661/api/ledger/chains/supply_chain/events \
 
 Phản hồi:
 
-Event ID dưới đây là giá trị minh họa; ID được tạo có 16 ký tự thập lục phân viết thường.
+Event ID dưới đây là giá trị minh họa; ID được tạo có 32 ký tự thập lục phân viết thường.
 
 ```json
 {
   "success": true,
-  "message": "Event added to chain 'supply_chain'",
-  "event_id": "a1b2c3d4e5f67890"
+  "message": "Event queued for chain 'supply_chain'",
+  "event_id": "a1b2c3d4e5f67890a1b2c3d4e5f67890"
 }
 ```
 
 Phản hồi xác nhận sự kiện đã được ghi journal và đưa vào hàng đợi Ordering; tạo block và lưu block diễn ra bất đồng bộ sau đó.
+
+Chọn `details` nội tuyến hoặc `details_cid` kèm `details_nonce` để lưu ngoài chain. Request có cả `details` và `details_cid` trả HTTP 422, kể cả khi `details` là object rỗng. Chỉ ký các trường thuộc cách lưu đã chọn.
 
 ### 4. Gửi proof lên Main Chain
 
@@ -249,14 +281,17 @@ curl -s "http://localhost:2661/api/ledger/chains/supply_chain/blocks?limit=5&off
 * 200 OK: Thành công cho GET/POST đa số trường hợp.
 * 201 Created: Tạo Sub-Chain thành công.
 * 400 Bad Request: `chain_name` không hợp lệ khi tạo (chỉ cho phép `[a-zA-Z0-9_\-]`).
-* 404 Not Found: Không tìm thấy chuỗi hoặc sub-chain.
+* 403 Forbidden. Bên gọi thiếu quyền với tài nguyên hoặc tổ chức.
+* 404 Not Found. Không tìm thấy chain hoặc channel được yêu cầu.
+* 422 Unprocessable Entity. Event không qua xác thực request hoặc chữ ký.
+* 503 Service Unavailable. Ordering hoặc storage của channel chưa thể tiếp nhận request.
 * 500 Internal Server Error: Lỗi xử lý nội bộ (ví dụ lỗi khi liệt kê chuỗi, khi thêm sự kiện, gửi proof, thống kê, truy xuất blocks).
 
 ## Ghi chú triển khai (rút gọn từ `hierachain/api/ledger/events.py`)
 
 * DI lười (lazy DI): dùng các singleton nhẹ `get_hierarchy_manager()` và `get_entity_tracer()` cho request lifecycle.
-* `POST /api/ledger/chains/{chain_name}/events`: dùng `timestamp` do client cung cấp, nếu không có thì đặt `time.time()`; chuyển `event_id` do client cung cấp thành khóa idempotency của ordering; `details` vắng mặt sẽ thành `{}`.
-* `POST /api/ledger/chains/{chain_name}/submit-proof`: gọi `HierarchyManager.submit_proof_to_main_chain()`; thành công nghĩa là block proof MainChain đã ký được hoàn tất và kiểm tra lại sau khi đọc từ SQL bền vững. Thiếu storage hoặc backend chưa hỗ trợ sẽ trả lỗi.
+* `POST /api/ledger/chains/{chain_name}/events`: dùng `timestamp` do client cung cấp, nếu không có thì đặt `time.time()`; chuyển `event_id` do client cung cấp thành khóa idempotency của ordering; event nội tuyến không có chữ ký và thiếu `details` dùng `{}`. Request có chữ ký giữ lại các trường gốc để xác minh về sau.
+* `POST /api/ledger/chains/{chain_name}/submit-proof`: gọi `HierarchyManager.submit_proof_to_main_chain()`; thành công nghĩa là block proof MainChain đã ký được hoàn tất và kiểm tra lại sau khi đọc từ SQLite, PostgreSQL hoặc `RedisLedgerAdapter`. Thiếu storage hoặc backend chưa hỗ trợ sẽ trả lỗi.
 * `GET /api/ledger/chains/{chain_name}/blocks`: khi `Block` không có `to_event_list`, có fallback chuyển đổi từ Arrow Table (`to_pylist`) để an toàn.
 
 ## Liên quan

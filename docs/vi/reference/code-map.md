@@ -27,7 +27,8 @@ Tài liệu này ánh xạ các khái niệm trong tài liệu kỹ thuật tớ
 | Block Builder | `hierachain/consensus/ordering/block_builder.py` | Xây dựng khối từ các event đã sắp xếp. |
 | Block Manager | `hierachain/consensus/ordering/block_manager.py` | Quản lý vòng đời khối trong hệ thống ordering. |
 | Proof of Authority | `hierachain/consensus/proof_of_authority.py` | Cơ chế đồng thuận PoA (Intra-Organization). |
-| Proof of Federation | `hierachain/consensus/proof_of_federation.py` | Cơ chế đồng thuận PoF (Inter-Organization Consortium). |
+| Bộ chọn PoF cũ | `hierachain/consensus/proof_of_federation.py` | Chọn block MainChain cục bộ trong development và test. |
+| Chia sẻ PoF | `hierachain/hierarchical/federation.py`, `hierachain/hierarchical/federation_records.py` | Bên phát hành kiểm soát chia sẻ trên PoA qua publication, grant, revocation, decision và receipt có chữ ký. |
 
 ## API and interfaces
 
@@ -35,12 +36,13 @@ Tài liệu này ánh xạ các khái niệm trong tài liệu kỹ thuật tớ
 |-----------|----------------|---------|
 | API Server | `hierachain/api/server.py` | Điểm khởi chạy server FastAPI. |
 | API Ledger | `hierachain/api/ledger/router.py` | API cơ bản (Blocks, Chain info). |
-| API Business | `hierachain/api/business/router.py` | API nâng cao (Events, Domain). |
+| API Business | `hierachain/api/business/router.py` | Quản lý tổ chức, thành viên, channel và private collection. |
+| Federation API | `hierachain/api/business/federation.py` | Endpoint cho bên phát hành và bên nhận trong vòng đời chia sẻ PoF. |
 | API Admin | `hierachain/api/admin/` | API hệ thống (Admin, Health). |
 | WebSocket Manager | `hierachain/api/websocket/manager.py` | Quản lý kết nối WebSocket real-time. |
 | IPFS Client | `hierachain/api/storage/ipfs_client.py` | Tích hợp lưu trữ off-chain (AES-256-GCM). |
 | API server entry | `hierachain/__main__.py` | `python -m hierachain` khởi chạy API; `hrc` điều phối lệnh CLI. |
-| SDK Client | `hierachain/sdk/client.py` | Thư viện Python để ứng dụng ngoài tương tác với Chain. |
+| SDK client | `hierachain/sdk/client.py`, `hierachain/sdk/async_client.py` | Truy cập ledger đồng bộ và bất đồng bộ, gồm cấp phép từ bên phát hành cho bản sao federation. |
 
 ## Security and identity
 
@@ -65,7 +67,7 @@ Tài liệu này ánh xạ các khái niệm trong tài liệu kỹ thuật tớ
 |-----------|----------------|---------|
 | Network Client | `hierachain/network/network_client.py` | Giao tiếp & Trao đổi dữ liệu giữa các Node. |
 | ZMQ Transport | `hierachain/network/zmq_transport.py` | Giao thức nhắn tin qua ZeroMQ. |
-| Cross-Chain Sync | `hierachain/cluster/cross_level_sync.py` | Đồng bộ dữ liệu chéo cấp (Main <-> Sub). |
+| Cross-Chain Sync | `hierachain/cluster/cross_level_sync.py` | Cursor đồng bộ và neo proof có chữ ký vào MainChain qua storage bền vững. |
 
 ## CLI and configuration
 

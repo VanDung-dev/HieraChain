@@ -96,7 +96,7 @@ finally:
 
 `start_operation()` acknowledges submission to ordering. `flush_pending_and_finalize()` drains pending work; the entity query verifies the business event reached a finalized block. Proof submission must succeed after durable MainChain storage and readback. `close()` releases owned orderers and storage. Use a different chain name when extending an existing ledger.
 
-PoA defaults to no additional block-spacing delay (`HRC_BLOCK_INTERVAL=0`). Sub-Chain ordering still batches up to 50 events or waits up to 1 second by default. PoF retains its separate 5-second interval configuration.
+PoA defaults to zero additional block spacing (`HRC_BLOCK_INTERVAL=0`). Sub-Chain ordering defaults to batches of 50 events and a 1-second timeout. For versioned sharing between organizations, configure [PoF](../consensus/pof.md) on top of PoA.
 
 ## Start the API
 

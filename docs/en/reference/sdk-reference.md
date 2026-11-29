@@ -28,7 +28,7 @@ config = HieraChainClientConfig(
 
 #### `submit_event(chain_name: str, event_data: dict[str, Any]) -> EventResult`
 
-Submit a new event to a specific sub-chain.
+Submit a new event to a specific Sub-Chain. For production, prepare a [signed request](api-ledger.md#signing-event-requests). The returned `event_id` identifies the accepted event. A receipt for ordering does not confirm block finalization.
 
 *   **Example**: `client.submit_event("supply_chain", {"entity_id": "P001", "event_type": "check"})`
 
@@ -49,6 +49,12 @@ Trace the history of an entity across chains.
 Entity IDs are percent-encoded as one URL path segment. `health_check()` uses the API route `/api/ledger/health`. If `api_key` is configured, the sync and async clients do not follow redirects for read requests; a 3xx response raises `HieraChainAPIError` and the `X-API-Key` is not sent to another origin.
 
 ---
+
+### Authorize a federated copy
+
+Both clients expose `authorize_federated_copy(copy, operation, encrypted_artifact, issuer_public_key) -> SignedUseDecision`. Pass a `FederatedCopy` containing the signed publication and grant, the encrypted artifact as `bytes`, and the issuer's trusted Ed25519 public key as a hex string. The operation is `view` or `import`.
+
+The client checks the artifact digest and sends a fresh challenge to the issuer. It verifies the response signature and binds the decision to that challenge, the signed records and the requested operation. Call again before each managed use, including after reconnecting. An offline issuer, revoked grant, withdrawn publication or local verification error leaves the operation unauthorized. The SDK neither fetches the artifact nor caches an authorization.
 
 ### Example: Off-chain Storage (IPFS)
 
@@ -110,7 +116,7 @@ async def read_node_status(config: HieraChainClientConfig) -> None:
 The SDK retries network failures and uses a circuit breaker to limit requests when the API is unavailable:
 
 #### a. Auto-retry (Exponential Backoff)
-Read requests (`GET`) retry transport failures and HTTP 5xx with `initial_delay * (backoff_multiplier ^ attempt)`, up to `max_retries = 5` times by default. A non-2xx response returned to the client raises `HieraChainAPIError` with its `status_code`; returned 3xx and 4xx responses are not retried. Sync and async clients follow redirects for unauthenticated `GET`, `HEAD`, and `OPTIONS` requests. They disable redirects for those methods when `X-API-Key` is configured, and for `POST` requests. Submission requests are sent once, including after a timeout or 503, because the server has no idempotency contract.
+Read requests (`GET`) retry transport failures and HTTP 5xx with `initial_delay * (backoff_multiplier ^ attempt)`, up to `max_retries = 5` times by default. A non-2xx response returned to the client raises `HieraChainAPIError` with its `status_code`; returned 3xx and 4xx responses are not retried. Sync and async clients follow redirects for unauthenticated `GET`, `HEAD`, and `OPTIONS` requests. They disable redirects for those methods when `X-API-Key` is configured, and for `POST` requests. The SDK sends `POST` once, including on timeout or HTTP 503. To retry a Sub-Chain event manually, reuse its explicit `event_id`, original `timestamp` and unchanged event content.
 
 #### b. Circuit Breaker
 Fail-fast operation (prioritizes early error reporting):

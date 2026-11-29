@@ -37,7 +37,7 @@ Used to initialize and monitor the hierarchical structure of chains.
     *   The current hierarchy manager attaches sub-chains to `main`; a named nested parent is rejected explicitly.
 
 *   **`hrc chain list`**: List all existing chains and their block counts.
-*   **`hrc chain submit-proof`**: Currently exits with a nonzero status. Use the authenticated REST proof endpoint backed by durable SQL storage.
+*   **`hrc chain submit-proof`**: Currently exits with a nonzero status. Use the authenticated REST proof endpoint with supported durable ledger storage.
 
 ### `event` Commands (Event Management)
 
@@ -107,7 +107,7 @@ hrc --config ./my_data/config.yaml event add logistics_01 start_operation --enti
 # Start the API with the same node configuration
 hrc --config ./my_data/config.yaml node start
 
-# Submit proofs through the authenticated REST API backed by durable SQL storage
+# Submit proofs through the authenticated REST API backed by supported durable ledger storage
 curl -X POST -H "X-API-Key: $HRC_API_KEY" http://localhost:2661/api/ledger/chains/logistics_01/submit-proof
 ```
 

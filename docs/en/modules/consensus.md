@@ -1,6 +1,6 @@
 ---
 title: "Consensus Module"
-description: "PoA/PoF block finalization and local event ordering."
+description: "PoA finalization, legacy PoF block verification and local event ordering."
 icon: material/handshake
 ---
 
@@ -8,7 +8,7 @@ icon: material/handshake
 
 ## Scope
 
-The module provides PoA and PoF block finalization and an event ordering service. Their validation rules and integration requirements differ.
+This module provides PoA consensus and local event ordering. It also retains the legacy rotating-leader PoF block implementation. Issuer-controlled sharing lives in the [hierarchical federation workflow](../consensus/pof.md).
 
 ## Components
 
@@ -16,7 +16,7 @@ The module provides PoA and PoF block finalization and an event ordering service
 |:----------|:---------|:----------|
 | Ordering Service | Journals, queues, certifies and batches local events; signs and persists blocks before queueing them for the consumer | [Ordering](../consensus/ordering.md) |
 | PoA | Checks registered authority membership, block signatures and optional timestamp spacing | [PoA](../consensus/poa.md) |
-| PoF | Checks federation membership, scheduled leader and its finalization signature; quorum signature verification is a separate helper | [PoF](../consensus/pof.md) |
+| Legacy PoF | Checks membership, the scheduled leader and its signature. Quorum verification is a separate helper. | [Legacy block verification](../workflows/consensus_mechanisms.md) |
 
 Ordering recovery uses a local durable journal. It does not elect a replicated orderer cluster or provide automatic service failover.
 
@@ -26,7 +26,7 @@ Ordering recovery uses a local durable journal. It does not elect a replicated o
 graph TD
     A[Event Submission] --> B[Journal and Queue]
     B --> C[Certification and Batching]
-    C --> D[Configured PoA or PoF Finalizer]
+    C --> D[PoA Finalizer]
     D --> E[Sign Header and Persist Block]
     E --> F[Commit Queue]
     F --> G[Sub-Chain Consumer and WorldState]
@@ -36,9 +36,9 @@ The submission ID acknowledges journal/queue acceptance. The consumer validates 
 
 ## Hierarchy configuration
 
-MainChain defaults to PoA. `HRC_MAINCHAIN_CONSENSUS` selects PoA or PoF and falls back to `HRC_CONSENSUS_TYPE`. Sub-Chains default to PoA and use their Python `config` to select PoF.
+MainChain and Sub-Chains default to PoA. Set `HRC_MAINCHAIN_CONSENSUS` or its fallback `HRC_CONSENSUS_TYPE` for MainChain. Development and testing can select the legacy `proof_of_federation` implementation, including through a Sub-Chain's Python `config`.
 
-Provision a complete signing identity and approved trusted block keys before creating chains. PoF also needs matching federation membership and validator public keys across nodes. See [Consensus mechanisms](../workflows/consensus_mechanisms.md) and [Quickstart](../getting-started/quickstart.md).
+Provision a complete signing identity and trusted block keys before creating chains. Legacy PoF verification also needs matching validator membership and public keys. See [Consensus mechanisms](../workflows/consensus_mechanisms.md) and [Quickstart](../getting-started/quickstart.md).
 
 ## Related
 

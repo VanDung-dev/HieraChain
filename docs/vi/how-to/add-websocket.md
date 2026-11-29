@@ -8,7 +8,7 @@ icon: material/connection
 
 ## Mục đích
 
-Kết nối WebSocket tới HieraChain để đăng ký subscription và nhận thông điệp từ các helper broadcast. Luồng gửi event Sub-Chain và channel tự gọi `broadcast_event()`; thông báo commit block yêu cầu ứng dụng tự gọi `broadcast_new_block()`. Xem [Workflow WebSocket](../workflows/websocket-streaming.md).
+Kết nối WebSocket tới HieraChain để nhận event từ các subscription được cấp quyền. Sub-Chain gọi `broadcast_event()` và channel gọi `broadcast_channel_event()`. Ứng dụng gọi `broadcast_new_block()` để phát thông báo commit block. Xem [Workflow WebSocket](../workflows/websocket-streaming.md).
 
 ## Kết nối WebSocket
 

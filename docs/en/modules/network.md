@@ -33,9 +33,9 @@ If `ZmqNode.start()` fails, it closes the transport sockets and context before r
 
 ## P2P Configuration (Environment Variables)
 
-| Environment Variable | Function | Recommended Value (Prod) |
+| Environment Variable | Function | Value |
 | :--- | :--- | :--- |
-| `HRC_P2P_ENABLED` | Enable the P2P network layer | `true` when peers are used |
+| `HRC_P2P_ENABLED` | Enable the development API's P2P network layer | `true` in development and testing, `false` in production |
 | `HRC_P2P_HOST` / `HRC_P2P_PORT` | Local bind address | Deployment-specific |
 | `HRC_PEERS` | Comma-separated seed nodes (`node_id@ip:port`) | Known peer list |
 

@@ -44,9 +44,10 @@ Startup loads block headers and ordered events with one SQL range query, while r
 
 | Feature | Current behavior |
 | :--- | :--- |
-| Organization/member/channel registry | SQLite/PostgreSQL persistence and revision checks; explicit memory mode is ephemeral. |
+| Organization/member/channel registry | SQLite, PostgreSQL and `RedisLedgerAdapter` persist the registry and check revisions. Explicit memory mode is ephemeral. |
 | Organization-to-chain assignment | Persistent SubChain grants for `read`, `write`, and `proofs`; enforced by REST and WebSocket APIs. Channel membership remains separate. |
-| Private collections | Collections are persisted in the hierarchy registry snapshot (config, encrypted data store, statistics and encryption key) and restored on restart; explicit memory-only managers remain ephemeral. The API creates collections through `Channel.create_private_collection`. |
+| Private collections | The registry persists configuration, encrypted entries, statistics and wrapped collection keys. Restart requires the same `HRC_PRIVATE_COLLECTION_KEY` to unwrap the keys. Explicit memory-only collections are ephemeral. |
+| Federation sharing | An issuer publishes a scoped artifact from its PoA Sub-Chain and grants `view` or `import` to a named recipient. The signed issuer control ledger governs expiry, revocation and withdrawal. |
 | ZK proofs | Mock hashes are development fixtures. Production proving/verification are unimplemented; see [ZK scope](../security/decentralized-zkp.md). |
 
 `get_cross_chain_statistics()["cross_chain_operations"]` is a reserved field that currently returns `0`, not a measured completed-operation count. A facade method or configuration option alone does not establish end-to-end feature support.
@@ -55,15 +56,16 @@ Organization/member/channel access metadata is persisted with an internal `_revi
 
 Legacy registry snapshots containing embedded ledgers are validated and migrated during recovery. Registry replacement and per-channel seed records commit atomically; a failed migration preserves the old snapshot. Upgrade all registry writers together and stop older writers before migration: mixing snapshot writers with append-only writers is unsupported. Custom storage adapters must support `save_hierarchy_registry(state, expected_revision=..., channel_ledgers=...)`, atomically initialize the supplied ledger seeds, and reject stale revisions. They must also implement `append_channel_record(channel_id, record, expected_sequence=..., expected_registry_revision=...)` and `load_channel_records(channel_id, after_sequence=...)`.
 
-Channel submission appends one durable event record before returning success; a storage failure returns HTTP 503 and leaves pending events and counters unchanged. Each append atomically checks both the registry access revision and the channel sequence, so stale workers cannot overwrite history or append using a revoked access snapshot. Finalization appends a signed block record that consumes the current pending batch. Channel submission also auto-finalizes when pending events reach `configuration["block_size"]` (default `500`); explicit `finalize_block()` remains available for earlier flushes. SQL adapters store the channel head and records in `channel_ledger_heads` and `channel_ledger_records`; Redis helpers use a per-channel list with WATCH/MULTI checks. Event writes leave registry metadata unchanged and do not serialize earlier blocks or other channels. Finalization writes only the new block batch.
+Channel submission appends one durable event record before returning success; a storage failure returns HTTP 503 and leaves pending events and counters unchanged. Each append atomically checks both the registry access revision and the channel sequence, so stale workers cannot overwrite history or append using a revoked access snapshot. Finalization appends a signed block record that consumes the current pending batch. Channel submission auto-finalizes at `configuration["block_size"]` (default `500`) or `configuration["batch_timeout"]` (default `2` seconds from the oldest pending event). Restart resumes the timer for pending events. Call `finalize_block()` to flush early. SQL adapters store the channel head and records in `channel_ledger_heads` and `channel_ledger_records`; Redis helpers use a per-channel list with WATCH/MULTI checks. Event writes leave registry metadata unchanged and do not serialize earlier blocks or other channels. Finalization writes only the new block batch.
 
 Restart replays channel records, restores pending events, verifies every finalized block against trusted keys and its pending batch, and rebuilds submission counters. Subsequent refreshes apply only the new suffix and update counters incrementally. Invalid suffixes leave local ledger state unchanged. Queries still return finalized blocks; an acceptance ACK does not mean finalization has occurred. Direct channels and explicit memory-only managers remain ephemeral. Full startup verification, ledger memory usage and retained record storage still grow with history; this change adds no retention/compaction. Local access operations retain the manager registry lock.
 
 ### 2.4 Multi-organization, channels, and private data
 
 * `multi_org.py`: Manages member organizations and affiliations for multi-organization channels.
-* `channel/manager.py`: Partitions communication between specific groups of organizations.
-* `private_data.py`: Provides in-memory encrypted collections and hash helpers; durable storage and automatic ledger anchoring require caller integration.
+* `channel/channel.py` and `channel/policy.py` implement channel membership and role checks for reads and writes.
+* `private_data.py` handles encrypted collection entries and hash helpers. `hierarchy_manager/registry.py` persists collections for managed storage.
+* `federation.py` and `federation_records.py` implement signed [PoF sharing](../consensus/pof.md).
 
 ### 2.5 Organization-to-SubChain access
 

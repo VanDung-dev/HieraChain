@@ -19,7 +19,9 @@ This security layer determines "Who are you?" (authentication) and "What are you
 ## Authorization checks
 
 * API key permissions must be a list of strings. The wildcard is the exact permission `all`; malformed permission data denies access.
-* Revocation is checked on every request and bypasses cached key permissions.
+* Revocation is checked on every HTTP request and bypasses cached key permissions.
+* WebSocket delivery checks the current resource policy. Sub-Chain broadcasts use chain `read` access. Channel broadcasts use the registered organization role and the channel read policy, including for wildcard subscriptions.
+* PoF routes require `federation:manage` for the registered issuer administrator or `federation:access` for a registered recipient. A PoF grant authorizes the named operation on one publication version. Sub-Chain and channel access remain subject to their own policies. See [PoF sharing](../consensus/pof.md).
 
 ---
 

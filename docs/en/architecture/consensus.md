@@ -1,6 +1,6 @@
 ---
 title: "Consensus & Ordering"
-description: "Overview of PoA/PoF and Ordering Service in HieraChain; configuration, flow, and invariants."
+description: "PoA block finalization, legacy PoF verification and local ordering in HieraChain."
 icon: material/sync
 ---
 
@@ -12,9 +12,9 @@ This page describes the consensus mechanisms and the Ordering Service that Hiera
 
 ## Architecture and concepts
 
-* Base Consensus: `hierachain/consensus/base_consensus.py` defines the base interface for PoA and PoF.
+* Base consensus: `hierachain/consensus/base_consensus.py` defines the block interface used by PoA and the legacy PoF verifier.
 * Proof of Authority (PoA): `hierachain/consensus/proof_of_authority.py` provides intra-organization consensus with a single MainChain that manages internal domain Sub-Chains.
-* Proof of Federation (PoF): `hierachain/consensus/proof_of_federation.py` implements federation membership, rotating leader validation and a leader signature for consortium integration; ordinary block validation does not collect multi-party quorum votes.
+* Legacy PoF block consensus: `hierachain/consensus/proof_of_federation.py` verifies the scheduled leader and its signature over the pre-finalization block. [PoF sharing](../consensus/pof.md) uses a separate issuer channel over PoA Sub-Chains.
 * Ordering Service: `hierachain/consensus/ordering/` orders events before block creation and is built from several components (Processor, Certifier, BlockBuilder).
 
 ### Typical flow
@@ -23,7 +23,7 @@ This page describes the consensus mechanisms and the Ordering Service that Hiera
 sequenceDiagram
     participant SC as Sub-Chain
     participant OS as Ordering Service
-    participant C as Consensus (PoA/PoF)
+    participant C as PoA Finalizer
     participant MC as Main Chain
 
     SC->>OS: 1. Submit Event
@@ -41,16 +41,15 @@ sequenceDiagram
 
 1. A Sub-Chain receives an event and pushes it to the Ordering Service queue.
 2. The Ordering Service batches events by size and time thresholds, creates a block, runs its configured consensus finalizer, signs the header and persists the block before queueing it.
-3. The Sub-Chain consumer validates and applies the persisted block without changing its index, hash or signature. Sub-Chain consensus is PoA by default or PoF when configured.
+3. The Sub-Chain consumer validates and applies the stored block with its original index, hash and signature. Production uses PoA.
 4. If Main Chain anchoring is enabled, the Sub-Chain sends a proof containing the latest Sub-Chain block hash to the Main Chain for recording.
 
 ## Configuration
 
 Variables in `hierachain/config/settings.py`:
 
-* `CONSENSUS_TYPE`: `proof_of_authority` (default) or `proof_of_federation`.
-* `VALIDATOR_TIMEOUT`: declared validator timeout exposed by the settings helper.
-* `CONSENSUS_FEDERATION_CONFIG`: declared federation defaults; current MainChain/SubChain constructors do not apply this dictionary to PoF. Configure the actual consensus instance consistently across nodes.
+* `HRC_MAINCHAIN_CONSENSUS` selects MainChain consensus and falls back to `HRC_CONSENSUS_TYPE`. `proof_of_authority` is the default. Development and testing also accept the legacy `proof_of_federation` selector.
+* `HRC_BLOCK_INTERVAL` sets additional PoA block spacing. The legacy block implementation keeps its own instance configuration.
 
 Environment example:
 
@@ -62,7 +61,7 @@ HRC_ZK_REQUIRED_MAINCHAIN=false
 ## Features and limitations
 
 * PoA trusts registered authorities. Throughput depends on batching, journal synchronization and storage.
-* PoF balances trust and distribution, but it requires federation membership to be managed.
+* Legacy PoF verification requires matching validator membership and public keys. The normal block path verifies the leader signature. The quorum helper is separate.
 * Ordering keeps event order and batching stable before a block is finalized.
 
 ## Related

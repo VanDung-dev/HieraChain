@@ -8,7 +8,7 @@ icon: material/server-network
 
 ## Giới hạn runtime
 
-Một process API khởi tạo `HierarchyManager` gồm MainChain và các Sub-Chain đã đăng ký. MainChain/Sub-Chain dùng PoA hoặc PoF. Chỉ triển khai nhiều replica API không tạo đồng thuận nhân bản hoặc failover leader. Xem [Phạm vi đồng thuận](../workflows/consensus_mechanisms.md).
+Một process API khởi tạo `HierarchyManager` gồm MainChain và các Sub-Chain đã đăng ký. Production dùng PoA với một writer cho mỗi chain. Cấu hình chia sẻ dưới quyền bên phát hành bằng `HRC_FEDERATION_CHANNEL`. [Thiết lập PoF](../consensus/pof.md) · [Phạm vi đồng thuận](../workflows/consensus_mechanisms.md)
 
 ## Mạng và cấu hình
 
@@ -17,11 +17,11 @@ Một process API khởi tạo `HierarchyManager` gồm MainChain và các Sub-C
 | `HRC_API_PORT` | `2661` | API REST và WebSocket |
 | `HRC_P2P_PORT` | `5555` | Transport ZeroMQ; manifest container ghi đè |
 | `HRC_PEERS` | Rỗng | Seed peer phân tách dấu phẩy; `peer-id@host:port` định danh peer |
-| `HRC_P2P_ENABLED` | `true` | Khởi động lớp mạng trong lifecycle API |
+| `HRC_P2P_ENABLED` | `true` ở dev/test, `false` ở production | Khởi động lớp mạng của API phát triển |
 
 Dùng `python -m hierachain` hoặc `hrc node start`. Cấp identity riêng, trusted block key, API key production và credential SQL trước khi khởi động. Phản hồi health là liveness; readiness dùng `/api/ledger/ready`. Lưu bền database và journal `data/` từng node. Registry SQL dùng chung không loại bỏ yêu cầu quyền sở hữu writer của journal ordering.
 
-Terminate HTTPS và cấu hình giới hạn truy cập công khai ở gateway. Giới hạn P2P trong mạng dự kiến. Luồng khởi động P2P của API truyền seed node và transport key vào `NetworkClient`; nó không cung cấp danh tính peer bằng mật mã hay xác minh chữ ký message. IPFS tùy chọn cần daemon và encryption key thật dài 32 byte. Xem [Triển khai an toàn](../how-to/secure-deployment.md) và [Cấu hình](../reference/config.md).
+Kết thúc HTTPS và cấu hình giới hạn truy cập công khai ở gateway. Giới hạn P2P trong mạng phát triển tin cậy và đặt `HRC_P2P_ENABLED=false` cho production. IPFS tùy chọn cần daemon và khóa mã hóa 32 byte. Xem [Triển khai an toàn](../how-to/secure-deployment.md) và [Cấu hình](../reference/config.md).
 
 ## Tài nguyên Kubernetes
 

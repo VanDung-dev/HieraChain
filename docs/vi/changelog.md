@@ -8,7 +8,12 @@ icon: material/history
 
 ## Unreleased
 
-??? warning "Breaking Changes (64)"
+??? warning "Breaking Changes (66)"
+
+    * 2026-11-30
+
+        * **Config & Runtime (Xác thực Runtime Ledger ở Production)**: Thêm `validate_ledger_runtime()` (`hierachain/config/settings.py`) và áp dụng trong `hierachain/api/server.py`, `hierachain/hierarchical/main_chain/base.py` và `hierachain/hierarchical/sub_chain/base.py`; các kiểu đồng thuận không hỗ trợ nay raise `ValueError`, và production từ chối runtime ledger `proof_of_federation` cũng như ZK proving khi `ENABLE_ZK_PROOFS` hoặc `ZK_PROOF_REQUIRED_FOR_MAINCHAIN` được bật. API production cũng từ chối khởi động khi `HRC_P2P_ENABLED=true`, và `ProductionSettings.P2P_ENABLED` đọc `HRC_P2P_ENABLED` (mặc định `false`) — các deployment đang dùng chế độ runtime PoF, ZK proving hoặc P2P ở production phải chuyển đổi trước khi nâng cấp.
+        * **API (Hợp đồng Request & Response Event Ledger)**: `EventRequest` (`hierachain/api/ledger/schemas.py`) nay từ chối payload cung cấp cả `details` và `details_cid`, và `POST /api/ledger/chains/{chain_name}/events` (`hierachain/api/ledger/events.py`) nay báo `Event queued for chain '{chain_name}'` với ví dụ schema được cập nhật — client gửi cả chi tiết inline và tham chiếu off-chain, hoặc đang khớp thông báo add-event cũ, phải cập nhật.
 
     * 2026-11-13
 
@@ -140,7 +145,15 @@ icon: material/history
 
         * **Cluster**: Loại bỏ `StateSyncManager` (`hierachain/cluster/state_sync_manager.py`) và các export liên quan khỏi `hierachain/cluster/__init__.py`.
 
-??? note "Improvements (79)"
+??? note "Improvements (84)"
+
+    * 2026-11-30
+
+        * **Hierarchical & API (Kiểm soát Truy cập Federation Có Ký)**: Thêm bản ghi federation có ký và điều phối truy cập liên tổ chức (`hierachain/hierarchical/federation.py`, `hierachain/hierarchical/federation_records.py`) cùng endpoint business có xác thực cho publication, grant, revocation, status, authorization và receipt (`hierachain/api/business/federation.py`, `hierachain/api/business/router.py`). `HierarchyManager` nạp kênh federation đã cấu hình (`HRC_FEDERATION_CHANNEL`, `hierachain/config/settings.py`, `hierachain/hierarchical/hierarchy_manager/base.py`) và cung cấp kiểm tra đọc kênh theo vai trò cùng lập lịch finalize theo timeout cho event kênh đang chờ (`hierachain/hierarchical/channel/channel.py`, `hierachain/hierarchical/channel/policy.py`, `hierachain/hierarchical/hierarchy_manager/org_ops.py`, `hierachain/hierarchical/hierarchy_manager/organization.py`, `hierachain/hierarchical/hierarchy_manager/registry.py`, `hierachain/hierarchical/hierarchy_manager/bootstrap.py`).
+        * **Bảo mật & Lưu trữ (Bảo vệ Khóa Private Collection)**: Snapshot private collection nay bọc khóa mã hóa bằng `HRC_PRIVATE_COLLECTION_KEY` cho kênh bền và di chuyển khóa legacy không bọc khi khôi phục; khóa lưu trữ không hợp lệ hoặc thiếu sẽ bị từ chối (`hierachain/hierarchical/private_data.py`, `hierachain/hierarchical/hierarchy_manager/registry.py`, `hierachain/hierarchical/channel/channel.py`, `hierachain/config/product_config_template.py`).
+        * **API & WebSocket (Phân phối Kênh và Bảo vệ Runtime)**: Gửi event kênh nay broadcast qua `ws_manager.broadcast_channel_event()` với kiểm tra phân quyền tài nguyên WebSocket theo từng tài nguyên (`hierachain/api/ledger/events.py`, `hierachain/api/websocket/endpoints.py`, `hierachain/api/websocket/manager.py`, `hierachain/api/websocket/registry.py`), lỗi persist private collection được ánh xạ thành HTTP 503 (`hierachain/api/business/channels.py`), và handler HTTP exception giữ nguyên response header (`hierachain/api/server.py`).
+        * **SDK (Ủy quyền Federated Copy)**: Thêm `authorize_federated_copy()` cho client sync và async và export `FederatedCopy` từ `hierachain.sdk` (`hierachain/sdk/client.py`, `hierachain/sdk/async_client.py`, `hierachain/sdk/__init__.py`).
+        * **Cluster & Main Chain (Xác minh Proof Anchor Tăng dần)**: `_persist_proof_anchor()` tái dùng tip bền đã xác minh và chỉ kiểm tra các block mới được append, trong khi lập chỉ mục proof của Main Chain có thể rebuild từ các batch block đã xác minh và theo dõi proof tip đã xác minh (`hierachain/cluster/cross_level_sync.py`, `hierachain/hierarchical/main_chain/proofs.py`, `hierachain/hierarchical/main_chain/base.py`).
 
     * 2026-11-20
 
@@ -302,7 +315,12 @@ icon: material/history
         * **Đồng thuận (Ordering Service)**: Giới hạn dung lượng hàng đợi `event_pool` bằng `Settings.EVENT_POOL_MAX_SIZE` trong `hierachain/consensus/ordering/service.py` nhằm chống tràn bộ nhớ, đồng thời bổ sung xử lý chế độ bảo trì trong `submit_event` để chờ kích hoạt (`wait_for_active()`) và từ chối gửi event khi dịch vụ không ở trạng thái hoạt động.
         * **API (Ledger Events)**: Cập nhật endpoint `add_event` tại `/api/ledger/events` (`hierachain/api/ledger/events.py`) để trả về `event_id` có thẩm quyền trực tiếp từ `sub_chain.add_event(event)` thay vì tạo mã định danh vị trí giả lập.
 
-??? warning "Fix (57)"
+??? warning "Fix (59)"
+
+    * 2026-11-30
+
+        * **Bảo mật (Chuẩn hóa Trường Event Ledger)**: Thêm `normalize_ledger_event_fields()` và áp dụng khi xác minh chữ ký để sanitize `entity_id`, `event_type` và `details` lồng nhau nhất quán trước khi so sánh canonical (`hierachain/security/verify/signature_verifier.py`).
+        * **Đồng thuận (Xác minh Event Canonical)**: `_verify_canonical_event()` (`hierachain/consensus/ordering/utils.py`) chuẩn hóa nội dung API đã ký trước khi so sánh các trường event đã order, chấp nhận payload canonical bỏ qua `details` khi runtime details là object rỗng, và xử lý sự hiện diện của `details_metadata` nhất quán; `ProofOfFederation` được ghi nhận là hỗ trợ block-consensus legacy cho lịch sử hiện có (`hierachain/consensus/proof_of_federation.py`).
 
     * 2026-11-28
 

@@ -41,7 +41,7 @@ HTTP SDK gửi dữ liệu sự kiện của bên gọi đến Ledger API dướ
 | `index` | Vị trí khối trong chuỗi |
 | `timestamp` | Thời điểm tạo khối |
 | `previous_hash` | Hash của khối trước |
-| `nonce` | Trường header được đưa vào tuần tự hóa và tính hash; PoA/PoF không dùng trường này cho đồng thuận dựa trên công việc tính toán |
+| `nonce` | Trường header được đưa vào tuần tự hóa và tính hash |
 | `merkle_root` | Gốc được tính từ các sự kiện của khối |
 | `hash` | Hash đã tính của khối |
 | `creator_id` | Danh tính nút ký khối |
@@ -56,7 +56,7 @@ Các trường header không phải một lược đồ sự kiện Arrow bổ s
 3. Bộ xử lý nền chứng nhận và gom sự kiện thành lô. Block manager gán chỉ số và liên kết khối, chạy bước hoàn tất đồng thuận, ký header và lưu khối bền vững trước khi xếp hàng cho consumer của Sub-Chain.
 4. Consumer xác thực và áp dụng nguyên trạng khối đã lưu, cập nhật WorldState và kiểm tra đã đến lúc gửi bằng chứng hay chưa.
 
-Xem [Gửi sự kiện](../workflows/event-submission.md) để biết cách xử lý lỗi. Runtime MainChain/SubChain chọn PoA hoặc PoF.
+Xem [Gửi sự kiện](../workflows/event-submission.md) để biết cách xử lý lỗi. MainChain và Sub-Chain dùng PoA trong production.
 
 ## Tuần tự hóa và truyền tải
 

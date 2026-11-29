@@ -1,46 +1,44 @@
 ---
 title: "Proof of Federation (PoF)"
-description: "Thành viên validator PoF, luân phiên leader xác định, xác thực chữ ký và giới hạn tích hợp quorum."
-icon: material/account-group-outline
+description: "Chia sẻ, hết hạn và thu hồi phiên bản phát hành từ Sub-Chain PoA dưới quyền của bên phát hành."
 ---
 
 # Proof of Federation (PoF)
 
-`hierachain/consensus/proof_of_federation.py` triển khai danh sách validator đã sắp xếp, luân phiên leader xác định và chữ ký finalization Ed25519. Chọn rõ ràng cho MainChain bằng `HRC_MAINCHAIN_CONSENSUS=proof_of_federation`. Mặc định vẫn là PoA.
+PoF ghi nhận quyết định chia sẻ giữa các tổ chức. Sub-Chain PoA của bên phát hành neo phiên bản nguồn. Bên phát hành ký bản công bố chứa block nguồn và digest của gói mã hóa, rồi ký quyền dành riêng cho một tổ chức nhận. Mỗi quyền xác định `view`, `import` hoặc cả hai, cùng thời điểm hết hạn dạng Unix UTC tính bằng giây. Gateway của bên phát hành giữ và truyền gói mã hóa qua kênh có kiểm soát truy cập hiện có.
 
-## Cấu hình
+## Thiết lập
 
-| Khóa cấu hình Python | Mặc định | Ý nghĩa |
-|----------------------|----------|---------|
-| `min_validators` | `3` | Số thành viên tối thiểu cho `can_create_block()` |
-| `block_interval` | `5.0` | Validation yêu cầu giãn cách ít nhất 80% giá trị này |
-| `enforce_rotation` | `True` | Kiểm tra signer theo `validators[index % count]` |
+1. Tạo một business channel lưu bền vững chỉ có tổ chức phát hành và đặt `HRC_FEDERATION_CHANNEL` thành ID của channel trên API bên phát hành. Các worker dùng chung ledger sử dụng cùng danh tính ký đã được tin cậy.
+2. Gán quyền `write` trực tiếp trên từng Sub-Chain PoA nguồn cho tổ chức phát hành. Cấp scope API `federation:manage` cho quản trị viên của tổ chức đó.
+3. Đăng ký tổ chức nhận và người dùng được phép trên hệ thống bên phát hành. Cấp scope `federation:access` cho họ. Cấu hình khóa công khai tin cậy của bên phát hành trong ứng dụng nhận và cung cấp khóa Ed25519 ký biên nhận của bên nhận khi cấp quyền.
 
-Các khóa cấu hình này thuộc instance đồng thuận. Hàm khởi tạo MainChain/SubChain hiện không tự áp dụng `CONSENSUS_FEDERATION_CONFIG`.
+## Vòng đời API
 
-Cấp public key thật của từng validator khi gọi `add_validator(validator_id, metadata={"public_key": ...})`. Các node phải thống nhất thành viên và khóa. Chỉ đặt selector không cấp đủ cấu hình federation. Thành viên validator được snapshot theo chiều cao block, nên thay đổi từ `add_validator()`/`remove_validator()` có hiệu lực từ chiều cao kế tiếp thay vì đổi leader của chiều cao đang xử lý.
+Các route dùng tiền tố `/api/business/federation`.
 
-## Luồng xác thực
+| Method và path | Mục đích |
+|---|---|
+| `POST /publications` | Công bố `publication_id`, `chain_name`, `block_index` và `artifact_digest` |
+| `POST /grants` | Cấp `grant_id`, `publication_id`, `recipient_org`, `recipient_public_key`, `operations` và `expires_at` |
+| `GET /issued-grants/{grant_id}` | Quản trị viên bên phát hành xem trạng thái và biên nhận |
+| `GET /grants/{grant_id}` | Bên nhận được cấp quyền xem trạng thái và biên nhận |
+| `POST /grants/{grant_id}/authorize` | Lấy quyết định có chữ ký của bên phát hành cho `operation`, `artifact_digest` và `challenge` UUID mới |
+| `POST /revocations` | Thu hồi một quyền hoặc rút phiên bản đối với mọi quyền bằng `target` và `target_id` |
+| `POST /grants/{grant_id}/receipts` | Ghi biên nhận `received` hoặc `revocation_received` do bên nhận ký, dùng `kind`, `reference` và `signature` |
 
-```mermaid
-flowchart TD
-    A[Proposed finalized block] --> B{Structure and timestamp spacing valid?}
-    B -->|Yes| C{Expected leader when rotation enabled?}
-    C -->|Yes| D{Leader signature matches reconstructed payload?}
-    D -->|Yes| E{Shared optional ZK check passes?}
-    E -->|Yes| F[Validation succeeds]
-    B -->|No| R[Reject]
-    C -->|No| R
-    D -->|No| R
-    E -->|No| R
-```
+ID bản công bố và ID quyền là UUID. Digest là SHA-256 dạng hex. Giữ nguyên ID khi gửi lại yêu cầu. Rút phiên bản chặn việc cấp quyền mới cho phiên bản đó. Thu hồi chặn quyền tương ứng ngay cả khi biên nhận chưa tới. Bên phát hành ghi các bản ghi có chữ ký nối với nhau bằng digest vào storage bền vững của channel trước khi trả thành công. Thu hồi có hiệu lực ngay khi đã lưu, kể cả khi bản ghi còn chờ vào block hoàn tất. Khi cấp phép, bên phát hành làm mới trạng thái và từ chối nếu không đọc hoặc xác minh được dữ liệu. Bên nhận dùng khóa của mình để ký dữ liệu từ `receipt_message()`. Tham chiếu là digest của quyền đã ký đối với `received` hoặc digest của quyết định thu hồi đã ký đối với `revocation_received`.
 
-Helper `_verify_block_quorum()` thông thường kiểm tra chữ ký leader, không kiểm tra chữ ký quorum nhiều bên. Hàm riêng `verify_quorum_signatures(message, signatures, required_count=None)` đếm validator đã đăng ký khác nhau, mặc định `floor(2n/3)+1`. Hàm này không tự được gọi để thu thập phiếu khi finalize block. Class chưa triển khai failover tự động hoặc thay leader theo timeout.
+## Bản sao và sử dụng khi offline
 
-Xác minh ZK là tùy chọn dùng chung với PoA. Mock proof phát triển không bảo đảm zero-knowledge; tạo/xác minh production chưa khả dụng. `HRC_BLOCK_INTERVAL` đổi giãn cách PoA và không đổi interval PoF.
+Bản sao gồm gói dữ liệu, bản công bố đã ký và quyền đã ký. Cả hai client Python SDK cung cấp `authorize_federated_copy()`. SDK xác minh chữ ký và digest của gói dữ liệu, yêu cầu bên phát hành ký quyết định mới rồi đối chiếu phản hồi với challenge của lần sử dụng đó. Gateway và hệ thống nhập dữ liệu phải kiểm tra trước khi bàn giao hoặc dùng bản sao. Khi bên phát hành offline, quyền hiện hành của bản sao chưa được xác minh. Ứng dụng chặn lần sử dụng nếu kiểm tra thất bại.
 
-## Liên quan
+Khi kết nối lại, bên nhận có thể lấy trạng thái hiện tại và ký xác nhận đã nhận thông báo thu hồi. Biên nhận `received` đến muộn bổ sung lịch sử kiểm toán, quyền vẫn bị thu hồi hoặc phiên bản vẫn bị rút. Bản rõ được lưu ngoài ứng dụng tích hợp nằm dưới quyền kiểm soát của bên nhận. Biên nhận thu hồi xác nhận bên nhận đã nhận thông báo.
 
-* [PoA](poa.md)
-* [Phạm vi runtime đồng thuận](../workflows/consensus_mechanisms.md)
-* [Triển khai ZK](../architecture/zk-proofs.md)
+Ví dụ, tổ chức A chia sẻ một trích đoạn đã mã hóa với B. B có thể giữ bản sao gói mã hóa cùng các bản ghi có chữ ký khi mất kết nối. Nếu A rút phiên bản trong thời gian đó, SDK không lấy được quyết định cấp phép mới khi ngoại tuyến, và bên phát hành từ chối yêu cầu cấp phép tiếp theo sau khi B kết nối lại. Bản sao vẫn tham chiếu bản công bố và grant gốc của A.
+
+Channel của bên phát hành lưu quyết định có chữ ký và digest. Dữ liệu lâm sàng và mã định danh bệnh nhân đi qua kênh trao đổi bảo mật riêng. PoF xác nhận bên phát hành công bố gói đã chọn từ một block nguồn cụ thể. Ứng dụng cần bằng chứng độc lập cho từng trường sử dụng một cơ chế cam kết riêng.
+
+## Tương thích đồng thuận cũ
+
+`hierachain.consensus.ProofOfFederation` giữ định dạng block luân phiên leader và bộ xác minh cho lịch sử cũ. Selector `proof_of_federation` cũ vẫn có trong môi trường phát triển và kiểm thử. Production dùng PoA làm đồng thuận của chain và bật luồng chia sẻ bằng `HRC_FEDERATION_CHANNEL`.

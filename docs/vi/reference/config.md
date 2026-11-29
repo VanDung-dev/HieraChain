@@ -40,13 +40,10 @@ print(settings.AUTH_ENABLED)
 
 ### Đồng thuận và blockchain
 
-* `HRC_CONSENSUS_TYPE` / `HRC_MAINCHAIN_CONSENSUS` (alias, mặc định: `proof_of_authority`; hỗ trợ: `proof_of_authority`, `proof_of_federation`)
-
-* `HRC_BLOCK_INTERVAL` (mặc định `0.0` giây): giãn cách bổ sung PoA; khi dương, validation dùng ít nhất nửa interval. Không điều khiển interval PoF. Batching Sub-Chain mặc định vẫn dùng 50 event và timeout 1 giây.
-* `CONSENSUS_FEDERATION_CONFIG`: cấu hình federation (min_validators: 3, block_interval: 5.0). Đây là thuộc tính Settings, không phải biến môi trường.
-* `VALIDATOR_TIMEOUT` (mặc định: `30` giây). Thuộc tính Settings.
-* Giới hạn block: `BLOCK_SIZE_LIMIT` (mặc định: `1000` events/block ở dev, `10` ở test)
-* `PROOF_SUBMISSION_INTERVAL` (mặc định: `300` giây ở dev, `10` ở test)
+* `HRC_CONSENSUS_TYPE` / `HRC_MAINCHAIN_CONSENSUS` (alias, mặc định: `proof_of_authority`). Môi trường phát triển và kiểm thử cũng chấp nhận selector block cũ `proof_of_federation`.
+* `HRC_FEDERATION_CHANNEL` (mặc định: rỗng). Đặt ID của channel lưu bền vững dành riêng cho bên phát hành để bật công bố và cấp quyền PoF. Luồng chia sẻ sử dụng các Sub-Chain PoA. [Thiết lập PoF](../consensus/pof.md)
+* `HRC_BLOCK_INTERVAL` (mặc định `0.0` giây) đặt giãn cách bổ sung cho PoA. Khi interval dương, bước xác minh yêu cầu ít nhất nửa khoảng giãn cách này. Ordering của Sub-Chain mặc định dùng `block_size=50` và `batch_timeout=1.0` giây.
+* Gọi `HierarchyManager.configure_auto_proof_submission(enabled, interval=60.0)` để cấu hình gửi proof tự động. Tính năng mặc định tắt.
 * `HRC_VALIDATOR_IDENTITY`: đường dẫn tệp danh tính nút đầy đủ (mặc định: `validator_key.json`). Tệp phải có ID nút/MSP, khóa ký riêng/công khai và khóa truyền tải riêng/công khai; đầu ra hai trường của `hrc key generate` chưa đủ. Xem [Khởi động nhanh](../getting-started/quickstart.md).
 * `HRC_BLOCK_TRUSTED_KEYS_FILE`: file JSON bắt buộc ánh xạ `creator_id` tới public key Ed25519 dạng hex. Khóa node trong `HRC_VALIDATOR_IDENTITY` phải khớp mục tương ứng. Thiếu file hoặc khóa không khớp sẽ chặn chain/API khởi động. Mọi block, kể cả genesis, đều cần chữ ký tin cậy. Chain cũ có block không ký cần được di chuyển dữ liệu trước khi khởi động.
 
@@ -81,6 +78,7 @@ print(settings.AUTH_ENABLED)
 * `HRC_AUTH_STATE_REDIS_URL` (tùy chọn): khi đặt, API key revocation, brute-force lockout, chống replay nonce của secure-event và rate limit verify-identity dùng cùng Redis giữa các host. Cần cấu hình Redis persistence nếu trạng thái này phải tồn tại sau khi Redis khởi động lại. Lỗi backend sẽ từ chối request thay vì dùng trạng thái cục bộ.
 * `HRC_API_STATE_DB` (tùy chọn, mặc định: rỗng): khi đặt và `HRC_AUTH_STATE_REDIS_URL` rỗng, chống replay nonce của secure-event và rate limit verify-identity dùng file SQLite dùng chung này. Đây là lựa chọn nhiều worker trên một host; để rỗng sẽ dùng fallback bộ nhớ trong tiến trình.
 * `HRC_API_KEY_LOCATION` (`header`), `HRC_API_KEY_NAME` (`X-API-Key`)
+* `HRC_PRIVATE_COLLECTION_KEY`: khóa bọc 32 byte dạng hex, bắt buộc cho private collection lưu bền vững. Giữ khóa ngoài cơ sở dữ liệu ledger và dùng chung cho các process mở cùng registry. Khi mở registry cũ, HieraChain tạo khóa collection mới và mã hóa lại các mục hiện có trước khi lưu registry đã chuyển đổi. Bản sao lưu trước khi chuyển đổi vẫn có thể chứa khóa cũ.
 * `HRC_MASTER_KEY_SOURCE=env` vẫn được chấp nhận như alias tương thích cho hành vi secret qua biến môi trường hiện có. Giá trị khác của `HRC_MASTER_KEY_SOURCE` và mọi `HRC_MASTER_KEY_FILE` không rỗng sẽ khiến cấu hình dừng với lỗi vì chưa có master-key provider thay thế. Điều này không thay đổi API `FileVaultProvider` riêng biệt.
 * Bảo vệ brute-force:
     * `HRC_BF_MAX_FAILURES` (mặc định: `5`)
@@ -91,7 +89,7 @@ print(settings.AUTH_ENABLED)
 ### Mạng P2P
 
 * Định danh node và P2P transport: `HRC_NODE_ID` (mặc định: `default-node`; `NODE_ID` là alias dự phòng), `HRC_P2P_PORT` (mặc định: `5555`; `NODE_PORT` là alias dự phòng), và `HRC_PEERS` (mặc định: danh sách rỗng; danh sách seed node phân tách bằng dấu phẩy; `PEERS` là alias dự phòng). Dùng `peer-id@host:port` khi định danh transport từ xa khác hostname; dạng `host:port` lấy hostname làm peer ID. Tên có tiền tố HRC được ưu tiên.
-* `HRC_P2P_ENABLED` (mặc định: `true`)
+* `HRC_P2P_ENABLED` (mặc định: `true` trong môi trường phát triển và kiểm thử). Production mặc định `false` và từ chối `true` vì transport của API chưa xác minh danh tính peer.
 * `HRC_P2P_HOST` (mặc định: `0.0.0.0`)
 
 Luồng khởi động API tạo `NetworkClient` với seed peer và transport key. Xem [Network](../modules/network.md).
@@ -127,6 +125,8 @@ HieraChain không thêm `Strict-Transport-Security`. Hãy cấu hình HSTS tại
 * `HRC_ZK_VERIFICATION_KEY`, `HRC_ZK_PROVING_KEY`, `HRC_ZK_CIRCUIT` (đường dẫn file)
 * `HRC_ZK_REQUIRED_MAINCHAIN` (mặc định: `false`)
 
+Production từ chối khởi động khi `HRC_ENABLE_ZK_PROOFS=true` hoặc `HRC_ZK_REQUIRED_MAINCHAIN=true`. Chức năng tạo và xác minh proof production chưa khả dụng.
+
 Mock chỉ phục vụ phát triển. Khi `HRC_ENV=production`, khởi tạo `ZKProver` với `mode="mock"` gây `ZKProvingError`; tạo/xác minh `production` vẫn chưa triển khai. Bật flag hoặc cấu hình key/circuit không cung cấp backend production.
 
 ### Đồng bộ trạng thái cross-level
@@ -136,12 +136,9 @@ Mock chỉ phục vụ phát triển. Khi `HRC_ENV=production`, khởi tạo `ZK
 * `HRC_CROSS_LEVEL_TIMEOUT` (mặc định: `30.0` giây)
 * `HRC_2PC_TTL_SECONDS` (mặc định: `86400`): thời gian giữ giao dịch cross-chain đã kết thúc trong bộ nhớ coordinator. Giao dịch chưa kết thúc hoặc đang được claim không bao giờ bị xóa; `0` tắt pruning.
 
-### Integration
+### Tích hợp
 
-* `ERP_INTEGRATION_ENABLED` (`True`)
-* `SUPPORTED_ERP_SYSTEMS` (danh sách: `sap`, `oracle`, `microsoft_dynamics`)
-
-Các thuộc tính này không khởi động ERP sync ở API. Connector vendor có sẵn là fixture `simulation_mode=True`; ứng dụng phải cấp adapter thật.
+Ứng dụng quản lý đồng bộ ERP và gửi event nghiệp vụ qua REST hoặc SDK. Xem [tích hợp Web2](../how-to/integrate-web2.md).
 
 ### Thuộc tính không có hỗ trợ runtime
 
@@ -150,7 +147,6 @@ Các thuộc tính này không khởi động ERP sync ở API. Connector vendor
 ### Logging
 
 * `LOG_LEVEL`: lớp môi trường được chọn cố định thuộc tính này ở `DEBUG` trong dev/test và `WARNING` trong production. Đặt biến môi trường `LOG_LEVEL` không ghi đè các giá trị của lớp.
-* `LOG_FORMAT` (chuỗi định dạng logging Python chuẩn).
 * `HRC_LOG_FORMAT`: `text` (mặc định) hoặc `json` (cho log tập trung như ELK/Loki).
 * `HRC_LOG_SQL_DETAIL` (mặc định: `false`; bật tường minh qua biến môi trường nếu cần)
 
@@ -159,7 +155,6 @@ Các lệnh khởi động cấu hình Uvicorn riêng: `python -m hierachain` ch
 ### CLI
 
 * `CLI_CONFIG_FILE` (mặc định: `data/config.yaml`; cấu hình node mặc định cho `hrc --config`)
-* `CLI_LOG_LEVEL` (mặc định: `INFO`)
 
 ## Ví dụ .env (development)
 

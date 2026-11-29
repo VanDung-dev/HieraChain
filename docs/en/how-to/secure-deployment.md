@@ -133,6 +133,10 @@ Below is a quick checklist for deploying HieraChain in production:
 ```bash
 # Set production environment
 export HRC_ENV=production
+export HRC_MAINCHAIN_CONSENSUS=proof_of_authority
+export HRC_P2P_ENABLED=false
+export HRC_ENABLE_ZK_PROOFS=false
+export HRC_ZK_REQUIRED_MAINCHAIN=false
 
 # Configure PostgreSQL explicitly when using the PostgreSQL storage backend
 export HRC_STORAGE_BACKEND=postgres
@@ -147,6 +151,10 @@ export HRC_API_KEYS_FILE=/absolute/path/to/api-keys.json
 export HRC_VALIDATOR_IDENTITY=/absolute/path/to/identity.json
 export HRC_BLOCK_TRUSTED_KEYS_FILE=/absolute/path/to/trusted-block-keys.json
 ```
+
+Assign organization permissions to each private Sub-Chain before serving requests. A Sub-Chain without assignments uses the API key's resource scopes, which can span multiple organizations. See [Organization-to-SubChain access](../modules/hierarchical.md).
+
+For persistent private collections, provision `HRC_PRIVATE_COLLECTION_KEY` through a protected secret store. For PoF sharing, set `HRC_FEDERATION_CHANNEL` to the issuer-only channel on a supported durable backend and provision federation scopes as described in [PoF sharing](../consensus/pof.md).
 
 ### Recommended
 
@@ -167,7 +175,7 @@ HSM, KMS and Vault are integrated externally through the application's `KeyProvi
 
 ### Configuration check
 
-Production startup rejects disabled authentication or missing/invalid API-key configuration, unknown environments, unsupported master-key sources and invalid storage configuration. Configure LDAP, HSM and SIEM integration in the host application or deployment.
+Production startup rejects disabled authentication or missing/invalid API-key configuration, unknown environments, unsupported master-key sources and invalid storage configuration. Production also rejects the legacy PoF consensus selector, enabled P2P, and enabled or required ZK. Configure LDAP, HSM and SIEM integration in the host application or deployment.
 
 ## Related
 

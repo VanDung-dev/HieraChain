@@ -17,7 +17,7 @@ This page explains how HieraChain organizes its hierarchy. It covers how Sub-Cha
 * Hierarchy Manager: `hierachain/hierarchical/hierarchy_manager/base.py` is the composition root that coordinates the chain system, manages Sub-Chain lifecycle, cross-chain transactions and system statistics; responsibility modules such as `chain_ops.py`, `storage_factory.py`, `bootstrap.py`, `state_ops.py` and `transaction_ops.py` sit beside it.
 * Channel: `hierachain/hierarchical/channel/channel.py` provides a private communication space for groups of organizations and holds channel creation policies.
 * Multi-Org: `hierachain/hierarchical/multi_org.py` handles organization initialization, the multi-org network, and the relationship between channels and organizations.
-* Private Data: `hierachain/hierarchical/private_data.py` provides collection objects and access checks with in-memory library storage. The manager does not persist these collections, and the REST private-data write route returns HTTP 501.
+* Private data: `hierachain/hierarchical/private_data.py` implements encrypted collections and access checks. Durable registries store collection entries and a key wrapped with `HRC_PRIVATE_COLLECTION_KEY`.
 * Cross-Chain Transaction Manager: `hierachain/hierarchical/transaction_manager.py` coordinates 2PC transactions between Sub-Chains.
 
 ### Typical flow
@@ -39,11 +39,13 @@ graph TD
 2. Submit an event with `SubChain.add_event()`. It acknowledges journal/queue acceptance; ordering later finalizes, signs and persists a block before the consumer applies it.
 3. Anchor the proof to the Main Chain with `SubChain.submit_proof_to_main(main_chain, ...)` or `HierarchyManager.submit_proof_to_main_chain(name)`.
 4. Run cross-chain transactions (2PC) with `HierarchyManager.transaction_manager.initiate_transaction(src, dst, payload)`, which handles prepare, commit and rollback.
-5. Channels: create a channel between organizations. Private-data collection objects need application-managed persistence; REST private-data writes are unimplemented (HTTP 501).
+5. Create a channel through the Business API or `HierarchyManager`. The Business API can provision private collections, and trusted Python callers can operate on their entries.
+6. Use [PoF](../consensus/pof.md) to share an encrypted artifact linked to a PoA Sub-Chain block. The issuer channel records grants and revocations.
 
 ## Related configuration (settings.py, actual `HRC_*`)
 
-* Consensus/Ordering: see [Consensus & Ordering](consensus.md) and `HRC_CONSENSUS_TYPE`/`HRC_MAINCHAIN_CONSENSUS`, `VALIDATOR_TIMEOUT`, `HRC_BLOCK_INTERVAL`.
+* Consensus and ordering: see [Consensus & Ordering](consensus.md) and `HRC_MAINCHAIN_CONSENSUS` and `HRC_BLOCK_INTERVAL`.
+* Sharing and private collections: see `HRC_FEDERATION_CHANNEL` and `HRC_PRIVATE_COLLECTION_KEY` in the [configuration reference](../reference/config.md).
 
 ## Features and limitations
 

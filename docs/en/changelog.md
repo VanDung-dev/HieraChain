@@ -8,7 +8,12 @@ icon: material/history
 
 ## Unreleased
 
-??? warning "Breaking Changes (64)"
+??? warning "Breaking Changes (66)"
+
+    * 2026-11-30
+
+        * **Config & Runtime (Production Ledger Runtime Validation)**: Add `validate_ledger_runtime()` (`hierachain/config/settings.py`) and enforce it in `hierachain/api/server.py`, `hierachain/hierarchical/main_chain/base.py`, and `hierachain/hierarchical/sub_chain/base.py`; unsupported consensus types now raise `ValueError`, and production rejects the `proof_of_federation` ledger runtime and ZK proving when `ENABLE_ZK_PROOFS` or `ZK_PROOF_REQUIRED_FOR_MAINCHAIN` is enabled. The production API also rejects startup when `HRC_P2P_ENABLED=true`, and `ProductionSettings.P2P_ENABLED` reads `HRC_P2P_ENABLED` (default `false`) — deployments using production PoF, ZK proving, or P2P runtime modes must migrate before upgrading.
+        * **API (Ledger Event Request & Response Contract)**: `EventRequest` (`hierachain/api/ledger/schemas.py`) now rejects payloads that provide both `details` and `details_cid`, and `POST /api/ledger/chains/{chain_name}/events` (`hierachain/api/ledger/events.py`) now reports `Event queued for chain '{chain_name}'` with the schema example updated — clients sending both inline and off-chain details, or matching the previous add-event message, must update.
 
     * 2026-11-13
 
@@ -140,7 +145,15 @@ icon: material/history
 
         * **Cluster**: Removed `StateSyncManager` (`hierachain/cluster/state_sync_manager.py`) and associated exports from `hierachain/cluster/__init__.py`.
 
-??? note "Improvements (79)"
+??? note "Improvements (84)"
+
+    * 2026-11-30
+
+        * **Hierarchical & API (Signed Federation Access Control)**: Add signed cross-organization federation records and coordination (`hierachain/hierarchical/federation.py`, `hierachain/hierarchical/federation_records.py`) with authenticated business endpoints for publications, grants, revocations, status, authorization, and receipts (`hierachain/api/business/federation.py`, `hierachain/api/business/router.py`). `HierarchyManager` loads the configured federation channel (`HRC_FEDERATION_CHANNEL`, `hierachain/config/settings.py`, `hierachain/hierarchical/hierarchy_manager/base.py`) and exposes role-based channel read checks plus timeout-based finalization scheduling for pending channel events (`hierachain/hierarchical/channel/channel.py`, `hierachain/hierarchical/channel/policy.py`, `hierachain/hierarchical/hierarchy_manager/org_ops.py`, `hierachain/hierarchical/hierarchy_manager/organization.py`, `hierachain/hierarchical/hierarchy_manager/registry.py`, `hierachain/hierarchical/hierarchy_manager/bootstrap.py`).
+        * **Security & Storage (Protected Private Collection Keys)**: Private collection snapshots wrap encryption keys with `HRC_PRIVATE_COLLECTION_KEY` for durable channels and migrate legacy unwrapped keys on restore; invalid or missing stored keys are rejected (`hierachain/hierarchical/private_data.py`, `hierachain/hierarchical/hierarchy_manager/registry.py`, `hierachain/hierarchical/channel/channel.py`, `hierachain/config/product_config_template.py`).
+        * **API & WebSocket (Channel Delivery and Runtime Guards)**: Channel event submission now broadcasts through `ws_manager.broadcast_channel_event()` with resource-specific WebSocket authorization (`hierachain/api/ledger/events.py`, `hierachain/api/websocket/endpoints.py`, `hierachain/api/websocket/manager.py`, `hierachain/api/websocket/registry.py`), private collection persistence failures map to HTTP 503 (`hierachain/api/business/channels.py`), and HTTP exception handlers preserve response headers (`hierachain/api/server.py`).
+        * **SDK (Federated Copy Authorization)**: Add `authorize_federated_copy()` to sync and async clients and export `FederatedCopy` from `hierachain.sdk` (`hierachain/sdk/client.py`, `hierachain/sdk/async_client.py`, `hierachain/sdk/__init__.py`).
+        * **Cluster & Main Chain (Incremental Proof Anchor Verification)**: `_persist_proof_anchor()` reuses a verified durable tip and checks only newly appended blocks, while Main Chain proof indexing can rebuild from verified block batches and tracks the verified proof tip (`hierachain/cluster/cross_level_sync.py`, `hierachain/hierarchical/main_chain/proofs.py`, `hierachain/hierarchical/main_chain/base.py`).
 
     * 2026-11-20
 
@@ -302,7 +315,12 @@ icon: material/history
         * **Consensus (Ordering Service)**: Added capacity bounding for `event_pool` using `Settings.EVENT_POOL_MAX_SIZE` in `hierachain/consensus/ordering/service.py` to prevent unbounded memory growth, and added maintenance mode check in `submit_event` to wait for active status (`wait_for_active()`) and reject event submissions when not active.
         * **API (Ledger Events)**: Updated `/api/ledger/events` (`hierachain/api/ledger/events.py`) in `add_event` to return the authoritative `event_id` directly from `sub_chain.add_event(event)` instead of generating a synthetic positional identifier.
 
-??? warning "Fix (57)"
+??? warning "Fix (59)"
+
+    * 2026-11-30
+
+        * **Security (Ledger Event Field Normalization)**: Add `normalize_ledger_event_fields()` and apply it during signature verification to sanitize `entity_id`, `event_type`, and nested `details` consistently before canonical comparison (`hierachain/security/verify/signature_verifier.py`).
+        * **Consensus (Canonical Event Verification)**: `_verify_canonical_event()` (`hierachain/consensus/ordering/utils.py`) normalizes signed API content before comparing ordered event fields, accepts canonical payloads that omit `details` when runtime details are an empty object, and handles `details_metadata` presence consistently; `ProofOfFederation` is documented as legacy block-consensus support for existing histories (`hierachain/consensus/proof_of_federation.py`).
 
     * 2026-11-28
 

@@ -1,24 +1,24 @@
 ---
 title: "Thêm/Tùy biến Consensus"
-description: "Hướng dẫn cấu hình PoA/PoF hoặc bổ sung cơ chế đồng thuận mới; tham chiếu hierachain/consensus/base_consensus.py."
+description: "Cấu hình PoA hoặc thêm cơ chế đồng thuận block qua BaseConsensus."
 icon: material/cog-sync
 ---
 
 # Thêm/Tùy biến Consensus
 
-Hướng dẫn này trình bày cách cấu hình PoA hoặc PoF cho MainChain và SubChain, đồng thời chỉ cách tích hợp cơ chế đồng thuận khác qua `BaseConsensus`.
+Dùng hướng dẫn này để cấu hình PoA hoặc tích hợp cơ chế đồng thuận block qua `BaseConsensus`. [Luồng chia sẻ PoF](../consensus/pof.md) chạy trên PoA.
 
-## Cấu hình PoA hoặc PoF
+## Cấu hình PoA
 
-1. Chọn PoA hoặc PoF cho MainChain. Ví dụ dưới đây dùng `HRC_CONSENSUS_TYPE`; `HRC_MAINCHAIN_CONSENSUS` cũng được hỗ trợ:
+1. Đặt đồng thuận MainChain là PoA. Selector MainChain được ưu tiên hơn `HRC_CONSENSUS_TYPE`.
 
     ```dotenv
     # .env (example)
-    HRC_CONSENSUS_TYPE=proof_of_authority   # or proof_of_federation
-    HRC_ZK_REQUIRED_MAINCHAIN=false         # if using ZK, set true
+    HRC_MAINCHAIN_CONSENSUS=proof_of_authority
+    HRC_ZK_REQUIRED_MAINCHAIN=false
     ```
 
-Trong luồng runtime hiện tại, MainChain và SubChain dùng PoA hoặc PoF. SubChain mặc định dùng PoA; truyền `config={"consensus_type": "proof_of_federation"}` khi khởi tạo để dùng PoF.
+Sub-Chain mặc định dùng PoA. Môi trường phát triển và kiểm thử có thể nạp PoF cũ qua `config={"consensus_type": "proof_of_federation"}` để xử lý lịch sử block hiện có.
 
 2. Khởi động API server và xác minh luồng cơ bản hoạt động:
 
@@ -48,7 +48,7 @@ curl -s -X POST http://localhost:2661/api/ledger/chains/supply_chain/submit-proo
 
     * Base: `hierachain/consensus/base_consensus.py`
     * PoA: `hierachain/consensus/proof_of_authority.py`
-    * PoF: `hierachain/consensus/proof_of_federation.py`
+    * Legacy PoF: `hierachain/consensus/proof_of_federation.py`
 
 2. Tạo lớp mới kế thừa `BaseConsensus` (ví dụ):
 
@@ -69,7 +69,7 @@ curl -s -X POST http://localhost:2661/api/ledger/chains/supply_chain/submit-proo
 
 3. Wiring điểm khởi tạo (factory/điểm tích hợp):
 
-    * Sửa điểm khởi tạo chuỗi hoặc điểm tích hợp để tạo lớp mới. `HRC_CONSENSUS_TYPE` hiện hỗ trợ PoA/PoF; tên mới cũng cần được bổ sung vào kiểm tra cấu hình và bộ chọn.
+    * Cập nhật điểm khởi tạo chain và `validate_ledger_runtime()` để đăng ký selector mới và xác định môi trường được hỗ trợ.
     * Nếu có factory, bổ sung case ánh xạ `my_consensus` → `MyConsensus`.
 
 4. Kiểm thử các phương thức đã triển khai `can_create_block()`, `finalize_block()` và `validate_block()`, bao gồm chữ ký sai và bên đề xuất không có quyền. Sau đó kiểm tra tích hợp API: gửi sự kiện, chờ khối Sub-Chain được lưu, rồi gửi bằng chứng. Giao diện cơ sở không có phương thức `propose` hay `commit`.

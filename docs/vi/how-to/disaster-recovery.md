@@ -38,8 +38,7 @@ journal.log_event(event_dict)
 ## 2. Hành vi của đồng thuận sau restart
 
 Sau restart, node nạp lại block đã lưu và phát lại các sự kiện journal đang chờ.
-Kiểm tra ledger readiness trước khi nhận lưu lượng. PoA/PoF không tự bầu leader
-thay thế hoặc tự đồng bộ các replica API độc lập.
+Kiểm tra ledger readiness trước khi nhận lưu lượng. Với PoA trong production, deployment chịu trách nhiệm thay writer bị lỗi và khôi phục ledger cùng danh tính ký. Với chia sẻ PoF, khôi phục thêm registry và lịch sử channel bên phát hành mới nhất, gồm các bản ghi thu hồi grant và rút publication, trước khi cấp phép trở lại. Xem [sao lưu khóa](../workflows/key-backup.md).
 
 ## 3. Trách nhiệm phục hồi của deployment
 

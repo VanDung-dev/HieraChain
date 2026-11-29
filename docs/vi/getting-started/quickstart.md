@@ -96,7 +96,7 @@ finally:
 
 `start_operation()` xác nhận gửi vào ordering. `flush_pending_and_finalize()` xử lý công việc đang chờ; truy vấn entity kiểm tra event nghiệp vụ đã vào block hoàn tất. Gửi proof phải thành công sau khi MainChain lưu bền vững và đọc lại. `close()` đóng orderer và storage do manager sở hữu. Dùng tên chain khác khi mở rộng ledger có sẵn.
 
-PoA mặc định không thêm thời gian giãn cách block (`HRC_BLOCK_INTERVAL=0`). Ordering của Sub-Chain vẫn gom tối đa 50 event hoặc chờ tối đa 1 giây theo mặc định. PoF giữ cấu hình interval riêng là 5 giây.
+PoA mặc định có giãn cách block bổ sung bằng 0 (`HRC_BLOCK_INTERVAL=0`). Ordering của Sub-Chain mặc định gom lô 50 event với thời gian chờ 1 giây. Để chia sẻ theo phiên bản giữa các tổ chức, cấu hình [PoF](../consensus/pof.md) trên PoA.
 
 ## Khởi động API
 

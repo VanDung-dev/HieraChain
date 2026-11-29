@@ -52,7 +52,7 @@ See [Testing](../dev/testing.md) for required PostgreSQL/Redis contracts and iso
 
 ## Demos
 
-See [Demo Guide](../how-to/use-demos.md). Demo code is illustrative; private-data persistence, contract execution, production ZK and real vendor ERP transports are not enabled by installing dependencies.
+See the [Demo Guide](../how-to/use-demos.md) for examples. Configure a durable backend and `HRC_PRIVATE_COLLECTION_KEY` before using persistent private collections. Applications supply any ERP adapters they need.
 
 ## Documentation
 

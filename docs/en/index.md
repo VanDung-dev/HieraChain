@@ -18,7 +18,7 @@ Important scope notes:
 
 ## Current implementation scope
 
-The hierarchical ledger uses Ed25519-signed blocks and SQLite/PostgreSQL or Redis with durable AOF configuration. PoA is the default; PoF needs validator provisioning. Production ZK, contract execution and private-data writes are unimplemented. Built-in ERP vendors are simulations; Redis ledger deployment requires the [documented persistence policy](modules/storage.md#redis-ledger). See [feature support](modules/hierarchical.md) and [configured quickstart](getting-started/quickstart.md).
+HieraChain uses Ed25519-signed blocks and durable SQLite, PostgreSQL, or Redis with the required AOF settings. Production runs PoA. [PoF](consensus/pof.md) lets an issuer publish a version, grant a partner time-limited access, and revoke that access. Managed private collections store encrypted data and wrapped keys in the hierarchy registry. See [feature support](modules/hierarchical.md) and the [quickstart](getting-started/quickstart.md).
 
 ## Navigation by Topic
 

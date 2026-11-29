@@ -6,7 +6,7 @@ icon: material/numeric-2-circle
 
 # API Business
 
-API Business cung cấp endpoint cho channel, private collection và tổ chức, dựa trên dịch vụ tổ chức phân cấp.
+API Business cung cấp endpoint cho channel, private collection, quản lý tổ chức và chia sẻ federation do bên phát hành kiểm soát.
 
 ## Các thành phần Mã nguồn
 
@@ -23,7 +23,7 @@ sequenceDiagram
     participant Channel as Channel
 
     User->>API: POST /channels
-    API->>Channel: Tạo channel
+    API->>Channel: Create channel
     API-->>User: Channel ID
 
     User->>API: POST /channels/{id}/private-collections
@@ -48,6 +48,8 @@ Các endpoint cấp tài nguyên yêu cầu bật xác thực API key. Operator 
 
 Registry organization, member và channel được lưu và khôi phục qua SQLite, PostgreSQL hoặc `RedisLedgerAdapter` đã cấu hình. Redis ledger yêu cầu [cấu hình AOF bền dữ liệu](../modules/storage.md#redis-ledger) khi khởi động. Backend in-memory chỉ tồn tại trong process hiện tại. `ca_config` chỉ được giữ làm metadata trong API process và chưa được dùng để xác minh chứng chỉ member. Các method channel và private collection gọi trực tiếp bằng Python nhận organization ID làm endorsement và yêu cầu caller đáng tin cậy; chúng không xác minh chữ ký endorsement.
 
+Channel chốt block khi batch đạt `block_size` (mặc định 500) hoặc event chờ lâu nhất đạt `batch_timeout` tính bằng giây (mặc định 2). Sau khi khởi động lại, bộ đếm tiếp tục từ các event đang chờ trong ledger. Private collection lưu bền vững cần `HRC_PRIVATE_COLLECTION_KEY` để bảo vệ khóa collection bằng secret bên ngoài cơ sở dữ liệu. Xem [Cấu hình](config.md).
+
 ```bash
 ORG_PROVISIONER_KEY=replace-me
 ORG_ADMIN_KEY=replace-me
@@ -71,36 +73,44 @@ curl -s -X POST http://localhost:2661/api/business/channels \
 
 Gửi event cũng cần API key có quyền `events`.
 
+## Federation API
+
+`hierachain/api/business/federation.py` đăng ký các route dưới `/api/business/federation`. Xem [chia sẻ qua PoF](../consensus/pof.md) để tra bảng endpoint, cấu hình bên phát hành và luồng của bên nhận.
+
+Endpoint ghi publication, grant, revocation và receipt trả về một bản ghi có chữ ký với `record` và `signature`. Endpoint đọc trạng thái grant trả về `status`, `publication`, `grant`, `revocation` và `receipts`. Endpoint cấp phép trả về `decision` có chữ ký cho thao tác và challenge được yêu cầu. Phản hồi thành công và lỗi do route federation xử lý có header `Cache-Control: no-store`.
+
+Route trả về `401` khi thiếu xác thực, `403` khi thiếu quyền hoặc thao tác nằm ngoài grant, `404` khi bản ghi không tồn tại hoặc không được phép truy cập, `409` khi có xung đột vòng đời hoặc bản ghi, và `503` khi trạng thái bên phát hành không khả dụng. Request sai schema trả về `422`.
+
 ## Ví dụ lệnh Curl
 
 ```bash
 # Health
 curl -s http://localhost:2661/api/business/health
 
-# Tạo channel
+# Create channel
 curl -s -X POST http://localhost:2661/api/business/channels \
   -H 'Content-Type: application/json' \
   -H 'X-API-Key: '"$CHANNEL_PROVISIONER_KEY" \
   -d '{"channel_id": "test_channel", "organizations": ["orgA"], "policy": {"read": "MEMBER", "write": "ADMIN", "endorsement": "MAJORITY"}}'
 
-# Lấy channel
+# Get channel
 curl -s http://localhost:2661/api/business/channels/test_channel \
   -H 'X-API-Key: '"$CHANNEL_PROVISIONER_KEY"
 
-# Tạo private collection cho channel
+# Create private collection for channel
 curl -s -X POST \
   http://localhost:2661/api/business/channels/test_channel/private-collections \
   -H 'Content-Type: application/json' \
   -H 'X-API-Key: '"$CHANNEL_PROVISIONER_KEY" \
   -d '{"name": "sensitive_docs", "members": ["orgA"], "config": {"block_to_purge": 1000, "endorsement_policy": "MAJORITY"}}'
 
-# Tổ chức
+# Organization
 curl -s -X POST http://localhost:2661/api/business/organizations \
   -H 'Content-Type: application/json' \
   -H 'X-API-Key: '"$ORG_PROVISIONER_KEY" \
   -d '{"org_id": "orgA", "ca_config": {}}'
 
-# Lấy tổ chức
+# Get organization
 curl -s http://localhost:2661/api/business/organizations/orgA \
   -H 'X-API-Key: '"$ORG_PROVISIONER_KEY"
 ```

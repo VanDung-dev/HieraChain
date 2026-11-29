@@ -133,6 +133,10 @@ Dưới đây là checklist nhanh để triển khai HieraChain trong production
 ```bash
 # Set production environment
 export HRC_ENV=production
+export HRC_MAINCHAIN_CONSENSUS=proof_of_authority
+export HRC_P2P_ENABLED=false
+export HRC_ENABLE_ZK_PROOFS=false
+export HRC_ZK_REQUIRED_MAINCHAIN=false
 
 # Configure PostgreSQL explicitly when using the PostgreSQL storage backend
 export HRC_STORAGE_BACKEND=postgres
@@ -147,6 +151,10 @@ export HRC_API_KEYS_FILE=/absolute/path/to/api-keys.json
 export HRC_VALIDATOR_IDENTITY=/absolute/path/to/identity.json
 export HRC_BLOCK_TRUSTED_KEYS_FILE=/absolute/path/to/trusted-block-keys.json
 ```
+
+Gán quyền tổ chức cho từng Sub-Chain riêng tư trước khi phục vụ request. Sub-Chain chưa có bản gán dùng resource scope của API key, có thể bao phủ nhiều tổ chức. Xem [quyền truy cập Organization–SubChain](../modules/hierarchical.md).
+
+Với private collection lưu bền vững, cấp `HRC_PRIVATE_COLLECTION_KEY` qua kho bí mật được bảo vệ. Với chia sẻ PoF, đặt `HRC_FEDERATION_CHANNEL` thành channel riêng của bên phát hành trên backend lưu bền vững được hỗ trợ và cấp scope theo [chia sẻ qua PoF](../consensus/pof.md).
 
 ### Khuyến nghị
 
@@ -167,7 +175,7 @@ HSM, KMS và Vault được tích hợp bên ngoài qua interface `KeyProvider` 
 
 ### Kiểm tra cấu hình
 
-Khi khởi động production, ứng dụng từ chối cấu hình tắt xác thực hoặc thiếu/sai API key, môi trường không hợp lệ, nguồn master key chưa hỗ trợ và cấu hình storage không hợp lệ. Cấu hình tích hợp LDAP, HSM và SIEM tại ứng dụng chủ hoặc môi trường triển khai.
+Khi khởi động production, ứng dụng từ chối cấu hình tắt xác thực hoặc thiếu/sai API key, môi trường không hợp lệ, nguồn master key chưa hỗ trợ và cấu hình storage không hợp lệ. Production cũng từ chối bộ chọn đồng thuận PoF cũ, P2P đang bật và ZK đang bật hoặc bắt buộc. Cấu hình tích hợp LDAP, HSM và SIEM tại ứng dụng chủ hoặc môi trường triển khai.
 
 ## Liên quan
 

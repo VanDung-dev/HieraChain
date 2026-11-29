@@ -40,13 +40,10 @@ print(settings.AUTH_ENABLED)
 
 ### Consensus and blockchain
 
-* `HRC_CONSENSUS_TYPE` / `HRC_MAINCHAIN_CONSENSUS` (alias, default: `proof_of_authority`; supported: `proof_of_authority`, `proof_of_federation`)
-
-* `HRC_BLOCK_INTERVAL` (default `0.0` seconds): additional PoA spacing; a positive interval requires at least half that spacing during validation. It does not control PoF. Default Sub-Chain batching still uses 50 events and a 1-second timeout.
-* `CONSENSUS_FEDERATION_CONFIG`: federation config (min_validators: 3, block_interval: 5.0). This is a Settings attribute, not an env var.
-* `VALIDATOR_TIMEOUT` (default: `30` seconds). Settings attribute.
-* Block limits: `BLOCK_SIZE_LIMIT` (default: `1000` events/block in dev, `10` in test)
-* `PROOF_SUBMISSION_INTERVAL` (default: `300` seconds in dev, `10` in test)
+* `HRC_CONSENSUS_TYPE` / `HRC_MAINCHAIN_CONSENSUS` (alias, default: `proof_of_authority`). Development and testing also accept the legacy block selector `proof_of_federation`.
+* `HRC_FEDERATION_CHANNEL` (default: empty). Set to the durable issuer-only channel ID to enable PoF publication and access control. The sharing workflow uses PoA Sub-Chains. [PoF setup](../consensus/pof.md)
+* `HRC_BLOCK_INTERVAL` (default `0.0` seconds) sets additional PoA spacing. A positive interval makes validation require at least half that spacing. Sub-Chain ordering defaults to `block_size=50` and `batch_timeout=1.0` second.
+* Call `HierarchyManager.configure_auto_proof_submission(enabled, interval=60.0)` to control automatic proof submission. It is disabled by default.
 * `HRC_VALIDATOR_IDENTITY`: complete node identity file path (default: `validator_key.json`). It requires node/MSP IDs, signing private/public keys and transport private/public keys; the two-field `hrc key generate` output alone is insufficient. See [Quickstart](../getting-started/quickstart.md).
 * `HRC_BLOCK_TRUSTED_KEYS_FILE`: required JSON file mapping `creator_id` to Ed25519 public-key hex. The local key in `HRC_VALIDATOR_IDENTITY` must match its entry. Missing or mismatched files stop chain/API startup. Every block, including genesis, requires a trusted signature. Existing unsigned chains need migration before startup.
 
@@ -81,6 +78,7 @@ print(settings.AUTH_ENABLED)
 * `HRC_AUTH_STATE_REDIS_URL` (optional): when set, API key revocations, brute-force lockouts, secure-event nonce replay guards and the verify-identity rate limit use the same Redis instance across hosts. Configure Redis persistence if this state must survive a Redis restart. Backend errors reject the request rather than using local state.
 * `HRC_API_STATE_DB` (optional, default: empty): when set and `HRC_AUTH_STATE_REDIS_URL` is empty, secure-event nonce replay guards and the verify-identity rate limit use this shared SQLite file. This is the multi-worker option for one host; leave empty to use the process-local memory fallback.
 * `HRC_API_KEY_LOCATION` (`header`), `HRC_API_KEY_NAME` (`X-API-Key`)
+* `HRC_PRIVATE_COLLECTION_KEY`: a 32-byte hex wrapping key required for persistent private collections. Keep it outside the ledger database and share it with processes that open the same registry. On opening a legacy registry, HieraChain generates fresh collection keys and re-encrypts existing entries before saving the migrated registry. Backups made before migration can still contain the previous keys.
 * `HRC_MASTER_KEY_SOURCE=env` remains accepted for compatibility with the existing environment-secret behavior. Other `HRC_MASTER_KEY_SOURCE` values and any nonempty `HRC_MASTER_KEY_FILE` stop configuration loading with an error because no alternate master-key provider is implemented. This does not change the separate `FileVaultProvider` API.
 * Brute-force protection:
     * `HRC_BF_MAX_FAILURES` (default: `5`)
@@ -91,7 +89,7 @@ print(settings.AUTH_ENABLED)
 ### P2P network
 
 * Node identity and P2P transport: `HRC_NODE_ID` (default: `default-node`; `NODE_ID` is a fallback alias), `HRC_P2P_PORT` (default: `5555`; `NODE_PORT` is a fallback alias), and `HRC_PEERS` (default: empty list; comma-separated seed nodes; `PEERS` is a fallback alias). Use `peer-id@host:port` when the remote transport identity differs from its hostname; plain `host:port` treats the hostname as the peer ID. HRC-prefixed names take precedence.
-* `HRC_P2P_ENABLED` (default: `true`)
+* `HRC_P2P_ENABLED` (default: `true` in development and testing). Production defaults to `false` and rejects `true` because the API transport does not verify peer identities.
 * `HRC_P2P_HOST` (default: `0.0.0.0`)
 
 The API startup path constructs `NetworkClient` with seed peers and transport keys. See [Network](../modules/network.md).
@@ -127,6 +125,8 @@ HieraChain does not add `Strict-Transport-Security`. Configure HSTS at the HTTPS
 * `HRC_ZK_VERIFICATION_KEY`, `HRC_ZK_PROVING_KEY`, `HRC_ZK_CIRCUIT` (file paths)
 * `HRC_ZK_REQUIRED_MAINCHAIN` (default: `false`)
 
+Production startup rejects `HRC_ENABLE_ZK_PROOFS=true` and `HRC_ZK_REQUIRED_MAINCHAIN=true`. Production proving and verification are unavailable.
+
 Mock is for development only. When `HRC_ENV=production`, constructing `ZKProver` with `mode="mock"` raises `ZKProvingError`; production proving/verifying is still unimplemented. Enabling flags or configuring keys/circuits does not supply a production backend.
 
 ### Cross-level state sync
@@ -138,10 +138,7 @@ Mock is for development only. When `HRC_ENV=production`, constructing `ZKProver`
 
 ### Integration
 
-* `ERP_INTEGRATION_ENABLED` (`True`)
-* `SUPPORTED_ERP_SYSTEMS` (list: `sap`, `oracle`, `microsoft_dynamics`)
-
-These attributes do not start ERP sync in the API. Built-in vendor connectors are `simulation_mode=True` fixtures; applications must provide real adapters.
+Applications own ERP synchronization and submit business events through REST or the SDK. See [Web2 integration](../how-to/integrate-web2.md).
 
 ### Settings without runtime support
 
@@ -150,7 +147,6 @@ These attributes do not start ERP sync in the API. Built-in vendor connectors ar
 ### Logging
 
 * `LOG_LEVEL`: the selected environment class fixes this attribute to `DEBUG` in dev/test and `WARNING` in production. Setting the `LOG_LEVEL` environment variable does not override those class values.
-* `LOG_FORMAT` (standard Python logging format string).
 * `HRC_LOG_FORMAT`: `text` (default) or `json` (for centralized logging like ELK/Loki).
 * `HRC_LOG_SQL_DETAIL` (default: `false`)
 
@@ -159,7 +155,6 @@ The launchers configure Uvicorn separately: `python -m hierachain` selects `debu
 ### CLI
 
 * `CLI_CONFIG_FILE` (default: `data/config.yaml`; default node config used by `hrc --config`)
-* `CLI_LOG_LEVEL` (default: `INFO`)
 
 ## Example .env (development)
 

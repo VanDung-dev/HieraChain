@@ -10,12 +10,14 @@ icon: material/numeric-1-circle
 
 Describes the REST endpoints in API Ledger used to interact with HieraChain: chain management, event recording, proof submission, entity tracing, statistics, and block retrieval.
 
+The unsigned `curl` event examples are for development. Both event submission routes require a signed payload in production. See [Signing event requests](#signing-event-requests).
+
 #### Appendix: Event Submission with IPFS Example
 
 When enterprises need to store large files (PDF contracts, product images) without bloating the blockchain:
 
-1. **Step 1**: Upload the file to IPFS and get a `CID`.
-2. **Step 2**: Submit the event to HieraChain with `details_cid`.
+1. Encrypt and upload the content with the configured IPFS integration, then retain the `cid`, `nonce` and any AAD metadata it returns.
+2. Submit the reference as `details_cid`, `details_nonce` and, if used, `details_metadata`. Use `details` only for inline storage. A request with both `details` and `details_cid` returns HTTP 422.
 
 ```bash
 curl -X POST "http://localhost:2661/api/ledger/chains/supply_chain/events" \
@@ -29,7 +31,7 @@ curl -X POST "http://localhost:2661/api/ledger/chains/supply_chain/events" \
      }'
 ```
 
-This data will be integrity-guaranteed by HieraChain through hash chaining, while the actual content is securely stored on the IPFS network.
+The ledger commits to the CID and event metadata. Retrieval depends on the configured IPFS node, and decryption requires the original key, nonce and AAD. See [IPFS storage](../workflows/ipfs-storage.md).
 
 ## Endpoint Overview
 
@@ -59,8 +61,8 @@ sequenceDiagram
 
 * GET `/api/ledger/health`: Liveness.
 * GET `/api/ledger/ready`: Hierarchy initialization/recovery readiness; HTTP 503 while unavailable.
-* GET `/api/ledger/chains`: List Main Chain and all Sub-Chains.
-* POST `/api/ledger/chains/{chain_name}/create`: Create a new Sub-Chain (auto-creates Main Chain if not exists). Requires an authenticated user with `chains:manage`.
+* GET `/api/ledger/chains`: List Main Chain and the Sub-Chains the requester may read.
+* POST `/api/ledger/chains/{chain_name}/create`: Create a Sub-Chain with optional query parameter `chain_type` (default `generic`). With authentication enabled, the key requires `chains` and `chains:manage`. Returns `201` on creation or `200` if the chain already exists.
 * POST `/api/ledger/chains/{chain_name}/events`: Add an event to a Sub-Chain. Requires `events` access; the authenticated API-key `user_id` becomes `submitted_by`, and a supplied `sender`/`signature` pair is verified against the canonical request payload. Production rejects unsigned events with HTTP 422.
 * POST `/api/ledger/channels/{channel_id}/organizations/{org_id}/events`: Add an event to a channel using the authenticated API-key user and the organization's registered write role.
 * POST `/api/ledger/chains/{chain_name}/submit-proof`: Submit proof from Sub-Chain to Main Chain.
@@ -84,7 +86,7 @@ curl -X POST "http://localhost:2661/api/ledger/channels/supply_chain/organizatio
      }'
 ```
 
-Unknown channels return `404`; an absent authenticated user or a user outside the organization's allowed write role returns `403`. API-key authentication must be enabled and the key must have `events` permission. The active `HierarchyManager` must restore the channel and member registry from configured persistent storage, or have them provisioned in memory before the request. Managed SQLite/PostgreSQL channels persist event and signed-block records in a separate append-only stream, refreshed by sequence on restart or across workers. Event writes do not rewrite the full registry. The memory backend is process-local.
+Unknown channels return `404`; an absent authenticated user or a user outside the organization's allowed write role returns `403`. API-key authentication must be enabled and the key must have `events` permission. The active `HierarchyManager` must restore the channel and member registry from configured persistent storage, or have them provisioned in memory before the request. Managed channels on SQLite, PostgreSQL or `RedisLedgerAdapter` persist pending events and signed blocks in a separate append-only stream. The ACK confirms acceptance. Finalization occurs when the batch size or timeout is reached, or when explicitly requested. Event writes do not rewrite the full registry. The memory backend is process-local.
 
 ## Main Schemas (from `hierachain/api/ledger/schemas.py`)
 
@@ -134,6 +136,34 @@ Unknown channels return `404`; an absent authenticated user or a user outside th
     * `proof_count: int | None`
     * `registered_sub_chains: int | None`
 
+## Signing event requests {#signing-event-requests}
+
+Pass an application-owned Ed25519 `KeyPair` to build the request. Sign the validated request body, including `sender` and excluding `signature`. Submit the result with an API key that has the applicable write access.
+
+```python
+from time import time
+from uuid import uuid4
+
+from hierachain.api.ledger.schemas import EventRequest
+from hierachain.security.security_utils import KeyPair
+from hierachain.security.verify.signature_verifier import SignatureVerifier
+
+
+def build_signed_event(signing_key: KeyPair) -> dict:
+    request = EventRequest(
+        entity_id="PRODUCT-2024-001",
+        event_type="quality_check",
+        event_id=str(uuid4()),
+        timestamp=time(),
+        details={"result": "passed"},
+        sender=signing_key.public_key,
+    ).model_dump(exclude_none=True)
+    request["signature"] = signing_key.sign(SignatureVerifier.get_canonical_bytes(request))
+    return request
+```
+
+Send the returned dictionary as JSON to the event endpoint. Keep the original signed dictionary for retries with the same `event_id` and `timestamp`.
+
 ## Usage Examples
 
 Assuming the server is running at `http://localhost:2661`:
@@ -174,17 +204,19 @@ curl -X POST http://localhost:2661/api/ledger/chains/supply_chain/events \
 
 Response:
 
-The event ID below is illustrative; generated IDs are 16-character lowercase hexadecimal strings.
+The event ID below is illustrative; generated IDs are 32-character lowercase hexadecimal strings.
 
 ```json
 {
   "success": true,
-  "message": "Event added to chain 'supply_chain'",
-  "event_id": "a1b2c3d4e5f67890"
+  "message": "Event queued for chain 'supply_chain'",
+  "event_id": "a1b2c3d4e5f67890a1b2c3d4e5f67890"
 }
 ```
 
 The response acknowledges that the event was journaled and queued for ordering; block creation and persistence happen asynchronously.
+
+Choose inline `details` or an off-chain `details_cid` with `details_nonce`. A request containing both `details` and `details_cid` returns HTTP 422, including when `details` is an empty object. Sign only the fields in the chosen form.
 
 ### 4. Submit proof to Main Chain
 
@@ -249,14 +281,17 @@ curl -s "http://localhost:2661/api/ledger/chains/supply_chain/blocks?limit=5&off
 * 200 OK: Success for most GET/POST cases.
 * 201 Created: Sub-Chain created successfully.
 * 400 Bad Request: Invalid `chain_name` when creating (only allows `[a-zA-Z0-9_\-]`).
-* 404 Not Found: Chain or sub-chain not found.
+* 403 Forbidden. The caller lacks the required resource or organization permission.
+* 404 Not Found. The named chain or channel is missing.
+* 422 Unprocessable Entity. An event failed request validation or signature verification.
+* 503 Service Unavailable. Ordering or channel persistence could not accept the request.
 * 500 Internal Server Error: Internal processing error (e.g., error when listing chains, adding events, submitting proofs, statistics, or retrieving blocks).
 
 ## Implementation Notes (abbreviated from `hierachain/api/ledger/events.py`)
 
 * Lazy DI: uses lightweight singletons `get_hierarchy_manager()` and `get_entity_tracer()` for request lifecycle.
-* `POST /api/ledger/chains/{chain_name}/events`: uses the supplied `timestamp` and otherwise sets `time.time()`; passes a supplied `event_id` through as the ordering idempotency key; missing `details` defaults to `{}`.
-* `POST /api/ledger/chains/{chain_name}/submit-proof`: delegates to `HierarchyManager.submit_proof_to_main_chain()`; success means the signed MainChain proof block was finalized and verified after durable SQL readback. Missing or unsupported storage returns an error.
+* `POST /api/ledger/chains/{chain_name}/events`: uses the supplied `timestamp` and otherwise sets `time.time()`; passes a supplied `event_id` through as the ordering idempotency key; unsigned inline events without `details` use `{}`. Signed requests retain the original fields for later verification.
+* `POST /api/ledger/chains/{chain_name}/submit-proof`: delegates to `HierarchyManager.submit_proof_to_main_chain()`; success means the signed MainChain proof block was finalized and verified after readback from SQLite, PostgreSQL or `RedisLedgerAdapter`. Missing or unsupported storage returns an error.
 * `GET /api/ledger/chains/{chain_name}/blocks`: when `Block` has no `to_event_list`, there is a fallback conversion from Arrow Table (`to_pylist`) for safety.
 
 ## Related

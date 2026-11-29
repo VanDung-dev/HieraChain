@@ -18,7 +18,7 @@ Lưu ý quan trọng về phạm vi:
 
 ## Phạm vi triển khai hiện tại
 
-Ledger hierarchy dùng block ký Ed25519 và SQLite/PostgreSQL hoặc Redis có cấu hình AOF bền dữ liệu. PoA mặc định; PoF cần cấp validator. ZK production, thực thi contract và ghi private data chưa triển khai. ERP vendor có sẵn chỉ mô phỏng; triển khai Redis ledger cần [chính sách persistence đã ghi rõ](modules/storage.md#redis-ledger). Xem [phạm vi tính năng](modules/hierarchical.md) và [bắt đầu nhanh có cấu hình ký](getting-started/quickstart.md).
+HieraChain dùng block ký Ed25519 và lưu bền vững trên SQLite, PostgreSQL hoặc Redis với cấu hình AOF bắt buộc. Production chạy PoA. [PoF](consensus/pof.md) cho phép bên phát hành công bố phiên bản, cấp quyền có thời hạn cho đối tác và thu hồi quyền. Private collection do manager quản lý lưu dữ liệu mã hóa và khóa đã bọc trong hierarchy registry. Xem [phạm vi tính năng](modules/hierarchical.md) và [bắt đầu nhanh](getting-started/quickstart.md).
 
 ## Điều hướng theo chủ đề
 

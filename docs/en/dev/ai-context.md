@@ -57,7 +57,7 @@ crypto_terms = [
 When users ask about "Consensus":
 
 * **Don't think of**: Proof of Work (Bitcoin), Proof of Stake (Ethereum).
-* **Think of**: Raft, Paxos, Proof of Authority (PoA), Proof of Federation (PoF).
+* **Runtime**: PoA finalizes blocks in production. PoF sharing manages issuer-signed grants separately.
 
 When users ask about "Ledger":
 

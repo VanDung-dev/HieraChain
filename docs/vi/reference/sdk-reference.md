@@ -28,7 +28,7 @@ config = HieraChainClientConfig(
 
 #### `submit_event(chain_name: str, event_data: dict[str, Any]) -> EventResult`
 
-Gửi một sự kiện mới vào một sub-chain cụ thể.
+Gửi event mới vào một Sub-Chain. Với production, chuẩn bị [request có chữ ký](api-ledger.md#signing-event-requests). `event_id` trả về định danh event đã được tiếp nhận. Biên nhận của ordering chưa xác nhận block đã hoàn tất.
 
 *   **Ví dụ**: `client.submit_event("supply_chain", {"entity_id": "P001", "event_type": "check"})`
 
@@ -49,6 +49,12 @@ Truy vết lịch sử của một thực thể qua các chuỗi.
 Entity ID được percent-encode thành một path segment. `health_check()` dùng route API `/api/ledger/health`. Khi cấu hình `api_key`, client đồng bộ và bất đồng bộ không đi theo redirect của request đọc; phản hồi 3xx phát sinh `HieraChainAPIError` và `X-API-Key` không được gửi sang origin khác.
 
 ---
+
+### Cấp phép sử dụng bản sao federation
+
+Cả hai client đều có `authorize_federated_copy(copy, operation, encrypted_artifact, issuer_public_key) -> SignedUseDecision`. Truyền `FederatedCopy` chứa publication và grant đã ký, artifact đã mã hóa ở dạng `bytes` và khóa công khai Ed25519 tin cậy của bên phát hành dưới dạng chuỗi hex. Thao tác là `view` hoặc `import`.
+
+Client kiểm tra digest của artifact và gửi challenge mới đến bên phát hành. Client xác minh chữ ký phản hồi và đối chiếu quyết định với challenge, các bản ghi đã ký và thao tác được yêu cầu. Gọi lại trước mỗi lần sử dụng qua ứng dụng, kể cả sau khi kết nối lại. Nếu bên phát hành ngoại tuyến, grant bị thu hồi, publication bị rút hoặc xác minh cục bộ lỗi, thao tác vẫn chưa được cấp phép. SDK không tải artifact và không lưu cache quyết định.
 
 ### Ví dụ: Lưu trữ Off-chain (IPFS)
 
@@ -110,7 +116,7 @@ async def read_node_status(config: HieraChainClientConfig) -> None:
 SDK thử lại khi gặp lỗi mạng và dùng circuit breaker để giới hạn request khi API không khả dụng:
 
 #### a. Tự động phục hồi (Exponential Backoff Retry)
-Request đọc (`GET`) thử lại khi lỗi truyền tải hoặc HTTP 5xx, với thời gian chờ `initial_delay * (backoff_multiplier ^ attempt)` và tối đa `max_retries = 5` lần theo mặc định. Phản hồi non-2xx được trả về cho client sẽ phát sinh `HieraChainAPIError` kèm `status_code`; phản hồi 3xx và 4xx được trả về sẽ không được thử lại. Client đồng bộ và bất đồng bộ đi theo redirect với request `GET`, `HEAD` và `OPTIONS` không xác thực. Khi cấu hình `X-API-Key`, các method này tắt redirect; request `POST` cũng tắt redirect. Request ghi chỉ gửi một lần, kể cả khi timeout hoặc nhận 503, vì server chưa có hợp đồng idempotency.
+Request đọc (`GET`) thử lại khi lỗi truyền tải hoặc HTTP 5xx, với thời gian chờ `initial_delay * (backoff_multiplier ^ attempt)` và tối đa `max_retries = 5` lần theo mặc định. Phản hồi non-2xx được trả về cho client sẽ phát sinh `HieraChainAPIError` kèm `status_code`; phản hồi 3xx và 4xx được trả về sẽ không được thử lại. Client đồng bộ và bất đồng bộ đi theo redirect với request `GET`, `HEAD` và `OPTIONS` không xác thực. Khi cấu hình `X-API-Key`, các method này tắt redirect; request `POST` cũng tắt redirect. SDK chỉ gửi `POST` một lần, kể cả khi timeout hoặc nhận HTTP 503. Khi gửi lại event vào Sub-Chain, dùng `event_id` đã truyền, `timestamp` ban đầu và giữ nguyên nội dung event.
 
 #### b. Chốt kiểm tra mạch (Circuit Breaker)
 Hoạt động fail-fast (ưu tiên báo lỗi sớm):

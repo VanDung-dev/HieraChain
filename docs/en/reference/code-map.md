@@ -27,7 +27,8 @@ This document maps concepts in technical documentation to specific source code f
 | Block Builder | `hierachain/consensus/ordering/block_builder.py` | Builds blocks from ordered events. |
 | Block Manager | `hierachain/consensus/ordering/block_manager.py` | Manages block lifecycle in the ordering system. |
 | Proof of Authority | `hierachain/consensus/proof_of_authority.py` | PoA consensus mechanism (Intra-Organization). |
-| Proof of Federation | `hierachain/consensus/proof_of_federation.py` | PoF consensus mechanism (Inter-Organization Consortium). |
+| Legacy PoF selector | `hierachain/consensus/proof_of_federation.py` | Local MainChain block selection in development and test. |
+| PoF sharing | `hierachain/hierarchical/federation.py`, `hierachain/hierarchical/federation_records.py` | Issuer-controlled sharing over PoA with signed publications, grants, revocations, decisions and receipts. |
 
 ## API and interfaces
 
@@ -35,12 +36,13 @@ This document maps concepts in technical documentation to specific source code f
 |---------|-----------|------|
 | API Server | `hierachain/api/server.py` | FastAPI server entry point. |
 | API Ledger | `hierachain/api/ledger/router.py` | Basic API (Blocks, Chain info). |
-| API Business | `hierachain/api/business/router.py` | Advanced API (Events, Domain). |
+| API Business | `hierachain/api/business/router.py` | Provisioning for organizations, members, channels and private collections. |
+| Federation API | `hierachain/api/business/federation.py` | Issuer and recipient endpoints for the PoF sharing lifecycle. |
 | API Admin | `hierachain/api/admin/` | System API (Admin, Health). |
 | WebSocket Manager | `hierachain/api/websocket/manager.py` | Manages real-time WebSocket connections. |
 | IPFS Client | `hierachain/api/storage/ipfs_client.py` | Off-chain storage integration (AES-256-GCM). |
 | API server entry | `hierachain/__main__.py` | `python -m hierachain` starts the API; `hrc` dispatches CLI commands. |
-| SDK Client | `hierachain/sdk/client.py` | Python library for external applications to interact with Chain. |
+| SDK clients | `hierachain/sdk/client.py`, `hierachain/sdk/async_client.py` | Sync and async ledger access, including issuer authorization for federated copies. |
 
 ## Security and identity
 
@@ -65,7 +67,7 @@ This document maps concepts in technical documentation to specific source code f
 |---------|-----------|------|
 | Network Client | `hierachain/network/network_client.py` | Communication & Data exchange between Nodes. |
 | ZMQ Transport | `hierachain/network/zmq_transport.py` | Messaging protocol over ZeroMQ. |
-| Cross-Chain Sync | `hierachain/cluster/cross_level_sync.py` | Cross-level data synchronization (Main <-> Sub). |
+| Cross-Chain Sync | `hierachain/cluster/cross_level_sync.py` | Synchronization cursors and durable signed MainChain proof anchoring. |
 
 ## CLI and configuration
 

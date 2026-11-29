@@ -59,7 +59,7 @@ Workflows are grouped by area. Use the dashboard to find the group that matches 
 
     ---
 
-    Block finalization. For PoA/PoF alternatives, see [Consensus Mechanisms](./consensus_mechanisms.md).
+    Block finalization uses PoA in production. See [Consensus Mechanisms](./consensus_mechanisms.md) and [PoF sharing](../consensus/pof.md).
 
 
 * :material-server-security:{ .lg .middle } __Group C: Cluster management__

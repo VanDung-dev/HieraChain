@@ -47,6 +47,8 @@ Details are limited to approximately 1 MiB of serialized JSON and nesting depth 
 
 The proof endpoint uses the chain name in the URL and returns `ProofSubmissionResponse`. There is no `ProofSubmissionRequest` class in the ledger schema module.
 
+Use either inline `details` or an off-chain `details_cid`. A request with both receives HTTP 422. For signed events, sign the canonical REST fields before submission. With API authentication enabled, the verified API-key identity supplies `submitted_by`, and `sender` identifies the signing key.
+
 ## Block representation
 
 `Block` is a Python class with an Arrow `events` table. `to_dict()` emits `index`, `events`, `timestamp`, `previous_hash`, `nonce`, `merkle_root`, `hash`, `creator_id` and `signature`. There is no separate `BLOCK_HEADER_SCHEMA` or event table for another operation type.

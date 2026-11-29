@@ -44,9 +44,10 @@ Khởi động đọc header block và event theo thứ tự bằng một truy v
 
 | Tính năng | Hành vi hiện tại |
 | :--- | :--- |
-| Registry tổ chức/thành viên/channel | SQLite/PostgreSQL lưu bền vững và kiểm tra revision; chế độ memory tường minh chỉ giữ dữ liệu tạm. |
+| Registry tổ chức/thành viên/channel | SQLite, PostgreSQL và `RedisLedgerAdapter` lưu registry bền vững và kiểm tra revision. Chế độ memory tường minh chỉ giữ dữ liệu tạm. |
 | Gán tổ chức vào chain | Lưu bền vững quyền SubChain gồm `read`, `write`, `proofs`; áp dụng tại REST và WebSocket API. Thành viên channel vẫn được quản lý riêng. |
-| Private collection | Collection được persist trong snapshot registry hierarchy (config, data store đã mã hóa, thống kê và encryption key) và khôi phục khi restart; manager chỉ dùng memory tường minh vẫn là dữ liệu tạm. API tạo collection qua `Channel.create_private_collection`. |
+| Private collection | Registry lưu cấu hình, dữ liệu đã mã hóa, thống kê và khóa collection đã được bọc. Khi khởi động lại, hệ thống cần đúng `HRC_PRIVATE_COLLECTION_KEY` để mở khóa. Collection cấu hình chỉ dùng bộ nhớ là dữ liệu tạm. |
+| Chia sẻ federation | Bên phát hành công bố artifact có phạm vi từ PoA Sub-Chain và cấp quyền `view` hoặc `import` cho bên nhận cụ thể. Sổ kiểm soát có chữ ký của bên phát hành quản lý hết hạn, thu hồi grant và rút publication. |
 | ZK proof | Hash mock là fixture phát triển. Tạo/xác minh production chưa triển khai; xem [phạm vi ZK](../security/decentralized-zkp.md). |
 
 `get_cross_chain_statistics()["cross_chain_operations"]` là trường dự phòng hiện trả `0`, không phải số operation hoàn tất đã đo. Có method facade hay tùy chọn cấu hình chưa đủ để xác nhận tính năng hoạt động xuyên suốt.
@@ -55,15 +56,16 @@ Metadata truy cập tổ chức/thành viên/channel được lưu cùng `_revis
 
 Registry snapshot cũ chứa ledger được kiểm tra và chuyển đổi trong quá trình recovery. Việc thay registry và tạo record khởi đầu cho từng channel được commit nguyên tử; migration thất bại giữ nguyên snapshot cũ. Cần nâng cấp đồng thời mọi registry writer và dừng writer cũ trước migration: không hỗ trợ chạy lẫn writer dùng snapshot với writer ghi nối tiếp. Storage adapter tùy chỉnh phải hỗ trợ `save_hierarchy_registry(state, expected_revision=..., channel_ledgers=...)`, khởi tạo nguyên tử các ledger seed được cung cấp và từ chối revision cũ. Adapter cũng phải triển khai `append_channel_record(channel_id, record, expected_sequence=..., expected_registry_revision=...)` và `load_channel_records(channel_id, after_sequence=...)`.
 
-Submission channel ghi nối tiếp một event record bền vững trước khi trả thành công; lỗi storage trả HTTP 503 và không thay đổi pending events hay bộ đếm. Mỗi lần append kiểm tra nguyên tử cả revision quyền truy cập trong registry và sequence của channel, nên worker có trạng thái cũ không thể ghi đè lịch sử hoặc append bằng snapshot quyền đã bị thu hồi. Finalization ghi nối tiếp một signed block record tiêu thụ batch event đang chờ. Gửi event vào channel cũng tự finalize khi số pending event đạt `configuration["block_size"]` (mặc định `500`); `finalize_block()` tường minh vẫn dùng được để flush sớm. SQL adapter lưu head và record của channel trong `channel_ledger_heads` và `channel_ledger_records`; các helper Redis dùng list riêng từng channel với kiểm tra WATCH/MULTI. Ghi event giữ nguyên metadata registry và không serialize block cũ hay các channel khác. Finalization chỉ ghi batch block mới.
+Submission channel ghi nối tiếp một event record bền vững trước khi trả thành công; lỗi storage trả HTTP 503 và không thay đổi pending events hay bộ đếm. Mỗi lần append kiểm tra nguyên tử cả revision quyền truy cập trong registry và sequence của channel, nên worker có trạng thái cũ không thể ghi đè lịch sử hoặc append bằng snapshot quyền đã bị thu hồi. Finalization ghi nối tiếp một signed block record tiêu thụ batch event đang chờ. Channel tự hoàn tất block khi đạt `configuration["block_size"]` (mặc định `500`) hoặc đến `configuration["batch_timeout"]` (mặc định `2` giây tính từ event đang chờ lâu nhất). Khi khởi động lại, timer tiếp tục cho các event còn chờ. Có thể gọi `finalize_block()` để flush sớm. SQL adapter lưu head và record của channel trong `channel_ledger_heads` và `channel_ledger_records`; các helper Redis dùng list riêng từng channel với kiểm tra WATCH/MULTI. Ghi event giữ nguyên metadata registry và không serialize block cũ hay các channel khác. Finalization chỉ ghi batch block mới.
 
 Restart replay record của channel, khôi phục pending events, kiểm tra từng finalized block bằng trusted keys và batch pending tương ứng, rồi dựng lại bộ đếm submission. Các lần refresh sau chỉ áp dụng suffix mới và cập nhật bộ đếm tăng dần. Suffix không hợp lệ giữ nguyên trạng thái ledger cục bộ. Query vẫn chỉ trả finalized blocks; ACK nhận event chưa đồng nghĩa đã finalize. Channel tạo trực tiếp và manager chỉ dùng memory vẫn là dữ liệu tạm. Việc xác thực toàn bộ khi startup, bộ nhớ ledger và dữ liệu record giữ lại vẫn tăng theo lịch sử; thay đổi này chưa có retention/compaction. Thao tác truy cập cục bộ vẫn giữ registry lock của manager.
 
 ### 2.4 Đa tổ chức, kênh và dữ liệu riêng tư
 
 * `multi_org.py`: Quản lý tổ chức thành viên và affiliation cho channel đa tổ chức.
-* `channel/manager.py`: Phân vùng giao tiếp giữa các nhóm tổ chức cụ thể.
-* `private_data.py`: Cung cấp collection mã hóa trong bộ nhớ và helper hash; lưu bền vững và tự động neo vào ledger cần tích hợp từ ứng dụng gọi.
+* `channel/channel.py` và `channel/policy.py` quản lý thành viên channel và kiểm tra role khi đọc hoặc ghi.
+* `private_data.py` quản lý dữ liệu collection mã hóa và hàm băm. `hierarchy_manager/registry.py` lưu collection qua storage được quản lý.
+* `federation.py` và `federation_records.py` triển khai [chia sẻ qua PoF](../consensus/pof.md) có chữ ký.
 
 ### 2.5 Quyền truy cập Organization–SubChain
 

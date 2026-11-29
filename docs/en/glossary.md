@@ -11,7 +11,7 @@ icon: material/alphabetical
 | Chain | Logical block chain; HieraChain has Main Chain and Sub-Chain. |
 | Block | Data unit containing Events; defined in `hierachain/core/block.py`. |
 | Blockchain | Block chain management; `hierachain/core/blockchain.py`. |
-| Consensus | Block approval mechanism (PoA, PoF); `hierachain/consensus/*`, `hierachain/hierarchical/consensus/*`. |
+| Consensus | Rules for finalizing and validating blocks. PoA is the production mechanism. See `hierachain/consensus/`. |
 | HieraChain | Hierarchical blockchain ledger for business use cases. |
 | Node ID | Identifier of a HieraChain node (`NODE_ID`/`HRC_NODE_ID`). |
 | World State | Current data state; `hierachain/state/world_state.py`. |
@@ -21,7 +21,7 @@ icon: material/alphabetical
 | Ordering | Event ordering; `hierachain/consensus/ordering/*`. |
 | Transport | Network communication; `hierachain/network/zmq_transport.py`. |
 | Proof of Authority | PoA; Intra-Organization consensus; `hierachain/consensus/proof_of_authority.py`. |
-| Proof of Federation | PoF; Inter-Organization P2P MainChain Alliance consensus; `hierachain/consensus/proof_of_federation.py`. |
+| Proof of Federation | [PoF](consensus/pof.md) records signed publications, grants, revocations and receipts between organizations using PoA Sub-Chains as sources. `hierachain/hierarchical/federation.py` owns this workflow. |
 | API Key | API access key; `hierachain/security/verify/api_key_verifier.py`. |
 | API-key brute-force protection | Tracks failed API-key authentication attempts by IP and applies temporary IP lockouts; the key prefix is used only for logging; `hierachain/security/brute_force_protector.py`. |
 | Entity Tracer | Event tracing by entity; `hierachain/domains/utils/entity_tracer.py`. |

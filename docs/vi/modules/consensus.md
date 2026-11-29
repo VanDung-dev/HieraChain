@@ -1,6 +1,6 @@
 ---
 title: "Module đồng thuận"
-description: "Hoàn tất khối PoA/PoF và sắp thứ tự sự kiện cục bộ."
+description: "Hoàn tất block PoA, xác minh block PoF cũ và ordering event cục bộ."
 icon: material/handshake
 ---
 
@@ -8,7 +8,7 @@ icon: material/handshake
 
 ## Phạm vi
 
-Module cung cấp cơ chế hoàn tất khối PoA và PoF cùng dịch vụ sắp thứ tự sự kiện. Các thành phần có quy tắc xác thực và yêu cầu tích hợp khác nhau.
+Module cung cấp đồng thuận PoA và ordering event cục bộ. Module cũng giữ cơ chế block PoF cũ luân phiên leader. Chia sẻ dưới quyền bên phát hành nằm ở [luồng federation phân cấp](../consensus/pof.md).
 
 ## Thành phần
 
@@ -16,7 +16,7 @@ Module cung cấp cơ chế hoàn tất khối PoA và PoF cùng dịch vụ s�
 |:-----------|:--------|:-----------|
 | Ordering Service | Ghi nhật ký, xếp hàng, chứng nhận và gom lô sự kiện cục bộ; ký và lưu khối trước khi xếp hàng cho consumer | [Ordering](../consensus/ordering.md) |
 | PoA | Kiểm tra thành viên authority đã đăng ký, chữ ký khối và giãn cách timestamp tùy chọn | [PoA](../consensus/poa.md) |
-| PoF | Kiểm tra thành viên liên minh, leader theo lịch và chữ ký hoàn tất của leader; xác minh chữ ký quorum là helper riêng | [PoF](../consensus/pof.md) |
+| PoF cũ | Kiểm tra thành viên, leader theo lịch và chữ ký của leader. Xác minh quorum là helper riêng. | [Xác minh block cũ](../workflows/consensus_mechanisms.md) |
 
 Khôi phục ordering dùng nhật ký cục bộ bền vững. Nó không bầu chọn cụm orderer nhân bản hay tự động chuyển dịch vụ khi lỗi.
 
@@ -26,7 +26,7 @@ Khôi phục ordering dùng nhật ký cục bộ bền vững. Nó không bầu
 graph TD
     A[Event Submission] --> B[Journal and Queue]
     B --> C[Certification and Batching]
-    C --> D[Configured PoA or PoF Finalizer]
+    C --> D[PoA Finalizer]
     D --> E[Sign Header and Persist Block]
     E --> F[Commit Queue]
     F --> G[Sub-Chain Consumer and WorldState]
@@ -36,9 +36,9 @@ ID lần gửi xác nhận nhật ký/hàng đợi đã tiếp nhận. Consumer 
 
 ## Cấu hình phân cấp
 
-MainChain mặc định dùng PoA. `HRC_MAINCHAIN_CONSENSUS` chọn PoA hoặc PoF và dùng `HRC_CONSENSUS_TYPE` khi không được đặt. Sub-Chain mặc định dùng PoA và dùng `config` Python riêng để chọn PoF.
+MainChain và Sub-Chain mặc định dùng PoA. Cấu hình MainChain bằng `HRC_MAINCHAIN_CONSENSUS` hoặc biến dự phòng `HRC_CONSENSUS_TYPE`. Môi trường phát triển và kiểm thử có thể chọn cơ chế cũ `proof_of_federation`, kể cả qua `config` Python của Sub-Chain.
 
-Cấp danh tính ký đầy đủ và khóa khối tin cậy đã được phê duyệt trước khi tạo chuỗi. PoF còn cần thống nhất thành viên liên minh và khóa công khai validator giữa các nút. Xem [Cơ chế đồng thuận](../workflows/consensus_mechanisms.md) và [Khởi động nhanh](../getting-started/quickstart.md).
+Cấp danh tính ký đầy đủ và khóa block tin cậy trước khi tạo chain. Xác minh PoF cũ cũng cần thống nhất danh sách validator và khóa công khai. Xem [Cơ chế đồng thuận](../workflows/consensus_mechanisms.md) và [Bắt đầu nhanh](../getting-started/quickstart.md).
 
 ## Liên quan
 

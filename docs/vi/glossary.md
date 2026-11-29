@@ -13,7 +13,7 @@ Ghi chú: Khi một thuật ngữ xuất hiện lần đầu trong mỗi trang, 
 | Chain | Chuỗi | Chuỗi khối logic gồm các Block; HieraChain có Main Chain và Sub-Chain. |
 | Block | Khối | Đơn vị dữ liệu chứa Event; định nghĩa trong `hierachain/core/block.py`. |
 | Blockchain | Chuỗi khối | Quản trị chuỗi Block; `hierachain/core/blockchain.py`. |
-| Consensus | Đồng thuận | Cơ chế chấp thuận Block (PoA, PoF); `hierachain/consensus/*`, `hierachain/hierarchical/consensus/*`. |
+| Consensus | Đồng thuận | Quy tắc hoàn tất và xác minh block. Production dùng PoA. Xem `hierachain/consensus/`. |
 | HieraChain | Sổ cái blockchain phân cấp cho nghiệp vụ doanh nghiệp. |
 | Node ID | Node ID | Định danh của node HieraChain (`NODE_ID`/`HRC_NODE_ID`). |
 | World State | World State | Trạng thái hiện tại của dữ liệu; `hierachain/state/world_state.py`. |
@@ -23,7 +23,7 @@ Ghi chú: Khi một thuật ngữ xuất hiện lần đầu trong mỗi trang, 
 | Ordering | Sắp xếp | Xếp thứ tự Event; `hierachain/consensus/ordering/*`. |
 | Transport | Truyền tải | Giao tiếp mạng; `hierachain/network/zmq_transport.py`. |
 | Proof of Authority | PoA | Đồng thuận trong một tổ chức; `hierachain/consensus/proof_of_authority.py`. |
-| Proof of Federation | PoF | Đồng thuận liên minh P2P giữa các MainChain độc lập; `hierachain/consensus/proof_of_federation.py`. |
+| Proof of Federation | PoF | [PoF](consensus/pof.md) ghi bản công bố, quyền, lần thu hồi và biên nhận có chữ ký giữa các tổ chức, dùng Sub-Chain PoA làm nguồn. `hierachain/hierarchical/federation.py` quản lý luồng này. |
 | API Key | API key | Khóa truy cập API; `hierachain/security/verify/api_key_verifier.py`. |
 | API-key brute-force protection | Bảo vệ brute-force API key | Theo dõi lần xác thực API key thất bại theo IP và khóa IP tạm thời; key prefix chỉ dùng để ghi log; `hierachain/security/brute_force_protector.py`. |
 | Entity Tracer | Truy vết thực thể | Truy vết sự kiện theo entity; `hierachain/domains/utils/entity_tracer.py`. |

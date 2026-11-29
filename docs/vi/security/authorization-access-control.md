@@ -19,7 +19,9 @@ Lớp bảo mật này xác định "Bạn là ai?" (Xác thực) và "Bạn có
 ## Kiểm tra ủy quyền
 
 * Quyền API key phải là danh sách chuỗi. Quyền wildcard là giá trị chính xác `all`; dữ liệu quyền sai định dạng sẽ bị từ chối.
-* Việc thu hồi được kiểm tra ở mọi request và bỏ qua permission trong cache.
+* Việc thu hồi API key được kiểm tra ở mọi HTTP request và bỏ qua permission trong cache.
+* WebSocket kiểm tra chính sách hiện tại của tài nguyên lúc gửi. Broadcast Sub-Chain dùng quyền `read` của chain. Broadcast channel dùng role đã đăng ký trong tổ chức và chính sách đọc của channel, kể cả subscription wildcard.
+* Route PoF yêu cầu `federation:manage` cho quản trị viên đã đăng ký của bên phát hành hoặc `federation:access` cho bên nhận đã đăng ký. Grant PoF cấp một thao tác cụ thể trên một phiên bản publication. Quyền truy cập Sub-Chain và channel vẫn theo chính sách của từng tài nguyên. Xem [chia sẻ qua PoF](../consensus/pof.md).
 
 ---
 

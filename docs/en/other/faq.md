@@ -30,9 +30,9 @@ REST/SDK requests use `entity_id`, `event_type` and a JSON object `details`. Int
 
 Hierarchical durable storage supports SQLite, PostgreSQL, or `RedisLedgerAdapter` with [durable AOF requirements](../modules/storage.md#redis-ledger). Redis also serves auxiliary adapters, authentication state and rate limits. Memory is process-local.
 
-## Are ZK, contracts, private data and ERP production-ready?
+## Which private-data features are available?
 
-Production ZK proving/verifying, contract execution and private-data writes are unimplemented. Contract execution/private-data writes return HTTP 501. Built-in vendor ERP connectors are simulation-only; real adapters must be supplied by the application.
+The Business API creates private collections. Trusted Python callers can read and write collection entries, and managed collections restore encrypted entries from durable storage. The [PoF API](../consensus/pof.md) manages publication, access and revocation across organizations. Applications handle artifact transfer and ERP integration. Production ZK and contract execution are unavailable.
 
 ## How do I investigate latency or 503 errors?
 

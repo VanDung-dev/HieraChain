@@ -36,7 +36,13 @@ Backup and restore of CLI key files are manual. After restoring a file, run `hrc
 
 The provider uses password-derived encryption for a local vault file. Development and tests are its documented target, but the code has no environment gate that blocks production use; suitability depends on deployment controls and requirements. Production HSM or KMS integration requires an application-specific `KeyProvider`. The vault is a key provider, not a replacement for the complete node identity JSON.
 
-`HRC_VAULT_TOKEN` and `HRC_VAULT_PATH` are read by the application's Vault integration; they do not supply the `FileVaultProvider` password. Consensus changes do not trigger automatic backups.
+`FileVaultProvider` receives its password through its constructor. Deployment backups must be configured by the operator.
+
+## Private collections and federation
+
+Back up `HRC_PRIVATE_COLLECTION_KEY` in a protected secret store separate from the registry snapshot. Restore the same key with the corresponding registry so encrypted collection keys can be unwrapped. Keep pre-migration backups protected if they still contain raw collection keys.
+
+For PoF, retain the issuer control channel's signed history, the hierarchy registry, the node identity and trusted keys. Restore and verify that history before serving authorization. Recipients pin the issuer's public key and retain their own signing key if they issue import receipts. A recipient backup cannot restore a revoked grant.
 
 ## Related
 

@@ -6,7 +6,7 @@ icon: material/numeric-2-circle
 
 # API Business
 
-API Business provides channel, private-collection, and organization endpoints backed by the hierarchical organization service.
+API Business exposes channels, private collections, organization management and issuer-controlled federation sharing.
 
 ## Source Code Components
 
@@ -48,6 +48,8 @@ Provisioning requires API key authentication to be enabled. A trusted operator a
 
 The organization, member, and channel registry is saved and restored through configured SQLite, PostgreSQL or `RedisLedgerAdapter` storage. Redis ledger startup requires [durable AOF configuration](../modules/storage.md#redis-ledger). The in-memory backend is process-local. `ca_config` is retained as API-process metadata and is not used to verify member certificates. Direct Python channel and private-collection methods accept organization IDs as endorsements and require a trusted caller; they do not verify endorsement signatures.
 
+Channel blocks close when the batch reaches `block_size` (default 500) or the oldest pending event reaches `batch_timeout` in seconds (default 2). The timer resumes from pending ledger records on restart. Persistent private collections require `HRC_PRIVATE_COLLECTION_KEY` to protect collection keys outside the database. See [Configuration](config.md).
+
 ```bash
 ORG_PROVISIONER_KEY=replace-me
 ORG_ADMIN_KEY=replace-me
@@ -70,6 +72,14 @@ curl -s -X POST http://localhost:2661/api/business/channels \
 ```
 
 Event submissions also require the `events` API key permission.
+
+## Federation API
+
+`hierachain/api/business/federation.py` registers the `/api/business/federation` routes. See [PoF sharing](../consensus/pof.md) for the endpoint table, issuer setup and recipient workflow.
+
+Publication, grant, revocation and receipt writes return a signed envelope with `record` and `signature`. Grant status reads return `status`, `publication`, `grant`, `revocation` and `receipts`. Authorization returns a signed `decision` for the requested operation and challenge. Successful responses and errors handled by the federation routes carry `Cache-Control: no-store`.
+
+The route returns `401` for missing authentication, `403` for insufficient permission or an operation outside the grant, `404` for a missing or inaccessible record, `409` for a lifecycle or record conflict, and `503` if issuer state is unavailable. Invalid request schemas return `422`.
 
 ## Curl Examples
 

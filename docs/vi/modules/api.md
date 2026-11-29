@@ -16,7 +16,7 @@ Import helper của API client, như `hierachain.api.storage.ipfs_client`, khôn
 
 * FastAPI server (`server.py`) là điểm khởi chạy. Nó thiết lập middleware, xác thực và router.
 * REST API có ba nhóm (ledger, business, admin) cho thao tác lõi, tính năng nghiệp vụ và quản trị hệ thống.
-* Gateway WebSocket quản lý subscription và helper broadcast; luồng gửi event Sub-Chain và channel tự gọi `broadcast_event()`, còn thông báo commit block yêu cầu ứng dụng gọi `broadcast_new_block()`.
+* Gateway WebSocket kiểm tra quyền đọc khi phát dữ liệu cho subscriber. Sub-Chain dùng `broadcast_event()`, channel dùng `broadcast_channel_event()`, và ứng dụng dùng `broadcast_new_block()` để thông báo commit block.
 * Tích hợp IPFS xử lý dữ liệu off-chain với mã hóa AES-256-GCM. Payload lớn nằm ngoài chain, chỉ CID được lưu trên chain.
 
 ## Kiến trúc và bảo mật
@@ -78,7 +78,7 @@ Các endpoint này dành cho vận hành node và hệ thống:
 
 Kết nối tới `/ws`. Để chọn chuỗi ngay khi kết nối, truyền `chain_name`, ví dụ `/ws?chain_name=supply_chain`.
 
-Khi bật xác thực, gửi header `X-API-Key` trong WebSocket handshake. Kết nối và từng subscription cần cả quyền `chains` lẫn `events` vì stream hiện gửi cả hai loại thông điệp cho subscriber của chain. Luồng gửi event Sub-Chain và channel tự gọi `broadcast_event()`. Luồng commit block không gọi `broadcast_new_block()`; ứng dụng phải tự cung cấp tích hợp thông báo block.
+Khi bật xác thực, gửi header `X-API-Key` trong WebSocket handshake. Kết nối và từng subscription cần cả quyền `chains` và `events`. Sub-Chain áp dụng quyền đọc của chain. Mỗi lần phát event của channel, hệ thống đối chiếu tư cách thành viên và vai trò hiện tại của người dùng đã xác thực với chính sách đọc channel. Ứng dụng tích hợp thông báo block qua `broadcast_new_block()`.
 
 ### Các loại message chính
 

@@ -1,6 +1,6 @@
 ---
 title: "Cơ chế đồng thuận"
-description: "So sánh và đặc tả kỹ thuật của các cơ chế đồng thuận PoA và PoF trong HieraChain."
+description: "Tạo block PoA và xác minh block PoF cũ trong HieraChain."
 icon: material/sync
 ---
 
@@ -8,11 +8,11 @@ icon: material/sync
 
 ## Lựa chọn runtime
 
-MainChain chọn `HRC_MAINCHAIN_CONSENSUS`, fallback về `HRC_CONSENSUS_TYPE`; mặc định là `proof_of_authority`. Sub-Chain mặc định PoA và nhận `config` Python với `consensus_type="proof_of_federation"`. Dùng selector PoA/PoF được tài liệu hóa.
+MainChain chọn `HRC_MAINCHAIN_CONSENSUS` và dùng `HRC_CONSENSUS_TYPE` khi chưa đặt biến chính. MainChain và Sub-Chain mặc định dùng PoA. Selector block cũ `proof_of_federation` có trong môi trường phát triển và kiểm thử. [Luồng chia sẻ PoF](../consensus/pof.md) chạy trên các Sub-Chain PoA.
 
 ## So sánh triển khai
 
-| Thuộc tính | PoA | PoF |
+| Thuộc tính | PoA | Đồng thuận block PoF cũ |
 |------------|-----|-----|
 | Runtime hierarchy | Mặc định MainChain/Sub-Chain | Chọn federation rõ ràng |
 | Signer finalization | Authority đã đăng ký | Validator đã đăng ký; validation buộc đúng leader nếu bật rotation |
@@ -25,7 +25,7 @@ MainChain chọn `HRC_MAINCHAIN_CONSENSUS`, fallback về `HRC_CONSENSUS_TYPE`; 
 
 `SubChain.add_event()` ghi journal và đưa event vào hàng đợi. Ordering gom event, finalize đồng thuận, ký header và lưu block trước khi đưa vào commit queue. Consumer Sub-Chain xác minh và áp dụng block đã commit mà không ghi lại. Xác nhận gửi event xảy ra trước finality. Ordering Sub-Chain mặc định dùng 50 event và batch timeout 1 giây; thời gian chờ này độc lập với giãn cách block PoA. Khi `block_interval` PoA dương, bước tạo block chờ thêm một khoảng riêng trước khi lấy commit lock, để block tạo ra đáp ứng ngưỡng nửa interval của validator.
 
-## Giới hạn PoF
+## Xác minh block PoF cũ
 
 `get_current_leader(index)` dùng danh sách validator đã sắp xếp và `index % count`. `validate_block()` kiểm tra cấu trúc, giãn cách timestamp, identity leader, chữ ký leader trên payload dựng lại trước finalization, và bước ZK tùy chọn dùng chung. Dù tên là `_verify_block_quorum()`, hàm này kiểm tra một chữ ký leader. `verify_quorum_signatures()` kiểm tra riêng chữ ký của các validator khác nhau với ngưỡng mặc định `floor(2n/3)+1`; đường finalize/validate block thông thường không thu thập hoặc bắt buộc quorum đó. Class này chưa triển khai failover leader tự động.
 
@@ -33,7 +33,7 @@ MainChain chọn `HRC_MAINCHAIN_CONSENSUS`, fallback về `HRC_CONSENSUS_TYPE`; 
 
 ## Giới hạn ZK
 
-`HRC_ENABLE_ZK_PROOFS=false` tắt kiểm tra ZK dùng chung. Nếu bật, xử lý proof thiếu còn phụ thuộc `HRC_ZK_REQUIRED_MAINCHAIN`. PoF không bắt buộc ZK riêng theo mặc định. Mock proof là fixture phát triển có thể tự tạo; tạo/xác minh `production` chưa triển khai. Block có chữ ký và Merkle anchor vẫn là các cơ chế toàn vẹn riêng.
+`HRC_ENABLE_ZK_PROOFS=false` tắt kiểm tra ZK dùng chung. Nếu bật, xử lý proof thiếu còn phụ thuộc `HRC_ZK_REQUIRED_MAINCHAIN`. Bộ xác minh block PoF cũ dùng cùng cấu hình ZK. Mock proof là fixture phát triển có thể tự tạo; tạo/xác minh `production` chưa triển khai. Block có chữ ký và Merkle anchor vẫn là các cơ chế toàn vẹn riêng.
 
 ## Cấu hình
 
@@ -44,7 +44,7 @@ HRC_ENABLE_ZK_PROOFS=false
 HRC_ZK_REQUIRED_MAINCHAIN=false
 ```
 
-`block_interval` của PoF là cấu hình đồng thuận riêng; `HRC_BLOCK_INTERVAL` điều khiển PoA. Hàm khởi tạo chuỗi hiện không áp dụng `CONSENSUS_FEDERATION_CONFIG`.
+Class PoF cũ mặc định dùng `block_interval` 5 giây trên instance. `HRC_BLOCK_INTERVAL` điều khiển giãn cách PoA.
 
 ## Liên quan
 

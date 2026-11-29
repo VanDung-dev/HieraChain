@@ -41,7 +41,7 @@ The HTTP SDK sends the caller's event data to the Ledger API as JSON. It does no
 | `index` | Block position in the chain |
 | `timestamp` | Block creation timestamp |
 | `previous_hash` | Previous block hash |
-| `nonce` | Header field included in serialization and hashing; PoA/PoF do not use it for work-based consensus |
+| `nonce` | Header field included in serialization and hashing |
 | `merkle_root` | Root derived from the block's events |
 | `hash` | Calculated block hash |
 | `creator_id` | Node identity of the block signer |
@@ -56,7 +56,7 @@ Header fields are not an additional Arrow event schema. Verifiers use the operat
 3. The background processor certifies events and batches them. The block manager assigns the block index and link, runs consensus finalization, signs the header and persists the block before queueing it for the Sub-Chain consumer.
 4. The consumer validates and applies the persisted block unchanged, updates WorldState, and checks whether proof submission is due.
 
-See [Event Submission](../workflows/event-submission.md) for failure handling. MainChain/SubChain runtime selection uses PoA or PoF.
+See [Event Submission](../workflows/event-submission.md) for failure handling. Production MainChain and Sub-Chains use PoA.
 
 ## Serialization and transport
 

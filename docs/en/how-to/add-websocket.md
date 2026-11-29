@@ -8,7 +8,7 @@ icon: material/connection
 
 ## Purpose
 
-Connect to HieraChain over WebSocket to register subscriptions and receive messages sent through its broadcast helpers. Sub-Chain and channel event submission call `broadcast_event()` automatically; block-commit notifications require the application to call `broadcast_new_block()`. See [WebSocket workflow](../workflows/websocket-streaming.md).
+Connect to HieraChain over WebSocket to receive events from authorized subscriptions. Sub-Chain submissions call `broadcast_event()` and channel submissions call `broadcast_channel_event()`. Applications call `broadcast_new_block()` to publish block-commit notifications. See [WebSocket workflow](../workflows/websocket-streaming.md).
 
 ## WebSocket connection
 
