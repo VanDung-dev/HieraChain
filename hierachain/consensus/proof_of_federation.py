@@ -1,13 +1,4 @@
-"""
-Proof of Federation (PoF) consensus mechanism.
-
-This module implements a Federated consensus mechanism designed for consortium
-blockchains (e.g., Healthcare, Education, Supply Chain Consortia).
-It replaces the static authority model with a rotating leader schedule,
-ensuring fair participation and removing single points of failure.
-
-Enhanced with ZK Proof verification for trustless block validation.
-"""
+"""Legacy rotating-leader consensus for existing PoF block histories."""
 
 import time
 from typing import Any
@@ -25,7 +16,7 @@ logger = get_security_logger()
 
 class ProofOfFederation(BaseConsensus):
     """
-    Proof of Federation (PoF) Consensus.
+    Legacy Proof of Federation block consensus.
 
     A Round-Robin based consensus mechanism suitable for semi-trusted consortiums.
 

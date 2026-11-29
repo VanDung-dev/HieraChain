@@ -74,23 +74,28 @@ def verify_event_signature(event: PendingEvent, certification: dict[str, Any]) -
 
 def _verify_canonical_event(data: dict[str, Any]) -> bool:
     """Bind the ordered business fields to the original signed API content."""
-    from hierachain.security.verify.signature_verifier import SignatureVerifier
+    from hierachain.security.verify.signature_verifier import SignatureVerifier, normalize_ledger_event_fields
 
     content = data.get("signature_content")
     if not isinstance(content, dict) or not {"entity_id", "event_type"} <= content.keys():
         return False
     if not isinstance(data.get("sender"), str) or not isinstance(data.get("signature"), str):
         return False
-    if data.get("event") != content["event_type"]:
+    expected = content if "nonce" in content else normalize_ledger_event_fields(content)
+    if data.get("event") != expected["event_type"]:
         return False
     runtime_fields = {
         "event", "event_id", "channel_id", "timestamp", "signature_content",
         "sender", "signature", "submitted_by",
     }
+    if "details" not in content and "details_cid" not in content and data.get("details") == {}:
+        runtime_fields.add("details")
     if data.keys() - content.keys() - runtime_fields:
         return False
-    for key, value in content.items():
+    for key, value in expected.items():
         if key == "timestamp" and value is None:
+            continue
+        if key == "details_metadata" and value == {} and "details_cid" in content and key not in data:
             continue
         if key not in data or data[key] != value:
             return False
