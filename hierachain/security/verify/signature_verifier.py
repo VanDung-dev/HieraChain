@@ -8,11 +8,22 @@ supporting Ed25519 (via PyNaCl) and ECDSA (via cryptography).
 import unicodedata
 from typing import Any
 
+from hierachain.security.sanitization import sanitize_dict, sanitize_string
 from hierachain.security.secure_logging import get_security_logger
 from hierachain.security.security_utils import verify_batch_signatures, verify_signature
 from hierachain.serialization import dumps_canonical_json
 
 logger = get_security_logger()
+
+
+def normalize_ledger_event_fields(fields: dict[str, Any]) -> dict[str, Any]:
+    normalized = dict(fields)
+    for name in ("entity_id", "event_type"):
+        if isinstance(normalized.get(name), str):
+            normalized[name] = sanitize_string(normalized[name])
+    if isinstance(normalized.get("details"), dict):
+        normalized["details"] = sanitize_dict(normalized["details"])
+    return normalized
 
 
 class SignatureVerifier:
