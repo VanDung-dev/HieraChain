@@ -14,7 +14,7 @@ IPFS Integration:
 
 from typing import Any
 
-from pydantic import BaseModel, ConfigDict, Field, field_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 from hierachain.serialization import dumps_json
 
@@ -27,7 +27,7 @@ class EventRequest(BaseModel):
     - On-chain: Provide 'details' as a dict (traditional approach)
     - Off-chain: Provide 'details_cid' as IPFS CID and 'details_nonce' for decryption
 
-    Note: If both 'details' and 'details_cid' are provided, 'details_cid' takes precedence.
+    Inline details and off-chain references are mutually exclusive.
     """
     model_config = ConfigDict(
         json_schema_extra={
@@ -97,6 +97,12 @@ class EventRequest(BaseModel):
         None,
         description="Cryptographic signature of the event payload"
     )
+
+    @model_validator(mode="after")
+    def validate_details_storage(self) -> "EventRequest":
+        if self.details is not None and self.details_cid is not None:
+            raise ValueError("Provide either details or details_cid")
+        return self
 
     @field_validator('details')
     @classmethod
@@ -183,7 +189,7 @@ class EventResponse(BaseModel):
         json_schema_extra={
             "example": {
                 "success": True,
-                "message": "Event added to chain 'production_chain'",
+                "message": "Event queued for chain 'production_chain'",
                 "event_id": "production_chain_1_5"
             }
         }

@@ -42,7 +42,12 @@ from hierachain.api.middleware import (
 )
 from hierachain.api.websocket.manager import ws_manager
 from hierachain.config.logging import LOGGING_CONFIG
-from hierachain.config.settings import _configured_database_url, get_settings
+from hierachain.config.settings import (
+    Settings,
+    _configured_database_url,
+    get_settings,
+    validate_ledger_runtime,
+)
 from hierachain.network.network_client import NetworkClient, NetworkClientConfig
 from hierachain.security.key_manager import KeyManager
 from hierachain.security.verify.api_key_verifier import APIKeyVerifier
@@ -105,7 +110,13 @@ def _load_production_key_manager() -> KeyManager:
     return KeyManager(storage_backend=records, revocation_store=revocation_store)
 
 
-async def _start_p2p_network_layer(settings) -> None:
+def _validate_api_runtime(configuration: Settings) -> None:
+    validate_ledger_runtime(configuration, configuration.MAINCHAIN_CONSENSUS)
+    if configuration.env == "production" and configuration.P2P_ENABLED:
+        raise RuntimeError("Production API requires HRC_P2P_ENABLED=false. Peer identity verification is unavailable.")
+
+
+async def _start_p2p_network_layer(settings: Settings) -> None:
     """Helper to initialize and start the P2P network layer if enabled."""
     global p2p_client
     p2p_config = settings.get_p2p_config()
@@ -150,6 +161,7 @@ async def lifespan(_app: FastAPI):
     logger.info("Starting HieraChain API server...")
 
     settings = get_settings()
+    _validate_api_runtime(settings)
     from hierachain.security.identity_loader import require_block_identity
 
     require_block_identity()
@@ -236,6 +248,7 @@ def register_exception_handlers(fast_app: FastAPI, settings) -> None:
     async def http_exception_handler(_request, exc):
         return JSONResponse(
             status_code=exc.status_code,
+            headers=exc.headers,
             content={
                 "error": "HTTP error",
                 "message": exc.detail,
@@ -329,6 +342,7 @@ def create_app() -> FastAPI:
     settings = get_settings()
     if settings.env == "production" and not settings.AUTH_ENABLED:
         raise RuntimeError("Production API authentication cannot be disabled")
+    _validate_api_runtime(settings)
     api_config = settings.get_api_config()
 
     key_manager = _load_production_key_manager() if settings.env == "production" else None

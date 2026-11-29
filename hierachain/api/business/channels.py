@@ -185,6 +185,9 @@ async def create_private_collection(
         )
     except HTTPException:
         raise
+    except RuntimeError as exc:
+        api_logger.error("Could not persist private collection", channel_id=channel_id)
+        raise HTTPException(status_code=503, detail="Private collection could not be persisted") from exc
     except Exception as e:
         api_logger.error(
             "Failed to create private collection",

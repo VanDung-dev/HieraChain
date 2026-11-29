@@ -18,10 +18,9 @@ from hierachain.api.websocket.manager import ws_manager
 from hierachain.config.settings import get_settings
 from hierachain.consensus.ordering.types import OrderingBackpressureError
 from hierachain.hierarchical.hierarchy_manager import HierarchyManager
-from hierachain.security.sanitization import sanitize_dict, sanitize_string
 from hierachain.security.secure_logging import SecureLogger
 from hierachain.security.verify.api_key_verifier import require_event_access
-from hierachain.security.verify.signature_verifier import SignatureVerifier
+from hierachain.security.verify.signature_verifier import SignatureVerifier, normalize_ledger_event_fields
 
 router = APIRouter(tags=["HieraChain"])
 api_logger = SecureLogger("hierachain.api.ledger")
@@ -74,14 +73,16 @@ def _build_event_data(
     cid_info: dict | None,
     submitted_by: str | None = None,
 ) -> dict:
-    safe_entity_id = sanitize_string(event_request.entity_id)
-    safe_event_type = sanitize_string(event_request.event_type)
-    safe_details = sanitize_dict(inline_details) if inline_details else None
+    fields = normalize_ledger_event_fields({
+        "entity_id": event_request.entity_id,
+        "event_type": event_request.event_type,
+        "details": inline_details,
+    })
 
     event: dict = {
-        "entity_id": safe_entity_id,
-        "event": safe_event_type,
-        "event_type": safe_event_type,
+        "entity_id": fields["entity_id"],
+        "event": fields["event_type"],
+        "event_type": fields["event_type"],
         "timestamp": (
             event_request.timestamp
             if event_request.timestamp is not None else time.time()
@@ -101,10 +102,10 @@ def _build_event_data(
     if cid_info:
         event["details_cid"] = cid_info["cid"]
         event["details_nonce"] = cid_info["nonce"]
-        if cid_info.get("metadata"):
+        if cid_info.get("metadata") is not None:
             event["details_metadata"] = cid_info["metadata"]
-    else:
-        event["details"] = safe_details or {}
+    elif event_request.details is not None or not event_request.signature:
+        event["details"] = fields["details"] or {}
 
     return event
 
@@ -180,7 +181,7 @@ async def add_event(
 
     return EventResponse(
         success=True,
-        message=f"Event added to chain '{chain_name}'" + (
+        message=f"Event queued for chain '{chain_name}'" + (
             " (off-chain storage)" if cid_info else ""
         ),
         event_id=event_id
@@ -238,7 +239,7 @@ async def add_channel_event(
         org_id=org_id,
         entity_id=event["entity_id"],
     )
-    await ws_manager.broadcast_event(channel_id, event)
+    await ws_manager.broadcast_channel_event(channel_id, event)
     return EventResponse(
         success=True,
         message=f"Event added to channel '{channel_id}'",

@@ -35,6 +35,7 @@ class WebSocketConnection:
         self.subscription = subscription
         self._closed = False
         self.authorize_chain: Callable[[str], bool] | None = None
+        self.authorize_resource: Callable[[str, bool], bool] | None = None
         
     async def send(self, message: dict):
         """Send message to client"""

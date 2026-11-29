@@ -136,6 +136,7 @@ class WebSocketManager:
         chain_name: str = "all",
         auth_token: str | None = None,
         *, authorize_chain: Callable[[str], bool] | None = None,
+        authorize_resource: Callable[[str, bool], bool] | None = None,
     ) -> WebSocketConnection:
         """Add a new WebSocket connection."""
         async with self._lock:
@@ -144,6 +145,7 @@ class WebSocketManager:
             
             conn = create_connection(connection_id, websocket, chain_name, auth_token)
             conn.authorize_chain = authorize_chain
+            conn.authorize_resource = authorize_resource
             if chain_name != "all" and authorize_chain is not None and not authorize_chain(chain_name):
                 raise PermissionError("Access to this chain is not permitted")
             await self._registry.add(connection_id, conn)
@@ -242,7 +244,10 @@ class WebSocketManager:
             return
         await self._send_to_subscribers(subscribers, message, chain_name)
             
-    async def _send_to_subscribers(self, subscribers: list, message: dict, chain_name: str | None = None):
+    async def _send_to_subscribers(
+        self, subscribers: list, message: dict, chain_name: str | None = None,
+        *, is_channel: bool = False,
+    ) -> None:
         """Send message to list of subscriber connections"""
         message_json = dumps_json(message)
         
@@ -251,7 +256,12 @@ class WebSocketManager:
             if conn and not conn.is_closed:
                 try:
                     target_chain = chain_name or message.get("chain_name")
-                    if conn.authorize_chain is not None:
+                    if isinstance(target_chain, str) and conn.authorize_resource is not None:
+                        if not conn.authorize_resource(target_chain, is_channel):
+                            continue
+                    elif is_channel:
+                        continue
+                    elif conn.authorize_chain is not None:
                         if isinstance(target_chain, str):
                             if not conn.authorize_chain(target_chain):
                                 continue
@@ -282,6 +292,12 @@ class WebSocketManager:
         """Broadcast a new event to chain subscribers."""
         message = build_event_message(chain_name, event_data)
         await self.broadcast_to_chain(chain_name, message)
+
+    async def broadcast_channel_event(self, channel_id: str, event_data: dict) -> None:
+        subscribers = self._subscriptions.get_chain_subscribers(channel_id)
+        if subscribers:
+            message = build_event_message(channel_id, event_data)
+            await self._send_to_subscribers(subscribers, message, channel_id, is_channel=True)
         
     async def broadcast_event_type(
         self, 

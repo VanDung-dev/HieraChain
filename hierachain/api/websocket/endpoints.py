@@ -85,6 +85,7 @@ async def websocket_endpoint(
             websocket=websocket,
             chain_name=chain_name,
             authorize_chain=lambda name: _can_stream_chain(name, auth_context),
+            authorize_resource=lambda name, is_channel: _can_deliver(name, is_channel, auth_context),
         )
         
         # Send welcome message
@@ -321,6 +322,25 @@ def _scoped_stats(auth_context: dict | None) -> dict:
 
 
 def _can_stream_chain(chain_name: str, auth_context: dict | None) -> bool:
-    return chain_name == "all" or get_hierarchy_manager().can_access_chain(
-        chain_name, authenticated_user_id(auth_context), "read",
-    )
+    if chain_name == "all":
+        return True
+    manager = get_hierarchy_manager()
+    user_id = authenticated_user_id(auth_context)
+    channel_access = manager.can_access_channel(chain_name, user_id)
+    if channel_access:
+        return True
+    if (
+        channel_access is False
+        and manager.get_sub_chain(chain_name) is None
+        and chain_name != manager.main_chain.name
+    ):
+        return False
+    return manager.can_access_chain(chain_name, user_id, "read")
+
+
+def _can_deliver(name: str, is_channel: bool, auth_context: dict | None) -> bool:
+    manager = get_hierarchy_manager()
+    user_id = authenticated_user_id(auth_context)
+    if is_channel:
+        return manager.can_access_channel(name, user_id) is True
+    return manager.can_access_chain(name, user_id, "read")
