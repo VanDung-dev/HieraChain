@@ -16,6 +16,8 @@ from urllib.parse import quote
 
 import requests
 
+from hierachain.hierarchical.federation_records import FederatedCopy, Operation, SignedUseDecision
+
 # Backward-compat re-export — docs reference this symbol from client.py
 from hierachain.sdk.async_client import HieraChainAsyncClient  # noqa: F401
 from hierachain.sdk.exceptions import (
@@ -200,6 +202,17 @@ class HieraChainClient:
         raise HieraChainAPIError(
             f"Request failed after {retries} retries"
         )
+
+    def authorize_federated_copy(
+        self, copy: FederatedCopy, operation: Operation, encrypted_artifact: bytes, issuer_public_key: str,
+    ) -> SignedUseDecision:
+        grant_id, request = copy.prepare_use(operation, encrypted_artifact, issuer_public_key)
+        result = self._request(
+            "POST", f"/api/business/federation/grants/{grant_id}/authorize", data=request.model_dump(mode="json"),
+        )
+        decision = SignedUseDecision.model_validate(result)
+        copy.verify_use(decision, request, issuer_public_key)
+        return decision
 
     def submit_event(self, chain_name: str, event_data: dict[str, Any]) -> EventResult:
         url = f"/api/ledger/chains/{chain_name}/events"
