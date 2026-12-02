@@ -36,8 +36,11 @@ def pytest_sessionstart(session: pytest.Session) -> None:
 
         try:
             client = RealStressClient()
-            if environment == "k8s" and not client.wait_for_nodes(timeout=30, min_healthy=4):
-                raise RuntimeError("K8s stress requires all four live node APIs to be ready")
+            if set(client.node_status) != {"node1", "node2", "node3", "node4"}:
+                raise RuntimeError("Stress requires the four direct hospital API endpoints")
+            if not client.wait_for_nodes(timeout=30):
+                raise RuntimeError("Stress requires all four hospital API endpoints to be ready")
+            client.preflight_hospital_auth()
             client.preflight_auth()
             if environment == "k8s" and os.getenv("HRC_IPFS_ENABLED", "false").lower() == "true":
                 from hierachain.api.storage.ipfs_client import IPFSClient, IPFSError

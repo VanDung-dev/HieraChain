@@ -8,6 +8,8 @@ import base64
 import argparse
 import json
 import os
+import secrets
+from pathlib import Path
 from typing import Dict, List
 
 import zmq
@@ -33,6 +35,12 @@ NODE_P2P_PORTS: Dict[str, int] = {
     "node3": 5003,
     "node4": 5004,
 }
+
+HOSPITAL_PLATFORM_SCOPES = (
+    "chains", "chains:manage", "events", "proofs", "organizations:manage", "channels:manage", "federation:manage",
+)
+HOSPITAL_PARTNER_SCOPES = ("chains", "federation:access")
+HOSPITAL_PARTNER_USERS = tuple(f"hospital-{letter}-access" for letter in "bcd")
 
 
 def generate_wireguard_keypair() -> tuple[str, str]:
@@ -189,7 +197,67 @@ def main(base_dir: str = "docker/nodes") -> None:
     print("=== Identity generation complete ===")
 
 
+def write_hospital_api_keys(path: Path) -> None:
+    users = {"stress-platform": HOSPITAL_PLATFORM_SCOPES, **dict.fromkeys(HOSPITAL_PARTNER_USERS, HOSPITAL_PARTNER_SCOPES)}
+    keys = {secrets.token_urlsafe(32): {"user_id": name, "permissions": permissions}
+            for name, permissions in users.items()}
+    with os.fdopen(os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600), "w") as output:
+        json.dump(keys, output, indent=2)
+
+
+def validate_hospital_api_keys(path: Path, platform_key: str = "") -> dict[str, str]:
+    try:
+        records = json.loads(path.read_text())
+    except (OSError, ValueError) as exc:
+        raise RuntimeError("Cannot read a valid hospital test API-key JSON file") from exc
+    if not isinstance(records, dict) or any(not isinstance(record, dict) for record in records.values()):
+        raise RuntimeError("Hospital test API keys must be a JSON mapping of keys to user records")
+
+    problems = []
+    partner_keys = {}
+    for user in HOSPITAL_PARTNER_USERS:
+        matches = [(key, record) for key, record in records.items() if record.get("user_id") == user]
+        if len(matches) != 1 or not matches[0][0].strip():
+            problems.append(f"expected one key for {user}")
+            continue
+        key, record = matches[0]
+        permissions = record.get("permissions")
+        if (not isinstance(permissions, list) or len(permissions) != len(HOSPITAL_PARTNER_SCOPES)
+                or any(scope not in permissions for scope in HOSPITAL_PARTNER_SCOPES)):
+            problems.append(f"{user} needs only the chains and federation:access scopes")
+        else:
+            partner_keys[user] = key
+
+    if platform_key:
+        platform = [records[platform_key]] if platform_key in records else []
+    else:
+        platform = [
+            record for key, record in records.items() if key.strip() and record.get("user_id") == "stress-platform"
+        ]
+    scopes = platform[0].get("permissions") if len(platform) == 1 else None
+    if (not isinstance(scopes, list) or not all(isinstance(scope, str) for scope in scopes)
+            or not ("all" in scopes or set(HOSPITAL_PLATFORM_SCOPES).issubset(scopes))):
+        problems.append("the platform key needs chains, events, proofs and organization, channel and federation management")
+    if platform_key in partner_keys.values():
+        problems.append("the platform and recipient keys must be distinct")
+    if problems:
+        raise RuntimeError("; ".join(problems) + ". Generate a new test fixture with --hospital-api-keys.")
+    return partner_keys
+
+
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--output-dir", default="docker/nodes")
-    main(parser.parse_args().output_dir)
+    key_action = parser.add_mutually_exclusive_group()
+    key_action.add_argument("--hospital-api-keys", type=Path)
+    key_action.add_argument("--check-hospital-api-keys", type=Path)
+    args = parser.parse_args()
+    if args.hospital_api_keys:
+        write_hospital_api_keys(args.hospital_api_keys)
+    elif args.check_hospital_api_keys:
+        try:
+            validate_hospital_api_keys(args.check_hospital_api_keys, os.getenv("HRC_API_KEY", "").strip())
+        except RuntimeError as exc:
+            parser.exit(1, f"ERROR: {exc}\n")
+    else:
+        main(args.output_dir)

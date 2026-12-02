@@ -64,8 +64,11 @@ def test_live_access(api: httpx.Client, keys: dict) -> None:
         assert "access-private" not in [chain["name"] for chain in listed]
     payload = {"entity_id": "docker-item", "event_type": "created", "details": {"value": "private"}}
     expect(api.post(path + "/events", headers=keys["reader"], json=payload), 403)
-    expect(api.post(path + "/events", headers=keys["alice"], json=payload))
+    expect(api.post(path + "/events", headers=keys["alice"], json=payload), 422)
     signer = KeyPair.generate()
+    payload["sender"] = signer.public_key
+    payload["signature"] = signer.sign(SignatureVerifier.get_canonical_bytes(payload))
+    expect(api.post(path + "/events", headers=keys["alice"], json=payload))
     signed = {"entity_id": "secure-item", "event_type": "created", "details": {},
               "sender": "0x" + signer.public_key}
     signed["signature"] = "0x" + signer.sign(SignatureVerifier.get_canonical_bytes(signed))

@@ -1,280 +1,104 @@
-"""
-CrossChain / Hierarchical Proof Flow Stress Test (real, no mock).
+from collections.abc import Iterator
+from time import monotonic, sleep
+from uuid import uuid4
 
-Measures full proof pipeline:
-  SubChain events → block → proof hash → MainChain verify
-
-Uses HieraChain HTTP API to create chains, send events, submit proof.
-
-Environment:
-  - Docker Compose: 4 nodes
-  - K8s: single endpoint
-"""
-
-import time
-import logging
-import os
 import pytest
 
-from docker.stress.real_stress_client import (
-    RealStressClient,
-    REAL_REQUESTS,
-    DEFAULT_NODES,
-    generate_event,
-)
+from docker.stress.real_stress_client import REAL_REQUESTS, RealStressClient, generate_event, sign_event
 
-logger = logging.getLogger(__name__)
-
-pytestmark = pytest.mark.skipif(
-    not REAL_REQUESTS,
-    reason="Hierarchical proof tests require REAL_REQUESTS=true"
-)
-
-PROOF_CHAIN_PREFIX = os.getenv("PROOF_CHAIN_PREFIX", "proof_stress")
+pytestmark = [
+    pytest.mark.stress,
+    pytest.mark.skipif(not REAL_REQUESTS, reason="Proof tests require live node APIs"),
+]
 
 
-def _create_chain(client: RealStressClient, node_id: str, chain_name: str, participants: list[str] | None = None) -> bool:
-    status = client.node_status.get(node_id)
-    if not status:
-        return False
+@pytest.fixture
+def ledger() -> Iterator[tuple[RealStressClient, str]]:
+    client = RealStressClient()
     try:
-        resp = client.session.post(
-            f"{status.url}/api/ledger/chains/{chain_name}/create",
-            params={"chain_type": "generic"},
-            json={"participants": participants or list(client.node_status.keys())},
-            timeout=10,
-        )
-        return resp.status_code in (200, 201, 409)
-    except Exception:
-        return False
+        assert client.wait_for_nodes(timeout=30)
+        yield client, next(iter(client.node_status))
+    finally:
+        client.session.close()
 
 
-def _get_chain_stats(client: RealStressClient, node_id: str, chain_name: str) -> dict | None:
-    status = client.node_status.get(node_id)
-    if not status:
-        return None
-    try:
-        resp = client.session.get(f"{status.url}/api/ledger/chains/{chain_name}/stats", timeout=10)
-        return resp.json() if resp.status_code == 200 else None
-    except Exception:
-        return None
+def submit_records(
+    client: RealStressClient, node: str, chain: str, count: int, *, entity: str | None = None,
+) -> set[str]:
+    submitted = set()
+    for _ in range(count):
+        event = generate_event()
+        if entity is not None:
+            event["entity_id"] = entity
+            sign_event(event)
+        assert client.submit_event(node, event, chain_name=chain)
+        submitted.add(event["entity_id"])
+    return submitted
 
 
-def _get_all_chains(client: RealStressClient, node_id: str) -> list[dict]:
-    status = client.node_status.get(node_id)
-    if not status:
-        return []
-    try:
-        resp = client.session.get(f"{status.url}/api/ledger/chains", timeout=10)
-        if resp.status_code != 200:
-            return []
-        data = resp.json()
-        if isinstance(data, list):
-            return data
-        if isinstance(data, dict):
-            return data.get("chains", data.get("data", []))
-        return []
-    except Exception:
-        return []
+def wait_for_records(client: RealStressClient, node: str, chain: str, expected: set[str]) -> set[str]:
+    url = f"{client.node_status[node].url}/api/ledger/chains/{chain}/blocks"
+    deadline = monotonic() + 30
+    while monotonic() < deadline:
+        response = client.session.get(url, params={"limit": 100}, timeout=5)
+        assert response.status_code == 200, response.text
+        committed = {
+            event.get("entity_id")
+            for block in response.json()["blocks"] for event in block["events"]
+        }
+        if expected <= committed:
+            return committed
+        sleep(0.2)
+    raise AssertionError(f"{node} did not finalize all submitted records in {chain}")
 
 
-class TestSubChainLifecycle:
-    """Test SubChain lifecycle via API."""
-
-    @pytest.fixture(autouse=True)
-    def setup(self):
-        self.client = RealStressClient()
-        if not self.client.wait_for_nodes(timeout=30):
-            pytest.skip("No nodes available")
-
-    def test_create_subchain_and_add_events(self):
-        """Create SubChain, add events, verify chain stats."""
-        healthy = [nid for nid, s in self.client.node_status.items() if s.is_healthy]
-        if not healthy:
-            pytest.skip("No healthy nodes")
-
-        node_id = healthy[0]
-        status = self.client.node_status[node_id]
-        chain_name = f"{PROOF_CHAIN_PREFIX}_{int(time.time())}"
-
-        # Create chain
-        resp = self.client.session.post(
-            f"{status.url}/api/ledger/chains/{chain_name}/create",
-            params={"chain_type": "generic"},
-            json={"participants": list(self.client.node_status.keys())},
-            timeout=10,
-        )
-        assert resp.status_code in (200, 201, 409), \
-            f"Create chain failed: {resp.status_code}"
-        logger.info("Chain created: %s", chain_name)
-
-        # Add events
-        num_events = 100
-        success = 0
-        for _ in range(num_events):
-            if self.client.submit_event(node_id, generate_event(), chain_name=chain_name):
-                success += 1
-
-        logger.info("Events added: %d/%d", success, num_events)
-
-        # Wait for block creation
-        time.sleep(3)
-
-        # Verify stats
-        resp = self.client.session.get(
-            f"{status.url}/api/ledger/chains/{chain_name}/stats",
-            timeout=10,
-        )
-        if resp.status_code == 200:
-            stats = resp.json()
-            logger.info("Chain stats: %s", stats)
-
-        # Verify blocks
-        resp = self.client.session.get(
-            f"{status.url}/api/ledger/chains/{chain_name}/blocks",
-            params={"limit": 5},
-            timeout=10,
-        )
-        if resp.status_code == 200:
-            blocks = resp.json()
-            logger.info("Blocks: %d total, showing %d",
-                         blocks.get("total_blocks", 0),
-                         len(blocks.get("blocks", [])))
-
-        assert success > 0, "Should add at least some events"
-
-    def test_multiple_subchains_isolation(self):
-        """Create multiple SubChains, verify data is not mixed."""
-        healthy = [nid for nid, s in self.client.node_status.items() if s.is_healthy]
-        if not healthy:
-            pytest.skip("No healthy nodes")
-
-        node_id = healthy[0]
-        timestamp = int(time.time())
-
-        chains = [
-            f"{PROOF_CHAIN_PREFIX}_a_{timestamp}",
-            f"{PROOF_CHAIN_PREFIX}_b_{timestamp}",
-            f"{PROOF_CHAIN_PREFIX}_c_{timestamp}",
-        ]
-
-        for name in chains:
-            ok = _create_chain(self.client, node_id, name, participants=[node_id])
-            logger.info("Create %s: %s", name, "ok" if ok else "fail")
-
-        for name in chains:
-            self.client.submit_event(node_id, generate_event(), chain_name=name)
-
-        time.sleep(3)
-
-        for name in chains:
-            stats = _get_chain_stats(self.client, node_id, name)
-            if stats:
-                logger.info("Chain %s: %d events", name, stats.get("total_events", 0))
-
-        all_chains = _get_all_chains(self.client, node_id)
-        chain_names = [c.get("name") for c in all_chains]
-        for name in chains:
-            logger.info("Chain %s in list: %s", name, name in chain_names)
+def test_create_subchain_and_finalize_records(ledger: tuple[RealStressClient, str]) -> None:
+    client, node = ledger
+    chain = f"proof_records_{uuid4().hex[:8]}"
+    assert client.create_chain(node, chain)
+    records = submit_records(client, node, chain, 100)
+    assert len(records) == 100
+    wait_for_records(client, node, chain, records)
 
 
-@pytest.mark.stress
-class TestProofSubmission:
-    """Test proof submission from SubChain to MainChain."""
-
-    @pytest.fixture(autouse=True)
-    def setup(self):
-        self.client = RealStressClient()
-        if not self.client.wait_for_nodes(timeout=30):
-            pytest.skip("No nodes available")
-
-    def test_submit_proof_to_main_chain(self):
-        """Create chain, send events, submit proof to MainChain."""
-        healthy = [nid for nid, s in self.client.node_status.items() if s.is_healthy]
-        if not healthy:
-            pytest.skip("No healthy nodes")
-
-        node_id = healthy[0]
-        status = self.client.node_status[node_id]
-        chain_name = f"{PROOF_CHAIN_PREFIX}_proof_{int(time.time())}"
-
-        # Create
-        resp = self.client.session.post(
-            f"{status.url}/api/ledger/chains/{chain_name}/create",
-            params={"chain_type": "generic"},
-            json={"participants": [node_id]},
-            timeout=10,
-        )
-        assert resp.status_code in (200, 201, 409)
-
-        # Add events
-        for _ in range(50):
-            self.client.submit_event(node_id, generate_event(), chain_name=chain_name)
-
-        time.sleep(3)
-
-        # Submit proof
-        resp = self.client.session.post(
-            f"{status.url}/api/ledger/chains/{chain_name}/submit-proof",
-            json={"sub_chain_name": chain_name},
-            timeout=15,
-        )
-        logger.info("Proof submission: HTTP %d %s",
-                     resp.status_code, resp.text[:200] if resp.text else "")
-
-        # If submit-proof is not implemented on node, this test skips silently
-        if resp.status_code == 404:
-            pytest.skip("submit-proof endpoint not available on this node")
+def test_subchains_keep_their_own_records(ledger: tuple[RealStressClient, str]) -> None:
+    client, node = ledger
+    suffix = uuid4().hex[:8]
+    chains = [f"proof_{letter}_{suffix}" for letter in "abc"]
+    by_chain = {}
+    for chain in chains:
+        assert client.create_chain(node, chain)
+        by_chain[chain] = submit_records(client, node, chain, 1)
+    for chain, expected in by_chain.items():
+        committed = wait_for_records(client, node, chain, expected)
+        assert all(not committed & others for name, others in by_chain.items() if name != chain)
 
 
-@pytest.mark.stress
-class TestEntityTracing:
-    """Test entity tracing across chains."""
+def test_submit_proof_to_local_main_chain(ledger: tuple[RealStressClient, str]) -> None:
+    client, node = ledger
+    chain = f"proof_anchor_{uuid4().hex[:8]}"
+    assert client.create_chain(node, chain)
+    wait_for_records(client, node, chain, submit_records(client, node, chain, 50))
+    base = f"{client.node_status[node].url}/api/ledger"
+    stats_url = f"{base}/chains/main_chain/stats"
+    before = client.session.get(stats_url, timeout=5)
+    assert before.status_code == 200, before.text
+    proof = client.session.post(f"{base}/chains/{chain}/submit-proof", timeout=15)
+    assert proof.status_code == 200, proof.text
+    after = client.session.get(stats_url, timeout=5)
+    assert after.status_code == 200, after.text
+    assert after.json()["proof_count"] > before.json()["proof_count"]
 
-    @pytest.fixture(autouse=True)
-    def setup(self):
-        self.client = RealStressClient()
-        if not self.client.wait_for_nodes(timeout=30):
-            pytest.skip("No nodes available")
 
-    def test_trace_entity_across_chains(self):
-        """Send events with same entity_id across multiple chains, trace."""
-        healthy = [nid for nid, s in self.client.node_status.items() if s.is_healthy]
-        if not healthy:
-            pytest.skip("No healthy nodes")
-
-        node_id = healthy[0]
-        status = self.client.node_status[node_id]
-        timestamp = int(time.time())
-        entity_id = f"trace_entity_{timestamp}"
-
-        chain_a = f"{PROOF_CHAIN_PREFIX}_trace_a_{timestamp}"
-        chain_b = f"{PROOF_CHAIN_PREFIX}_trace_b_{timestamp}"
-
-        for name in [chain_a, chain_b]:
-            self.client.session.post(
-                f"{status.url}/api/ledger/chains/{name}/create",
-                params={"chain_type": "generic"},
-                json={"participants": [node_id]},
-                timeout=10,
-            )
-
-        # Send events with same entity_id
-        for name in [chain_a, chain_b]:
-            event = generate_event()
-            event["entity_id"] = entity_id
-            self.client.submit_event(node_id, event, chain_name=name)
-
-        time.sleep(3)
-
-        # Trace entity
-        resp = self.client.session.get(
-            f"{status.url}/api/ledger/entities/{entity_id}/trace",
-            timeout=10,
-        )
-        if resp.status_code == 200:
-            trace = resp.json()
-            logger.info("Entity trace: %s", trace)
-        else:
-            logger.info("Trace returned HTTP %d: %s",
-                         resp.status_code, resp.text[:200] if resp.text else "")
+def test_trace_entity_across_local_subchains(ledger: tuple[RealStressClient, str]) -> None:
+    client, node = ledger
+    suffix = uuid4().hex[:8]
+    entity = f"trace_record_{suffix}"
+    chains = {f"proof_trace_{letter}_{suffix}" for letter in "ab"}
+    for chain in chains:
+        assert client.create_chain(node, chain)
+        wait_for_records(client, node, chain, submit_records(client, node, chain, 1, entity=entity))
+    base = f"{client.node_status[node].url}/api/ledger"
+    response = client.session.get(f"{base}/entities/{entity}/trace", timeout=10)
+    assert response.status_code == 200, response.text
+    assert set(response.json()["chains"]) == chains

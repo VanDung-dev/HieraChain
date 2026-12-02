@@ -14,7 +14,7 @@ rules:
   - apiGroups: [""]
     resources: ["pods"]
     resourceNames: ["hierachain-node-0", "hierachain-node-1", "hierachain-node-2", "hierachain-node-3"]
-    verbs: ["get", "watch", "delete"]
+    verbs: ["get", "list", "watch", "delete"]
   - apiGroups: [""]
     resources: ["pods/exec"]
     resourceNames: ["hierachain-node-0", "hierachain-node-1", "hierachain-node-2", "hierachain-node-3"]
@@ -79,6 +79,10 @@ spec:
           value: "true"
         - name: HRC_STRESS_ENV
           value: "k8s"
+        - name: HRC_API_KEYS_FILE
+          value: /run/secrets/hrc_api_keys/api-keys.json
+        - name: HRC_BLOCK_TRUSTED_KEYS_FILE
+          value: /run/hospital/trusted.json
         - name: K8S_NAMESPACE
           valueFrom:
             fieldRef:
@@ -109,8 +113,24 @@ spec:
       volumeMounts:
         - name: stress-scripts
           mountPath: /stress-scripts
+        - name: api-keys
+          mountPath: /run/secrets/hrc_api_keys
+          readOnly: true
+        - name: trusted-keys
+          mountPath: /run/hospital
+          readOnly: true
   volumes:
     - name: stress-scripts
       configMap:
         name: stress-tester-scripts
         defaultMode: 0755
+    - name: api-keys
+      secret:
+        secretName: hierachain-api-keys
+        defaultMode: 0400
+    - name: trusted-keys
+      secret:
+        secretName: hierachain-node-identities
+        items:
+          - key: trusted-block-keys
+            path: trusted.json

@@ -15,9 +15,6 @@ spec:
     app: hierachain
     component: node
   ports:
-    - name: node-port
-      port: 5001
-      targetPort: 5001
     - name: api-port
       port: 2661
       targetPort: 2661

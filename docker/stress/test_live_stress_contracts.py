@@ -2,7 +2,8 @@
 
 import json
 from itertools import count
-from unittest.mock import Mock
+from pathlib import Path
+from unittest.mock import Mock, call
 
 import pytest
 
@@ -210,6 +211,7 @@ def test_poison_setup_reports_the_unwritable_node_without_random_retries(monkeyp
 def test_auth_preflight_requires_key_before_any_request(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("HRC_STRESS_ENV", "docker")
     monkeypatch.delenv("HRC_API_KEY", raising=False)
+    monkeypatch.delenv("HRC_API_KEYS_FILE", raising=False)
     client = real_client.RealStressClient(nodes=["node1:2661"])
     client.session.get = Mock()
     with pytest.raises(RuntimeError, match="Set HRC_API_KEY"):
@@ -254,17 +256,18 @@ def test_auth_preflight_checks_all_nodes_and_handles_connection_error(monkeypatc
     client = real_client.RealStressClient(nodes=["gateway:80", "node1:2661", "node2:2661"])
     assert client.session.headers["X-API-Key"] == "test-credential"
     client.session.get = Mock(return_value=Mock(status_code=200))
-    client.session.post = Mock(return_value=Mock(status_code=409))
+    client.session.post = Mock(return_value=Mock(status_code=200))
     client.preflight_auth()
     assert [call.args[0] for call in client.session.get.call_args_list] == [
         "http://node1:2661/api/ledger/chains", "http://node2:2661/api/ledger/chains",
     ]
-    client.session.post.assert_called_once_with(
-        "http://node1:2661/api/ledger/chains/__hrc_stress_preflight__/create",
-        json={"chain_type": "generic", "participants": ["node1", "node2", "node3", "node4"]},
-        timeout=client.timeout,
-        headers={"Connection": "close"},
-    )
+    assert client.session.post.call_args_list == [
+        call(
+            f"http://{node}:2661/api/ledger/chains/__hrc_stress_preflight__/create",
+            params={"chain_type": "generic"}, timeout=client.timeout, headers={"Connection": "close"},
+        )
+        for node in ("node1", "node2")
+    ]
     client.session.get = Mock(side_effect=real_client.requests.ConnectionError())
     with pytest.raises(RuntimeError, match="could not reach"):
         client.preflight_auth()
@@ -363,8 +366,10 @@ def test_websocket_type_wait_has_one_deadline_despite_unrelated_messages(monkeyp
 
 
 def test_docker_session_preflight_fails_before_tests(monkeypatch: pytest.MonkeyPatch) -> None:
-    preflight = Mock(side_effect=RuntimeError("Authentication preflight failed: HTTP 403"))
-    monkeypatch.setattr(real_client.RealStressClient, "preflight_auth", preflight)
+    preflight = Mock(side_effect=RuntimeError("Issuer rejected hospital-b-access: HTTP 403"))
+    monkeypatch.setattr(real_client.RealStressClient, "preflight_hospital_auth", preflight)
+    monkeypatch.setattr(real_client.RealStressClient, "wait_for_nodes", Mock(return_value=True))
+    monkeypatch.setattr(real_client, "DEFAULT_NODES", [f"node{i}:2661" for i in range(1, 5)])
     monkeypatch.setenv("REAL_REQUESTS", "true")
     monkeypatch.setenv("HRC_STRESS_ENV", "docker")
     with pytest.raises(pytest.UsageError, match="HTTP 403"):
@@ -546,14 +551,15 @@ def test_k8s_dns_maps_to_runtime_node_ids() -> None:
 
 def test_k8s_session_requires_four_ready_nodes(monkeypatch: pytest.MonkeyPatch) -> None:
     client = Mock()
+    client.node_status = dict.fromkeys(f"node{i}" for i in range(1, 5))
     client.wait_for_nodes.return_value = False
     monkeypatch.setattr(real_client, "RealStressClient", Mock(return_value=client))
     monkeypatch.setenv("REAL_REQUESTS", "true")
     monkeypatch.setenv("HRC_STRESS_ENV", "k8s")
     monkeypatch.setenv("HRC_IPFS_ENABLED", "false")
-    with pytest.raises(pytest.UsageError, match="four live node APIs"):
+    with pytest.raises(pytest.UsageError, match="four hospital API endpoints"):
         stress_conftest.pytest_sessionstart(Mock())
-    client.wait_for_nodes.assert_called_once_with(timeout=30, min_healthy=4)
+    client.wait_for_nodes.assert_called_once_with(timeout=30)
     client.preflight_auth.assert_not_called()
     client.wait_for_nodes.return_value = True
     stress_conftest.pytest_sessionstart(Mock())
@@ -576,23 +582,44 @@ def test_k8s_ledger_recovery_targets_stateful_pod(
     run.assert_called_once()
 
 
-@pytest.mark.parametrize("status", [200, 403])
-def test_k8s_unauthenticated_preflight_still_checks_access(
-    monkeypatch: pytest.MonkeyPatch, status: int,
+def test_k8s_preflight_uses_the_mounted_platform_key(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path,
 ) -> None:
     monkeypatch.delenv("HRC_API_KEY", raising=False)
     monkeypatch.setenv("HRC_STRESS_ENV", "k8s")
-    monkeypatch.setenv("HRC_ENV", "test")
-    monkeypatch.setenv("HRC_AUTH_ENABLED", "false")
+    key_file = tmp_path / "keys.json"
+    key_file.write_text(json.dumps({"fixture-key": {"user_id": "stress-platform"}}))
+    monkeypatch.setenv("HRC_API_KEYS_FILE", str(key_file))
+    client = real_client.RealStressClient(nodes=["node1:2661"])
+    assert client.session.headers["X-API-Key"] == "fixture-key"
+    client.session.get = Mock(return_value=Mock(status_code=200))
+    client.session.post = Mock(return_value=Mock(status_code=201))
+    client.preflight_auth()
+    client.session.get.assert_called_once()
+    client.session.post.assert_called_once()
+
+
+def test_hospital_preflight_rejects_credentials_not_loaded_by_the_issuer(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path,
+) -> None:
+    from docker.scripts.generate_node_identities import write_hospital_api_keys
+
+    key_file = tmp_path / "hospital-keys.json"
+    write_hospital_api_keys(key_file)
+    monkeypatch.setenv("HRC_API_KEYS_FILE", str(key_file))
+    monkeypatch.setenv("HRC_API_KEY", "")
+    monkeypatch.setenv("HRC_API_KEY_NAME", "X-API-Key")
     client = real_client.RealStressClient(nodes=["node1:2661"])
     client.session = Mock()
-    client.session.get.return_value = Mock(status_code=status)
-    if status == 200:
-        client.preflight_auth()
-    else:
-        with pytest.raises(RuntimeError, match="HTTP 403"):
-            client.preflight_auth()
-    client.session.get.assert_called_once()
+    client.session.get.return_value = Mock(status_code=401)
+    with pytest.raises(RuntimeError, match="hospital-b-access: HTTP 401") as rejected:
+        client.preflight_hospital_auth()
+    client.session.get.assert_called_once_with(
+        "http://node1:2661/api/ledger/chains",
+        headers={"X-API-Key": real_client.get_test_key("hospital-b-access")},
+        timeout=client.timeout,
+    )
+    assert real_client.get_test_key("hospital-b-access") not in str(rejected.value)
 
 
 @pytest.mark.parametrize("environment,auth", [("docker", "false"), ("k8s", "true")])
@@ -600,6 +627,7 @@ def test_authenticated_stress_still_requires_configured_key(
     monkeypatch: pytest.MonkeyPatch, environment: str, auth: str,
 ) -> None:
     monkeypatch.delenv("HRC_API_KEY", raising=False)
+    monkeypatch.delenv("HRC_API_KEYS_FILE", raising=False)
     monkeypatch.setenv("HRC_STRESS_ENV", environment)
     monkeypatch.setenv("HRC_ENV", "test")
     monkeypatch.setenv("HRC_AUTH_ENABLED", auth)
@@ -638,6 +666,7 @@ def test_k8s_session_rejects_unreachable_configured_ipfs(monkeypatch: pytest.Mon
     from hierachain.api.storage import ipfs_client
 
     client = Mock()
+    client.node_status = dict.fromkeys(f"node{i}" for i in range(1, 5))
     client.wait_for_nodes.return_value = True
     monkeypatch.setattr(real_client, "RealStressClient", Mock(return_value=client))
     monkeypatch.setenv("REAL_REQUESTS", "true")

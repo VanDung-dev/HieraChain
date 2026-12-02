@@ -152,15 +152,62 @@ generate_keys() {
 
 WHEEL_DIR="docker/dist"
 
-ensure_stress_api_key() {
-  $COMPOSE --profile stress-test config --format json | uv run --no-sync python -c '
-import sys
-import json
-config = json.load(sys.stdin)
-key = config["services"]["stress-tester"].get("environment", {}).get("HRC_API_KEY")
-if not isinstance(key, str) or not key.strip():
-    raise SystemExit("ERROR: set HRC_API_KEY in .env or the environment to a provisioned key with chains, chains:manage, events, and proofs permissions before stress")
-'
+configure_hospital_api_keys() {
+  local mode="$1"
+  local fixture="$2"
+  if [ -n "${HRC_API_KEYS_SOURCE_FILE:-}" ]; then
+    export HRC_API_KEYS_SOURCE_FILE
+    export HRC_API_KEY="${HRC_API_KEY-}"
+    return 0
+  fi
+  if [ "$mode" = setup ] && [ ! -e "$fixture" ]; then
+    mkdir -p "${fixture%/*}" || return 1
+    uv run --no-sync python "$(dirname "${BASH_SOURCE[0]}")/../scripts/generate_node_identities.py" \
+      --hospital-api-keys "$fixture" || return 1
+    echo "  Hospital test API-key fixture created"
+  fi
+  if [ -f "$fixture" ]; then
+    export HRC_API_KEYS_SOURCE_FILE="$fixture"
+    export HRC_API_KEY=
+  fi
+}
+
+configure_docker_hospital_api_keys() {
+  configure_hospital_api_keys "${1:-reuse}" "$PWD/docker/nodes/hospital-test-api-keys.json"
+}
+
+configure_k8s_hospital_api_keys() {
+  configure_hospital_api_keys setup "$PWD/docker/nodes/hospital-k8s-test-api-keys.json"
+}
+
+require_hospital_api_keys() {
+  if [ -z "${HRC_API_KEYS_SOURCE_FILE:-}" ]; then
+    HRC_API_KEYS_SOURCE_FILE=$(uv run --no-sync python -c '
+from dotenv import dotenv_values
+print(dotenv_values(".env").get("HRC_API_KEYS_SOURCE_FILE") or "")
+')
+  fi
+  if [ -z "${HRC_API_KEYS_SOURCE_FILE:-}" ] || [ ! -r "$HRC_API_KEYS_SOURCE_FILE" ]; then
+    echo "ERROR: set HRC_API_KEYS_SOURCE_FILE to the hospital test API-key JSON file"
+    return 1
+  fi
+  export HRC_API_KEYS_SOURCE_FILE
+}
+
+check_hospital_api_keys() {
+  local platform_key=""
+  if [ "${K8S:-false}" = false ]; then
+    platform_key=${HRC_API_KEY-}
+    if [ -z "${HRC_API_KEY+x}" ]; then
+      platform_key=$(uv run --no-sync python -c '
+from dotenv import dotenv_values
+print(dotenv_values(".env").get("HRC_API_KEY") or "")
+') || return 1
+    fi
+  fi
+  HRC_API_KEY="$platform_key" uv run --no-sync python \
+    "$(dirname "${BASH_SOURCE[0]}")/../scripts/generate_node_identities.py" \
+    --check-hospital-api-keys "$HRC_API_KEYS_SOURCE_FILE"
 }
 
 build_wheel() {
@@ -336,6 +383,11 @@ connect_ipfs_swarm() {
 
 deploy_k8s() {
   kubectl create namespace "$NAMESPACE" --dry-run=client -o yaml | kubectl apply -f - || return 1
+  (
+    set -o pipefail
+    kubectl create secret generic hierachain-api-keys -n "$NAMESPACE" \
+      --from-file=api-keys.json="$HRC_API_KEYS_SOURCE_FILE" --dry-run=client -o yaml | kubectl apply -f -
+  ) || return 1
   if ! kubectl get secret hierachain-node-identities -n "$NAMESPACE" >/dev/null 2>&1; then
     if [ -n "$(kubectl get pvc -n "$NAMESPACE" -l component=node -o name)" ]; then
       echo "ERROR: Restore the node identity secret before opening existing ledger volumes."
@@ -406,7 +458,7 @@ run_tests() {
     return "$result"
   fi
 
-  TARGET_NODES="gateway:80,node1:2661,node2:2661,node3:2661,node4:2661"
+  TARGET_NODES="node1:2661,node2:2661,node3:2661,node4:2661"
   export HRC_IPFS_ENCRYPTION_KEY="$IPFS_ENCRYPTION_KEY"
 
   $COMPOSE --profile stress-test run --rm \

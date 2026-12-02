@@ -6,6 +6,7 @@ This replaces the simulation-based tests with real network requests.
 """
 
 import hashlib
+import json
 import logging
 import os
 import random
@@ -13,6 +14,7 @@ import threading
 import time
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from dataclasses import dataclass, field
+from pathlib import Path
 from typing import Any
 
 import nacl.encoding
@@ -22,6 +24,7 @@ import requests.exceptions
 from requests.adapters import HTTPAdapter
 from urllib3.util import Timeout
 
+from docker.scripts.generate_node_identities import validate_hospital_api_keys
 from hierachain.security.verify.signature_verifier import SignatureVerifier
 
 logger = logging.getLogger(__name__)
@@ -45,9 +48,23 @@ _STRESS_VERIFY_KEY = _STRESS_SIGNING_KEY.verify_key
 STRESS_SENDER_HEX = "0x" + _STRESS_VERIFY_KEY.encode(encoder=nacl.encoding.HexEncoder).decode()
 
 
+def get_test_key(user_id: str) -> str:
+    path = os.getenv("HRC_API_KEYS_FILE")
+    if not path:
+        return ""
+    try:
+        records = json.loads(Path(path).read_text())
+        matches = [key for key, metadata in records.items() if metadata.get("user_id") == user_id]
+    except (OSError, ValueError, AttributeError) as exc:
+        raise RuntimeError("Cannot read the stress API-key fixture") from exc
+    if len(matches) > 1:
+        raise RuntimeError(f"Expected one stress key for {user_id}")
+    return matches[0] if matches else ""
+
+
 def get_auth_headers() -> dict[str, str]:
     """Use the same configured credential for HTTP and WebSocket stress clients."""
-    api_key = os.getenv("HRC_API_KEY", "")
+    api_key = os.getenv("HRC_API_KEY", "").strip() or get_test_key("stress-platform")
     return {os.getenv("HRC_API_KEY_NAME", "X-API-Key"): api_key} if api_key.strip() else {}
 
 
@@ -158,13 +175,8 @@ class RealStressClient:
 
     def preflight_auth(self) -> None:
         """Abort before load or chaos if a node rejects the configured credential."""
-        unauthenticated_k8s_test = (
-            os.getenv("HRC_STRESS_ENV") == "k8s"
-            and os.getenv("HRC_ENV") == "test"
-            and os.getenv("HRC_AUTH_ENABLED", "true").lower() == "false"
-        )
-        if not get_auth_headers() and not unauthenticated_k8s_test:
-            raise RuntimeError("Set HRC_API_KEY to a provisioned stress key before sending requests")
+        if not get_auth_headers():
+            raise RuntimeError("Set HRC_API_KEY or provision stress-platform before sending requests")
         try:
             for node_id, status in self.node_status.items():
                 response = self.session.get(f"{status.url}/api/ledger/chains", timeout=self.timeout)
@@ -173,8 +185,7 @@ class RealStressClient:
                         f"Authentication preflight failed on {node_id}: HTTP {response.status_code}; "
                         "check key permissions and active lockout before retrying"
                     )
-            if not unauthenticated_k8s_test:
-                self._preflight_chain_management()
+            self._preflight_chain_management()
         except requests.RequestException as exc:
             raise RuntimeError("Authentication preflight could not reach all configured nodes") from exc
         finally:
@@ -183,19 +194,15 @@ class RealStressClient:
     def _preflight_chain_management(self) -> None:
         """Fail fast if the configured key cannot create chains required by stress tests."""
         probe_chain = "__hrc_stress_preflight__"
-        payload = {
-            "chain_type": "generic",
-            "participants": ["node1", "node2", "node3", "node4"],
-        }
         for node_id, status in self.node_status.items():
             response = self.session.post(
                 f"{status.url}/api/ledger/chains/{probe_chain}/create",
-                json=payload,
+                params={"chain_type": "generic"},
                 timeout=self.timeout,
                 headers={"Connection": "close"},
             )
-            if response.status_code in (200, 201, 409):
-                return
+            if response.status_code in (200, 201):
+                continue
             if response.status_code == 403:
                 raise RuntimeError(
                     f"Chain-management preflight failed on {node_id}: HTTP 403; "
@@ -205,6 +212,28 @@ class RealStressClient:
                 f"Chain-management preflight failed on {node_id}: HTTP {response.status_code}; "
                 "check key permissions before running stress tests"
             )
+
+    def preflight_hospital_auth(self) -> None:
+        path = os.getenv("HRC_API_KEYS_FILE")
+        if not path:
+            raise RuntimeError("Mount the hospital test API-key fixture in the stress runner")
+        keys = validate_hospital_api_keys(Path(path), os.getenv("HRC_API_KEY", "").strip())
+        issuer = self.node_status["node1"].url
+        header = os.getenv("HRC_API_KEY_NAME", "X-API-Key")
+        try:
+            for user, key in keys.items():
+                response = self.session.get(
+                    f"{issuer}/api/ledger/chains", headers={header: key}, timeout=self.timeout,
+                )
+                if response.status_code != 200:
+                    raise RuntimeError(
+                        f"Issuer rejected {user}: HTTP {response.status_code}. "
+                        "If the fixture changed, recreate the API containers or roll out the StatefulSet."
+                    )
+        except requests.RequestException as exc:
+            raise RuntimeError("Issuer is unreachable during hospital credential preflight") from exc
+        finally:
+            self.session.close()
 
     def check_health(self, node_id: str, timeout: float | None = None) -> bool:
         """Require recovered hierarchy and active orderers before sending load."""
@@ -402,21 +431,13 @@ class RealStressClient:
             return False
 
         try:
-            # Match CreateChainRequest schema from hierachain.api.ledger.schemas
-            participants = ["node1", "node2", "node3", "node4"]
-                
-            payload = {
-                "chain_type": "generic",
-                "participants": participants
-            }
             response = self.session.post(
                 f"{status.url}/api/ledger/chains/{chain_name}/create",
-                json=payload,
+                params={"chain_type": "generic"},
                 timeout=self.timeout,
                 headers={"Connection": "close"}
             )
-            # 200/201 = Created, 409 = Already exists (treat as success)
-            if response.status_code in (200, 201, 409):
+            if response.status_code in (200, 201):
                 return True
             
             logger.warning(f"Create chain failed on {node_id}: {response.status_code} {response.text[:200]}")

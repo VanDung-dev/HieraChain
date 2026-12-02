@@ -1,5 +1,5 @@
 # HieraChain Multi-Region Stress Test Environment
-# Uses WireGuard mesh for cross-region P2P simulation
+# Four independent PoA hospital ledgers with HTTP federation sharing
 #
 # Regions: US (node1), EU (node2), Asia (node3, node4)
 
@@ -45,12 +45,15 @@ services:
       - NET_ADMIN
     env_file:
       - ./.env.HRC.example
-      - ./nodes/node1/peers.env
     environment:
       - HRC_NODE_ID=node1
       - HRC_REGION=us
       - HRC_P2P_HOST=10.200.1.1
-      - HRC_P2P_PORT=5001
+      - HRC_P2P_ENABLED=false
+      - HRC_MAINCHAIN_CONSENSUS=proof_of_authority
+      - HRC_ENABLE_ZK_PROOFS=false
+      - HRC_ZK_REQUIRED_MAINCHAIN=false
+      - HRC_FEDERATION_CHANNEL=issuer-federation
       - HRC_AUTH_ENABLED=true
       - HRC_API_KEYS_FILE=/run/secrets/hrc_api_keys
       - LOG_LEVEL=WARNING
@@ -91,7 +94,7 @@ services:
       postgres-node1:
         condition: service_healthy
     healthcheck:
-      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:2661/api/ledger/health', timeout=5)"]
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:2661/api/ledger/ready', timeout=5)"]
       interval: 10s
       timeout: 5s
       retries: 3
@@ -111,12 +114,15 @@ services:
       - NET_ADMIN
     env_file:
       - ./.env.HRC.example
-      - ./nodes/node2/peers.env
     environment:
       - HRC_NODE_ID=node2
       - HRC_REGION=eu
       - HRC_P2P_HOST=10.200.2.1
-      - HRC_P2P_PORT=5002
+      - HRC_P2P_ENABLED=false
+      - HRC_MAINCHAIN_CONSENSUS=proof_of_authority
+      - HRC_ENABLE_ZK_PROOFS=false
+      - HRC_ZK_REQUIRED_MAINCHAIN=false
+      - HRC_FEDERATION_CHANNEL=issuer-federation
       - HRC_AUTH_ENABLED=true
       - HRC_API_KEYS_FILE=/run/secrets/hrc_api_keys
       - LOG_LEVEL=WARNING
@@ -157,7 +163,7 @@ services:
       postgres-node2:
         condition: service_healthy
     healthcheck:
-      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:2661/api/ledger/health', timeout=5)"]
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:2661/api/ledger/ready', timeout=5)"]
       interval: 10s
       timeout: 5s
       retries: 3
@@ -177,12 +183,15 @@ services:
       - NET_ADMIN
     env_file:
       - ./.env.HRC.example
-      - ./nodes/node3/peers.env
     environment:
       - HRC_NODE_ID=node3
       - HRC_REGION=asia
       - HRC_P2P_HOST=10.200.3.1
-      - HRC_P2P_PORT=5003
+      - HRC_P2P_ENABLED=false
+      - HRC_MAINCHAIN_CONSENSUS=proof_of_authority
+      - HRC_ENABLE_ZK_PROOFS=false
+      - HRC_ZK_REQUIRED_MAINCHAIN=false
+      - HRC_FEDERATION_CHANNEL=issuer-federation
       - HRC_AUTH_ENABLED=true
       - HRC_API_KEYS_FILE=/run/secrets/hrc_api_keys
       - LOG_LEVEL=WARNING
@@ -223,7 +232,7 @@ services:
       postgres-node3:
         condition: service_healthy
     healthcheck:
-      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:2661/api/ledger/health', timeout=5)"]
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:2661/api/ledger/ready', timeout=5)"]
       interval: 10s
       timeout: 5s
       retries: 3
@@ -243,12 +252,15 @@ services:
       - NET_ADMIN
     env_file:
       - ./.env.HRC.example
-      - ./nodes/node4/peers.env
     environment:
       - HRC_NODE_ID=node4
       - HRC_REGION=asia
       - HRC_P2P_HOST=10.200.4.1
-      - HRC_P2P_PORT=5004
+      - HRC_P2P_ENABLED=false
+      - HRC_MAINCHAIN_CONSENSUS=proof_of_authority
+      - HRC_ENABLE_ZK_PROOFS=false
+      - HRC_ZK_REQUIRED_MAINCHAIN=false
+      - HRC_FEDERATION_CHANNEL=issuer-federation
       - HRC_AUTH_ENABLED=true
       - HRC_API_KEYS_FILE=/run/secrets/hrc_api_keys
       - LOG_LEVEL=WARNING
@@ -289,7 +301,7 @@ services:
       postgres-node4:
         condition: service_healthy
     healthcheck:
-      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:2661/api/ledger/health', timeout=5)"]
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:2661/api/ledger/ready', timeout=5)"]
       interval: 10s
       timeout: 5s
       retries: 3
@@ -575,12 +587,14 @@ services:
       context: ..
       dockerfile: docker/Dockerfile
     environment:
-      - TARGET_NODES=10.0.0.5:80,node1:2661,node2:2661,node3:2661,node4:2661
+      - TARGET_NODES=node1:2661,node2:2661,node3:2661,node4:2661
       - TEST_DURATION=60
       - REAL_REQUESTS=true
       - HRC_API_KEY=${HRC_API_KEY:-}
       - HRC_API_KEY_NAME=${HRC_API_KEY_NAME:-X-API-Key}
       - HRC_STRESS_ENV=docker
+      - HRC_API_KEYS_FILE=/run/secrets/hrc_api_keys
+      - HRC_BLOCK_TRUSTED_KEYS_FILE=/run/hospital/trusted.json
       - STRESS_TIMEOUT=${STRESS_TIMEOUT:-120}
       - HRC_STRESS_SIGNING_IDENTITY=/app/config/stress-identity.json
       - REDIS_HOST=redis
@@ -595,6 +609,7 @@ services:
       - ./scripts:/app/docker/scripts
       - ./stress:/app/docker/stress
       - ./nodes/node1/identity.json:/app/config/stress-identity.json:ro
+      - ./nodes/node1/trusted_block_keys.json:/run/hospital/trusted.json:ro
       - ../tests:/app/tests
       - ../logs:/app/logs
     depends_on:
@@ -608,6 +623,8 @@ services:
         condition: service_healthy
       redis:
         condition: service_started
+    secrets:
+      - hrc_api_keys
     profiles:
       - stress-test
 

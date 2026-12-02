@@ -23,7 +23,6 @@ spec:
         app: hierachain
         component: node
     spec:
-      # Allow time for HieraChain "Last Breath" broadcast
       terminationGracePeriodSeconds: 30
       containers:
         - name: hierachain
@@ -33,18 +32,32 @@ spec:
             capabilities:
               add: ["NET_ADMIN"] # Test namespace: tc network fault injection.
           ports:
-            - containerPort: 5001
-              name: node-port
             - containerPort: 2661
               name: api-port
-          command: ["sh", "-c", ". .venv/bin/activate && POD_INDEX=${HOSTNAME##*-} && NODE_NUM=$(($POD_INDEX + 1)) && export HRC_NODE_ID=\"node$NODE_NUM\" && export HRC_P2P_PORT=5001 && export HRC_IPFS_HOST=\"/dns4/ipfs-$POD_INDEX.ipfs-headless.hierachain.svc.cluster.local/tcp/5001\" && [ -f /app/config/identity/peers.env ] && . /app/config/identity/peers.env; hrc node start --host 0.0.0.0 --port 2661"]
+          command: ["sh", "-ec"]
+          args:
+            - |
+              POD_INDEX=${HOSTNAME##*-}
+              export HRC_NODE_ID="node$((POD_INDEX + 1))"
+              export HRC_IPFS_HOST="/dns4/ipfs-$POD_INDEX.ipfs-headless.hierachain.svc.cluster.local/tcp/5001"
+              exec hrc node start --host 0.0.0.0 --port 2661
           env:
             - name: HRC_NODE_ID
               valueFrom:
                 fieldRef:
                   fieldPath: metadata.name
-            - name: HRC_P2P_PORT
-              value: "5001"
+            - name: HRC_API_KEYS_FILE
+              value: /run/secrets/hrc_api_keys/api-keys.json
+            - name: HRC_P2P_ENABLED
+              value: "false"
+            - name: HRC_MAINCHAIN_CONSENSUS
+              value: proof_of_authority
+            - name: HRC_ENABLE_ZK_PROOFS
+              value: "false"
+            - name: HRC_ZK_REQUIRED_MAINCHAIN
+              value: "false"
+            - name: HRC_FEDERATION_CHANNEL
+              value: issuer-federation
             - name: HRC_VALIDATOR_IDENTITY
               value: "/app/config/identity/identity.json"
             - name: HRC_BLOCK_TRUSTED_KEYS_FILE
@@ -131,6 +144,9 @@ spec:
               mountPath: /app/config/identity
             - name: log
               mountPath: /app/log
+            - name: api-keys
+              mountPath: /run/secrets/hrc_api_keys
+              readOnly: true
           livenessProbe:
             httpGet:
               path: /api/ledger/health
@@ -155,11 +171,6 @@ spec:
             periodSeconds: 10
             timeoutSeconds: 5
             failureThreshold: 30
-          # Graceful shutdown - allows "Last Breath" broadcast
-          lifecycle:
-            preStop:
-              exec:
-                command: ["/bin/sh", "-c", "sleep 5"]
       initContainers:
         - name: init-identity
           image: busybox:latest
@@ -176,31 +187,6 @@ spec:
               chmod 600 /identity-storage/identity.json
               cp /identities-secret/trusted-block-keys /identity-storage/trusted_block_keys.json
               
-              # Build HRC_PEERS string for ZMQ peer communication
-              # Format: node_id@host:port:pub_key
-              # We build it directly into a file to avoid shell expansion of keys containing special characters like $
-              rm -f /identity-storage/peers.raw
-              for i in 0 1 2 3; do
-                if [ "$i" -eq "$POD_INDEX" ]; then continue; fi
-                
-                PEER_ID="node$(($i + 1))"
-                PEER_NAME="hierachain-node-${i}"
-                PEER_HOST="${PEER_NAME}.hierachain-node-headless"
-                
-                echo -n "${PEER_ID}@${PEER_HOST}:5001:" >> /identity-storage/peers.raw
-                # Extract key and append directly to file
-                grep "transport_public_key" /identities-secret/node-${i}-identity | awk -F'"' '{print $4}' | tr -d '\n' >> /identity-storage/peers.raw
-                echo -n "," >> /identity-storage/peers.raw
-              done
-              
-              # Format as export command with single quotes
-              echo -n "export HRC_PEERS='" > /identity-storage/peers.env
-              cat /identity-storage/peers.raw | sed 's/,$//' >> /identity-storage/peers.env
-              echo "'" >> /identity-storage/peers.env
-              
-              echo "Generated peers.env:"
-              cat /identity-storage/peers.env
-              echo "Identity initialized successfully"
           volumeMounts:
             - name: identities-secret
               mountPath: /identities-secret
@@ -212,6 +198,10 @@ spec:
             secretName: hierachain-node-identities
         - name: identity-storage
           emptyDir: {}
+        - name: api-keys
+          secret:
+            secretName: hierachain-api-keys
+            defaultMode: 0400
         - name: log
           emptyDir: {}
   # VolumeClaimTemplates for automatic PVC provisioning per pod

@@ -1,50 +1,22 @@
-# Docker Compose for Stress Testing HieraChain on Kubernetes
-# Runs stress tester in Docker, targets K8s nodes via NodePort
-#
-# Usage:
-#   docker compose -f docker/docker-compose.k8s-stress.yml run stress-tester
-#
-# Prerequisites:
-#   - K8s cluster running with HieraChain nodes deployed
-#   - NodePort service exposed (default: localhost:2661)
-
-# version: "3.8"
-
 services:
   stress-tester:
-    build:
-      context: ..
-      dockerfile: docker/Dockerfile
-    container_name: hierachain-k8s-stress-tester
+    image: hierachain:latest
     environment:
-      # Target K8s nodes via NodePort (accessible from host)
-      # Docker Desktop: host.docker.internal resolves to host machine
-      - TARGET_NODES=host.docker.internal:32661
-      - TEST_DURATION=60
-      - REAL_REQUESTS=true
+      TEST_DURATION: ${TEST_DURATION:-60}
     volumes:
-      - ../docker/stress:/app/docker/stress
-      - ../docker/scripts:/app/docker/scripts
+      - ${KUBECONFIG_SOURCE:-${HOME}/.kube/config}:/root/.kube/config:ro
+      - ./lib:/app/docker/lib:ro
+      - ./k8s:/app/docker/k8s:ro
       - ../logs:/app/logs
-      # Uncomment and adjust path to enable Real K8s Namespace Isolation
-      - ~/.kube/config:/root/.kube/config:ro
-    # Use host network to access K8s NodePort directly
     extra_hosts:
       - "host.docker.internal:host-gateway"
-    deploy:
-      resources:
-        limits:
-          cpus: '1.0'
-          memory: 1G
-        reservations:
-          cpus: '0.5'
-          memory: 512M
-    entrypoint: ["sh", "/app/docker/scripts/docker-stress-entrypoint.sh"]
-    command: >
-      sh -c "mkdir -p /tmp/hrc-stress-report /app/logs/report 2>/dev/null || true;
-      python -m pytest docker/stress/ -v
-      --html=/tmp/hrc-stress-report/k8s_stress_test_report.html
-      --self-contained-html;
-      status=$$?;
-      cp /tmp/hrc-stress-report/k8s_stress_test_report.html /app/logs/report/ 2>/dev/null || echo '  WARN: could not copy HTML report to /app/logs/report';
-      exit $$status"
+    entrypoint: ["bash", "/app/docker/scripts/docker-stress-entrypoint.sh"]
+    command:
+      - bash
+      - -ec
+      - |
+        source docker/lib/common.sh
+        init_env k8s
+        DURATION="$${TEST_DURATION}"
+        wait_nodes_healthy
+        run_tests
