@@ -52,7 +52,7 @@ def setup(
     app.state.auth_verifier = APIKeyVerifier({"enabled": True}, key_manager=keys)
     app.dependency_overrides[depds.get_hierarchy_manager] = lambda: manager
     tracer = SimpleNamespace(trace_entity_in_chain=lambda entity, name: {
-        "events": [{"chain": name, "entity_id": entity}],
+        "events": [{"chain": "private", "entity_id": entity} if name == "public" else {"entity_id": entity}],
     })
     app.dependency_overrides[depds.get_entity_tracer] = lambda: tracer
     app.include_router(ledger_router)
@@ -112,6 +112,11 @@ def test_lists_and_cross_chain_trace_filter_private_chain(setup: tuple) -> None:
         result = client.get("/api/ledger/entities/item/trace", headers=headers["bob"])
         assert result.status_code == 200
         assert result.json()["chains"] == ["public"]
+        assert result.json()["events"] == [{"chain": "public", "entity_id": "item"}]
+        own_trace = client.get("/api/ledger/entities/item/trace?chain_name=private", headers=headers["alice"])
+        assert own_trace.status_code == 200
+        assert own_trace.json()["chains"] == ["private"]
+        assert own_trace.json()["events"] == [{"chain": "private", "entity_id": "item"}]
         assert client.get("/api/ledger/entities/item/trace?chain_name=private",
                           headers=headers["bob"]).status_code == 403
 
