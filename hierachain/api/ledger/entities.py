@@ -27,7 +27,7 @@ def _extract_events_for_specific_chain(
     chain_name: str
 ) -> list:
     trace_result = tracer.trace_entity_in_chain(safe_entity_id, chain_name)
-    return trace_result.get("events", [])
+    return [{**event, "chain": chain_name} for event in trace_result.get("events", [])]
 
 
 def _extract_events_across_all_chains(
@@ -69,7 +69,7 @@ async def trace_entity(
     if resolve_cid and is_ipfs_enabled():
         events = await resolve_multiple_events(events, resolve=True)
 
-    chain_names = list(set(event.get('chain', 'unknown') for event in events))
+    chain_names = list(dict.fromkeys(event["chain"] for event in events))
 
     return EntityTraceResponse(
         entity_id=safe_entity_id,

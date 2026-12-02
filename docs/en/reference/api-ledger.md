@@ -69,7 +69,7 @@ sequenceDiagram
 * GET `/api/ledger/chains/{chain_name}/stats`: Get chain statistics.
 * GET `/api/ledger/chains/{chain_name}/blocks?limit=10&offset=0&resolve_cid=false`: Get block list (paginated). If `resolve_cid=true`, automatically load detailed data from IPFS.
 * GET `/api/ledger/chains/{chain_name}/blocks/{index_or_hash}`: Get details of a specific block.
-* GET `/api/ledger/entities/{entity_id}/trace[?chain_name=...&resolve_cid=false]`: Trace events. If `resolve_cid=true`, decrypt event details from IPFS.
+* GET `/api/ledger/entities/{entity_id}/trace[?chain_name=...&resolve_cid=false]`: Trace events from readable Sub-Chains. Each event includes its source `chain`, and `chains` lists the Sub-Chains with matching events. If `resolve_cid=true`, decrypt event details from IPFS.
 
 ## Channel Event Submission
 

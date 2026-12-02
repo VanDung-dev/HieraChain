@@ -69,7 +69,7 @@ sequenceDiagram
 * GET `/api/ledger/chains/{chain_name}/stats`: Lấy thống kê chuỗi.
 * GET `/api/ledger/chains/{chain_name}/blocks?limit=10&offset=0&resolve_cid=false`: Lấy danh sách block (có phân trang). Nếu `resolve_cid=true`, tự động tải dữ liệu chi tiết từ IPFS.
 * GET `/api/ledger/chains/{chain_name}/blocks/{index_or_hash}`: Lấy chi tiết một block cụ thể.
-* GET `/api/ledger/entities/{entity_id}/trace[?chain_name=...&resolve_cid=false]`: Truy vết sự kiện. Nếu `resolve_cid=true`, giải mã chi tiết sự kiện từ IPFS.
+* GET `/api/ledger/entities/{entity_id}/trace[?chain_name=...&resolve_cid=false]`: Truy vết sự kiện trong các Sub-Chain có quyền đọc. Mỗi sự kiện có trường `chain` chỉ chuỗi nguồn, và `chains` liệt kê các Sub-Chain có sự kiện khớp. Nếu `resolve_cid=true`, giải mã chi tiết sự kiện từ IPFS.
 
 ## Gửi Sự kiện vào Channel
 
