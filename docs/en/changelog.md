@@ -315,7 +315,11 @@ icon: material/history
         * **Consensus (Ordering Service)**: Added capacity bounding for `event_pool` using `Settings.EVENT_POOL_MAX_SIZE` in `hierachain/consensus/ordering/service.py` to prevent unbounded memory growth, and added maintenance mode check in `submit_event` to wait for active status (`wait_for_active()`) and reject event submissions when not active.
         * **API (Ledger Events)**: Updated `/api/ledger/events` (`hierachain/api/ledger/events.py`) in `add_event` to return the authoritative `event_id` directly from `sub_chain.add_event(event)` instead of generating a synthetic positional identifier.
 
-??? warning "Fix (59)"
+??? warning "Fix (60)"
+
+    * 2026-12-02
+
+        * **API (Entity Trace Source Chains)**: `_extract_events_for_specific_chain()` (`hierachain/api/ledger/entities.py`) stamps each event's `chain` with the requested Sub-Chain name, and `trace_entity()` preserves the first-seen chain order via `dict.fromkeys()` instead of `set()` — previously a chain-scoped trace could return events without `chain` (falling back to `unknown`) and reported `chains` in an unstable order.
 
     * 2026-11-30
 

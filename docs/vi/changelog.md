@@ -315,7 +315,11 @@ icon: material/history
         * **Đồng thuận (Ordering Service)**: Giới hạn dung lượng hàng đợi `event_pool` bằng `Settings.EVENT_POOL_MAX_SIZE` trong `hierachain/consensus/ordering/service.py` nhằm chống tràn bộ nhớ, đồng thời bổ sung xử lý chế độ bảo trì trong `submit_event` để chờ kích hoạt (`wait_for_active()`) và từ chối gửi event khi dịch vụ không ở trạng thái hoạt động.
         * **API (Ledger Events)**: Cập nhật endpoint `add_event` tại `/api/ledger/events` (`hierachain/api/ledger/events.py`) để trả về `event_id` có thẩm quyền trực tiếp từ `sub_chain.add_event(event)` thay vì tạo mã định danh vị trí giả lập.
 
-??? warning "Fix (59)"
+??? warning "Fix (60)"
+
+    * 2026-12-02
+
+        * **API (Chuỗi Nguồn trong Entity Trace)**: `_extract_events_for_specific_chain()` (`hierachain/api/ledger/entities.py`) gắn `chain` bằng tên Sub-Chain được yêu cầu cho từng event, và `trace_entity()` giữ thứ tự chuỗi khớp đầu tiên qua `dict.fromkeys()` thay vì `set()` — trước đây trace theo một chain có thể trả event thiếu `chain` (rơi vào `unknown`) và danh sách `chains` không có thứ tự ổn định.
 
     * 2026-11-30
 
