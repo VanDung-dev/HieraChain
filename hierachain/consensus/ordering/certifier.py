@@ -42,27 +42,29 @@ def _verify_zk_proof(event: PendingEvent) -> dict[str, Any]:
         return result
 
     try:
-        verifier = ZKVerifier(mode=settings.ZK_MODE)
         zk_proof = bytes.fromhex(zk_proof_hex)
+    except ValueError:
+        result["reason"] = "Invalid ZK proof format"
+        return result
 
-        details = event.event_data.get("details", {})
-        public_inputs = {
-            "old_state_root": details.get("previous_state", ""),
-            "new_state_root": details.get("current_state", ""),
-            "block_index": details.get("block_index", 0)
-        }
-
-        verified = verifier.verify(zk_proof, public_inputs)
-        result["verified"] = verified
-        result["reason"] = "ZK proof valid" if verified else "ZK proof invalid"
-    except Exception as e:
-        result["reason"] = f"ZK verification error: {e!s}"
+    details = event.event_data.get("details", {})
+    if not isinstance(details, dict):
+        result["reason"] = "Invalid ZK proof inputs"
+        return result
+    public_inputs = {
+        "old_state_root": details.get("previous_state", ""),
+        "new_state_root": details.get("current_state", ""),
+        "block_index": details.get("block_index", 0)
+    }
+    verified = ZKVerifier(mode=settings.ZK_MODE).verify(zk_proof, public_inputs)
+    result["verified"] = verified
+    result["reason"] = "ZK proof valid" if verified else "ZK proof invalid"
 
     return result
 
 
 def _validate_structure(
-    event_data: Any, *, allow_stale_timestamp: bool = False
+    event_data: Any, *, allow_stale_timestamp: bool = False, admitted_at: float | None = None,
 ) -> bool:
     """Validate basic event structure"""
     if isinstance(event_data, (pa.Table, pa.RecordBatch)):
@@ -81,7 +83,7 @@ def _validate_structure(
     if not math.isfinite(timestamp_seconds):
         return False
 
-    age = time.time() - timestamp_seconds
+    age = (time.time() if admitted_at is None else admitted_at) - timestamp_seconds
     if age < -300 or (not allow_stale_timestamp and age > 300):
         return False
 
@@ -104,23 +106,20 @@ def _run_custom_rules(
                 certification["validation_errors"].append(
                     f"Validation rule failed: {getattr(rule, '__name__', type(rule).__name__)}"
                 )
-        except Exception as e:
-            certification["valid"] = False
-            certification["validation_errors"].append(
-                f"Validation error: {e!s}"
-            )
+        except Exception as exc:
+            raise RuntimeError("Event validation rule could not complete") from exc
 
 
 def _check_structure_and_fields(
     event_data: dict[str, Any], certification: dict[str, Any],
-    *, allow_stale_timestamp: bool = False,
+    *, allow_stale_timestamp: bool = False, admitted_at: float | None = None,
 ) -> None:
     """Validate event structure and required fields."""
     if not certification["valid"]:
         return
 
     if not _validate_structure(
-        event_data, allow_stale_timestamp=allow_stale_timestamp
+        event_data, allow_stale_timestamp=allow_stale_timestamp, admitted_at=admitted_at,
     ):
         certification["valid"] = False
         certification["validation_errors"].append(
@@ -161,7 +160,7 @@ class EventCertifier:
     def __init__(self, max_history: int = 10000) -> None:
         if max_history < 1:
             raise ValueError("Certification history must have a positive capacity")
-        self.max_history = max_history
+        self.max_history: int = max_history
         self._history_lock = threading.RLock()
         self.validation_rules: list[Callable] = []
         self.certified_events: OrderedDict[str, dict[str, Any]] = OrderedDict()
@@ -207,6 +206,7 @@ class EventCertifier:
             event.event_data,
             certification,
             allow_stale_timestamp=allow_stale_timestamp,
+            admitted_at=event.admitted_at,
         )
 
         # 3. Signature verification

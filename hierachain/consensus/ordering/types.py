@@ -5,7 +5,16 @@ Ordering storage handler for the HieraChain ordering service.
 import time
 from dataclasses import dataclass
 from enum import Enum
-from typing import Any
+from typing import Any, NamedTuple
+
+JOURNAL_ADMITTED_AT = "_ordering_admitted_at"
+BLOCK_CUT_EVENT = "$SYSTEM_BLOCK_CUT"
+REJECTED_EVENT = "$SYSTEM_EVENT_REJECTED"
+
+
+class EventAdmission(NamedTuple):
+    event_id: str
+    newly_journaled: bool
 
 
 class OrderingStatus(Enum):
@@ -21,12 +30,16 @@ class OrderingPausedError(RuntimeError):
     """A durable pending block must wait until ordering leaves lockdown."""
 
 
+class OrderingUnavailableError(RuntimeError):
+    pass
+
+
 class OrderingBackpressureError(RuntimeError):
     """Enqueue failed; callers can distinguish new submissions from durable retries."""
 
     def __init__(self, event_id: str, *, journaled: bool) -> None:
-        self.event_id = event_id
-        self.journaled = journaled
+        self.event_id: str = event_id
+        self.journaled: bool = journaled
         super().__init__(f"Ordering queue is full or unavailable for event {event_id}; journaled={journaled}")
 
 
@@ -49,6 +62,7 @@ class PendingEvent:
     status: EventStatus
     certification_result: dict[str, Any] | None = None
     signature_verified: bool = False
+    admitted_at: float | None = None
     
     def to_dict(self) -> dict[str, Any]:
         """Convert to dictionary"""

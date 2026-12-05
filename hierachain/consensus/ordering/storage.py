@@ -2,32 +2,29 @@
 Ordering storage handler for the HieraChain ordering service.
 """
 
+from __future__ import annotations
+
 import logging
 import time
 from collections import deque
-from typing import Any
+from collections.abc import Iterable
+from contextlib import closing
+from typing import TYPE_CHECKING, Any
 
+from hierachain.adapters.database.base.sql_adapter import SQLBase
 from hierachain.adapters.database.sqlite_adapter import SQLiteAdapter
 from hierachain.config.settings import settings
+from hierachain.config.storage import resolve_storage
 from hierachain.consensus.ordering.types import PendingEvent
 from hierachain.core.block import Block, convert_events_to_arrow
 from hierachain.security.identity_loader import load_trusted_block_keys
 from hierachain.security.verify.block_verifier import get_block_verifier
 
+if TYPE_CHECKING:
+    from hierachain.adapters.database.postgres_adapter import PostgresAdapter
+    from hierachain.adapters.database.redis_ledger import RedisLedgerAdapter
+
 logger = logging.getLogger(__name__)
-
-
-def _db_url_to_path(url: str | None) -> str:
-    """Convert a sqlite:/// connection string to a plain file path.
-
-    Falls back to 'hierachain.db' if no URL is provided.
-    """
-    if not url:
-        return "hierachain.db"
-    for prefix in ("sqlite:///", "sqlite://"):
-        if url.startswith(prefix):
-            return url[len(prefix):]
-    return url
 
 
 def _verify_chain_links(blocks: list[Block]) -> None:
@@ -74,14 +71,14 @@ def _block_from_dict(
         )
     block.hash = stored_hash
     public_key = trusted_public_keys.get(block.creator_id)
-    if not get_block_verifier().verify_block(block, public_key=public_key).is_valid:
+    if not get_block_verifier().verify_block_signature(block, public_key=public_key).is_valid:
         raise ValueError(f"Block signature invalid or untrusted: index={block.index}")
     return block
 
 
 class OrderingStorageHandler:
     """Manages persistent storage and caching for blocks and events"""
-    def __init__(self, config: dict[str, Any]):
+    def __init__(self, config: dict[str, Any]) -> None:
         self.config = config
         trusted_public_keys = config.get("trusted_public_keys")
         self.trusted_public_keys: dict[str, bytes] = (
@@ -89,23 +86,54 @@ class OrderingStorageHandler:
             if trusted_public_keys is not None
             else load_trusted_block_keys(settings.BLOCK_TRUSTED_KEYS_FILE)
         )
-        db_url = config.get("db_url", "")
-        if config.get("storage_backend") == "redis":
-            from hierachain.adapters.database.redis_ledger import RedisLedgerAdapter
-
-            self.storage = RedisLedgerAdapter()
-        elif db_url.startswith(("postgres://", "postgresql://", "postgresql+psycopg://")):
-            from hierachain.adapters.database.postgres_adapter import PostgresAdapter
-            self.storage = PostgresAdapter(database_url=db_url)
-        else:
-            self.storage = SQLiteAdapter(
-                database_path=_db_url_to_path(db_url)
-            )
+        self.storage = self._create_storage()
+        self._memory_snapshot: bytes | None = None
         cache_size = config.get("block_cache_size", 100)
         self.block_history: deque[Block] = deque(maxlen=cache_size)
         self.last_block: Block | None = None
         self.processed_events: dict[str, PendingEvent] = {}
         self.chain_name = config.get("chain_name")
+        self._ordered_event_ids: set[str] | None = set() if self._storage_location()[0] == "redis" else None
+
+    def _storage_location(self) -> tuple[str, str]:
+        backend = (self.config.get("storage_backend") or "").strip().lower()
+        db_url = self.config.get("db_url") or ""
+        return resolve_storage(backend, db_url)
+
+    def _create_storage(self) -> SQLiteAdapter | PostgresAdapter | RedisLedgerAdapter:
+        backend, database_location = self._storage_location()
+        if backend == "redis":
+            from hierachain.adapters.database.redis_ledger import RedisLedgerAdapter
+
+            return RedisLedgerAdapter()
+        if backend == "postgres":
+            from hierachain.adapters.database.postgres_adapter import PostgresAdapter
+
+            return PostgresAdapter(database_url=database_location)
+        return SQLiteAdapter(database_path=database_location)
+
+    def reopen(self) -> None:
+        storage = self._create_storage()
+        try:
+            if isinstance(storage, SQLiteAdapter) and self._memory_snapshot is not None:
+                storage.restore_memory(self._memory_snapshot)
+        except Exception:
+            storage.close()
+            raise
+        self.storage = storage
+        self._memory_snapshot = None
+
+    def index_verified_events(self, blocks: list[Block]) -> None:
+        if self._ordered_event_ids is not None:
+            self._ordered_event_ids = {
+                event_id
+                for block in blocks
+                for event in block.to_event_list()
+                if isinstance(event_id := event.get("event_id"), str)
+            }
+
+    def may_have_ordered_event(self, event_id: str) -> bool:
+        return self._ordered_event_ids is None or event_id in self._ordered_event_ids
 
     def save_block(self, block: Block, chain_name: str | None) -> tuple[int, float]:
         public_key = self.trusted_public_keys.get(block.creator_id)
@@ -129,6 +157,11 @@ class OrderingStorageHandler:
         if not self.storage.save_block(block_data):
             raise RuntimeError(
                 f"Storage adapter rejected block {block.index} for chain {chain_name}"
+            )
+
+        if self._ordered_event_ids is not None:
+            self._ordered_event_ids.update(
+                event_id for event in block_data["events"] if isinstance(event_id := event.get("event_id"), str)
             )
 
         for cached_index, cached_block in enumerate(self.block_history):
@@ -160,7 +193,13 @@ class OrderingStorageHandler:
         return self._load_from_db(start_index)
 
     def _load_from_db(self, start_index: int) -> list[Block]:
+        if isinstance(self.storage, SQLBase):
+            with closing(self.storage.iter_blocks_from_index(start_index, self.chain_name)) as rows:
+                return self._load_verified_rows(rows, start_index)
         rows = self.storage.get_blocks_from_index(start_index, chain_name=self.chain_name)
+        return self._load_verified_rows(rows, start_index)
+
+    def _load_verified_rows(self, rows: Iterable[dict[str, Any]], start_index: int) -> list[Block]:
         blocks = []
         for expected_index, data in enumerate(rows, start=start_index):
             if data["index"] != expected_index:
@@ -191,4 +230,10 @@ class OrderingStorageHandler:
         return _block_from_dict(data, self.trusted_public_keys)
 
     def close(self) -> None:
-        self.storage.close()
+        try:
+            if isinstance(self.storage, SQLiteAdapter) and self.storage.database_path == ":memory:":
+                snapshot = self.storage.snapshot_memory()
+                if snapshot is not None:
+                    self._memory_snapshot = snapshot
+        finally:
+            self.storage.close()

@@ -18,13 +18,16 @@ from hierachain.consensus.ordering.types import (
 from hierachain.security.security_utils import verify_batch_signatures
 
 if TYPE_CHECKING:
-    from hierachain.consensus.ordering.service import OrderingService
+    from hierachain.consensus.ordering.block_builder import BlockBuilder
+    from hierachain.consensus.ordering.lifecycle import OrderingLifecycleHost
+    from hierachain.consensus.ordering.metrics import OrderingMetrics
+    from hierachain.consensus.ordering.storage import OrderingStorageHandler
 
 logger = logging.getLogger(__name__)
 
 
 def _should_process_batch(
-    batch: list,
+    batch: list[PendingEvent],
     is_full: bool,
     is_timeout: bool,
     is_forced: bool,
@@ -40,9 +43,9 @@ def _should_process_batch(
 
 def _extract_verification_items(
     batch: list[PendingEvent]
-) -> tuple[list[dict], list[PendingEvent]]:
+) -> tuple[list[dict[str, str]], list[PendingEvent]]:
     """Extract public keys, messages, and signatures for batch verification."""
-    verification_items: list[dict] = []
+    verification_items: list[dict[str, str]] = []
     events_to_verify: list[PendingEvent] = []
 
     for event in batch:
@@ -70,17 +73,17 @@ def _extract_verification_items(
     return verification_items, events_to_verify
 
 
-def _remove_pending(pending_events: dict, event_id: str) -> None:
+def _remove_pending(pending_events: dict[str, PendingEvent], event_id: str) -> None:
     """Remove an event from pending_events if present."""
     pending_events.pop(event_id, None)
 
 
 def _handle_certified_event(
     pending_event: PendingEvent,
-    block_builder,
-    storage_handler,
-    pending_events: dict,
-    metrics,
+    block_builder: "BlockBuilder",
+    storage_handler: "OrderingStorageHandler",
+    pending_events: dict[str, PendingEvent],
+    metrics: "OrderingMetrics",
 ) -> list[dict[str, Any]] | None:
     """Mark event as certified and add to block builder.
 
@@ -95,18 +98,11 @@ def _handle_certified_event(
     return raw_block_data
 
 
-def _handle_rejected_event(pending_event: PendingEvent, metrics) -> None:
-    """Mark event as rejected and record metric."""
-    pending_event.status = EventStatus.REJECTED
-    metrics.record_rejected()
-    logger.debug(f"Event {pending_event.event_id} REJECTED")
-
-
 class OrderingProcessor:
     """Collects, certifies and processes events using service-owned dependencies."""
 
-    def __init__(self, service: "OrderingService") -> None:
-        self.service = service
+    def __init__(self, service: "OrderingLifecycleHost") -> None:
+        self.service: 'OrderingLifecycleHost' = service
         
         # Internal components
         self.block_manager = OrderingBlockManager(service)
@@ -141,8 +137,7 @@ class OrderingProcessor:
                 )
             except Exception as e:
                 logger.error("Error in processor loop; stopping in MAINTENANCE: %s", e)
-                if self.service.status not in (OrderingStatus.LOCKDOWN, OrderingStatus.SHUTDOWN):
-                    self.service.status = OrderingStatus.MAINTENANCE
+                self._mark_processing_failed()
                 raise
 
     async def _initialize_service(self) -> None:
@@ -155,11 +150,33 @@ class OrderingProcessor:
                 return
             if self.service.status != OrderingStatus.LOCKDOWN:
                 self.service.status = OrderingStatus.MAINTENANCE
-        await self.recovery.recover_state_async()
-        with self.service._commit_lock:
-            if self.service.status == OrderingStatus.MAINTENANCE:
-                self.service.status = OrderingStatus.ACTIVE
-                logger.info("Ordering Service is now ACTIVE")
+            self.service._recovering = True
+        try:
+            unconfirmed = getattr(self.service, "_unconfirmed_block", None)
+            if unconfirmed is not None:
+                await self.block_manager.recover_unconfirmed_block(unconfirmed)
+            self._discard_volatile_events()
+            await self.recovery.recover_state_async()
+            with self.service._commit_lock:
+                if self.service.status == OrderingStatus.MAINTENANCE:
+                    self.service.status = OrderingStatus.ACTIVE
+                    logger.info("Ordering Service is now ACTIVE")
+        finally:
+            with self.service._commit_lock:
+                self.service._recovering = False
+
+    def _discard_volatile_events(self) -> None:
+        pool = self.service.event_pool
+        with pool.not_full:
+            for _ in range(pool._qsize()):
+                pool._get()
+                pool.unfinished_tasks -= 1
+            if pool.unfinished_tasks == 0:
+                pool.all_tasks_done.notify_all()
+            self.service.pending_events.clear()
+            pool.not_full.notify_all()
+        self.service.block_builder.force_create_block()
+        self.service.storage_handler.processed_events.clear()
 
     def _drain_event_pool(self, batch: list[PendingEvent]) -> None:
         """Drain ready events from the queue synchronously up to batch_size."""
@@ -168,6 +185,7 @@ class OrderingProcessor:
             try:
                 pending_event = self.service.event_pool.get_nowait()
                 batch.append(pending_event)
+                self.service.event_pool.task_done()
             except Empty:
                 break
 
@@ -176,6 +194,7 @@ class OrderingProcessor:
         try:
             pending_event = await asyncio.to_thread(self.service.event_pool.get, timeout=min(self.batch_timeout, 0.1))
             batch.append(pending_event)
+            self.service.event_pool.task_done()
             self._drain_event_pool(batch)
         except Empty:
             pass
@@ -234,6 +253,9 @@ class OrderingProcessor:
 
     async def process_replayed_event(self, pending_event: PendingEvent) -> None:
         """Process a journal event while retaining non-freshness certification."""
+        if pending_event.admitted_at is not None:
+            await self.process_single_event(pending_event)
+            return
         await self.process_single_event(
             pending_event, allow_stale_timestamp=True
         )
@@ -274,24 +296,23 @@ class OrderingProcessor:
                 raise ValueError(
                     f"Batch verification returned {len(results)} results for {len(events_to_verify)} events"
                 )
-            for event, is_valid in zip(events_to_verify, results, strict=True):
-                if not is_valid:
-                    event.status = EventStatus.REJECTED
-                    self.service.metrics.record_rejected()
-                    logger.warning(
-                        "Event %s rejected (invalid signature)", event.event_id
-                    )
-                else:
-                    event.signature_verified = True
         except Exception as e:
-            logger.error("Batch verification failed: %s", e)
-            for event in events_to_verify:
-                if event.status != EventStatus.REJECTED:
-                    event.status = EventStatus.REJECTED
-                    self.service.metrics.record_rejected()
-                logger.warning(
-                    "Event %s rejected (batch verification unavailable)", event.event_id
-                )
+            logger.warning("Batch verification unavailable, verifying events individually: %s", e)
+            return
+
+        for event, is_valid in zip(events_to_verify, results, strict=True):
+            if is_valid:
+                event.signature_verified = True
+            else:
+                self._reject_event(event, persist=True)
+                logger.warning("Event %s rejected (invalid signature)", event.event_id)
+
+    def _reject_event(self, event: PendingEvent, *, persist: bool) -> None:
+        if persist:
+            self.service.rejections.record(event)
+        event.status = EventStatus.REJECTED
+        self.service.metrics.record_rejected()
+        _remove_pending(self.service.pending_events, event.event_id)
 
     async def _handle_processed_batch(self, batch: list[PendingEvent]) -> None:
         """
@@ -331,10 +352,14 @@ class OrderingProcessor:
                 if raw_block_data:
                     await self.block_manager.create_block_async(raw_block_data)
             else:
-                _handle_rejected_event(pending_event, self.service.metrics)
-                _remove_pending(self.service.pending_events, pending_event.event_id)
+                self._reject_event(pending_event, persist=not allow_stale_timestamp)
 
         except Exception as e:
             logger.error("Error processing event %s: %s", pending_event.event_id, e)
-            self.service.status = OrderingStatus.MAINTENANCE
+            self._mark_processing_failed()
             raise
+
+    def _mark_processing_failed(self) -> None:
+        with self.service._commit_lock:
+            if not self.service.should_stop.is_set() and self.service.status == OrderingStatus.ACTIVE:
+                self.service.status = OrderingStatus.MAINTENANCE

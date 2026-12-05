@@ -23,14 +23,21 @@ from hierachain.consensus.ordering.lifecycle import OrderingLifecycleMixin
 from hierachain.consensus.ordering.maintenance import OrderingMaintenance
 from hierachain.consensus.ordering.metrics import OrderingMetrics
 from hierachain.consensus.ordering.processor import OrderingProcessor
+from hierachain.consensus.ordering.rejections import OrderingRejections
 from hierachain.consensus.ordering.storage import OrderingStorageHandler
 from hierachain.consensus.ordering.types import (
+    BLOCK_CUT_EVENT,
+    JOURNAL_ADMITTED_AT,
+    REJECTED_EVENT,
+    EventAdmission,
     EventStatus,
     OrderingStatus,
+    OrderingUnavailableError,
     PendingEvent,
 )
 from hierachain.consensus.ordering.utils import generate_event_id, make_serializable
 from hierachain.core.block import Block
+from hierachain.core.event_contract import validate_event_id, validate_storable_event
 from hierachain.error_mitigation.journal import EventJournal
 
 logger = logging.getLogger(__name__)
@@ -49,12 +56,12 @@ class OrderingService(OrderingLifecycleMixin):
         genesis_block: Block | None = None,
         block_finalizer: Callable[[Block, Block | None], Block] | None = None,
         retain_bootstrap: bool = False,
-    ):
+    ) -> None:
         self.config = config
         self.enqueue_timeout = float(config.get("enqueue_timeout", 1.0))
         if not 0 < self.enqueue_timeout <= 60:
             raise ValueError("enqueue_timeout must be between 0 and 60 seconds")
-        self.block_finalizer = block_finalizer
+        self.block_finalizer: Callable[[Block, Block | None], Block] | None = block_finalizer
         self.nodes = nodes or []
         from hierachain.security.identity_loader import require_block_identity
 
@@ -63,7 +70,9 @@ class OrderingService(OrderingLifecycleMixin):
         )
         self.config["trusted_public_keys"] = self.trusted_public_keys
         self._commit_lock = threading.RLock()
+        self._lifecycle_lock = threading.Lock()
         self._status = OrderingStatus.MAINTENANCE
+        self._recovering: bool = False
         self.should_stop = threading.Event()
         self.event_pool: Queue[PendingEvent] = Queue(
             maxsize=Settings.EVENT_POOL_MAX_SIZE
@@ -71,47 +80,32 @@ class OrderingService(OrderingLifecycleMixin):
         self.pending_events: dict[str, PendingEvent] = {}
         self.commit_queue: Queue[Block] = Queue()
         self.processing_thread: threading.Thread | None = None
+        self._unconfirmed_block: Block | None = None
 
         # Component Initialization
         self.metrics = OrderingMetrics()
         self.storage_handler = OrderingStorageHandler(config)
-
-        # Initialize blocks_created from DB to ensure continuity after restart
-        # Verify links before journal replay can append to a damaged chain.
         try:
-            persisted_blocks = self.storage_handler.get_blocks_from_db(0)
-            latest_block = self.storage_handler.get_latest_block_from_db()
-            if latest_block is not None and (
-                not persisted_blocks or persisted_blocks[-1].hash != latest_block.hash
-            ):
-                raise ValueError("Persisted chain is incomplete or changed during ordering startup")
+            self._open_journals()
+            try:
+                persisted_blocks = self._read_verified_history()
+                if not persisted_blocks and genesis_block is not None:
+                    self.storage_handler.save_block(genesis_block, self.storage_handler.chain_name)
+                    persisted_blocks = [genesis_block]
+            except Exception:
+                self._close_journals()
+                raise
         except Exception:
             self.storage_handler.close()
             raise
-        if latest_block is None and genesis_block is not None:
-            self.storage_handler.save_block(
-                genesis_block, self.storage_handler.chain_name
-            )
-            latest_block = genesis_block
-            persisted_blocks = [genesis_block]
-        if latest_block:
-            self.storage_handler.last_block = latest_block
-        self.blocks_created = (latest_block.index + 1) if latest_block else 0
+        self.storage_handler.last_block = persisted_blocks[-1] if persisted_blocks else None
+        self.storage_handler.index_verified_events(persisted_blocks)
+        self.blocks_created = len(persisted_blocks)
         self._bootstrap_blocks: list[Block] | None = persisted_blocks if retain_bootstrap else None
+        self._recovery_blocks: list[Block] | None = persisted_blocks
         logger.info(
             "Initialized ordering service state: blocks_created=%s",
             self.blocks_created
-        )
-
-        # Configure journal based on storage_dir and node_id for persistence
-        storage_dir = config.get("storage_dir", "journal")
-        node_id = nodes[0].node_id if nodes else "unknown"
-        active_log_name = f"node_{node_id}_journal.arrow"
-        self.journal = EventJournal(
-            storage_dir=storage_dir, active_log_name=active_log_name
-        )
-        self._journal_lookup = JournalEventLookup(
-            self.journal, idempotency.event_content_fingerprint
         )
 
         batch_timeout = config.get("batch_timeout", 2.0)
@@ -133,16 +127,81 @@ class OrderingService(OrderingLifecycleMixin):
         # The processor replays the journal in recover_state_async().
         self._start_processing_thread()
 
+    def _read_verified_history(self) -> list[Block]:
+        persisted_blocks = self.storage_handler.get_blocks_from_db(0)
+        latest_block = self.storage_handler.get_latest_block_from_db()
+        expected_hash = persisted_blocks[-1].hash if persisted_blocks else None
+        if (latest_block.hash if latest_block else None) != expected_hash:
+            raise ValueError("Persisted chain is incomplete or changed during ordering startup")
+        return persisted_blocks
+
+    def _open_journals(self) -> None:
+        storage_dir = self.config.get("storage_dir", "journal")
+        node_id = self.nodes[0].node_id if self.nodes else "unknown"
+        self.journal = EventJournal(storage_dir=storage_dir, active_log_name=f"node_{node_id}_journal.arrow")
+        try:
+            self.rejections = OrderingRejections(EventJournal(
+                storage_dir=storage_dir, active_log_name=f"node_{node_id}_rejections.arrow",
+            ))
+        except Exception:
+            self.journal.close()
+            raise
+        self._journal_lookup = JournalEventLookup(
+            self.journal, idempotency.event_content_fingerprint, idempotency.verified_legacy_secure_alias,
+        )
+
+    def _close_journals(self) -> None:
+        try:
+            self.rejections.close()
+        finally:
+            self.journal.close()
+
+    def _reopen_resources(self) -> None:
+        self.storage_handler.reopen()
+        try:
+            self._open_journals()
+            try:
+                persisted_blocks = self._read_verified_history()
+                confirmed_tip = self.storage_handler.last_block
+                confirmed_count = self.blocks_created
+                if confirmed_tip is not None and (
+                    len(persisted_blocks) < confirmed_count
+                    or persisted_blocks[confirmed_count - 1].hash != confirmed_tip.hash
+                ):
+                    raise ValueError("Persisted chain changed since ordering shutdown")
+                extra = persisted_blocks[confirmed_count:]
+                if extra and (
+                    len(extra) != 1
+                    or self._unconfirmed_block is None
+                    or extra[0].hash != self._unconfirmed_block.hash
+                ):
+                    raise ValueError("Unexpected block after the last confirmed ordering block")
+                self.storage_handler.last_block = persisted_blocks[confirmed_count - 1] if confirmed_count else None
+                self.storage_handler.block_history.clear()
+                self.storage_handler.index_verified_events(persisted_blocks)
+                self._recovery_blocks = persisted_blocks
+            except Exception:
+                self._close_journals()
+                raise
+        except Exception:
+            self.storage_handler.close()
+            raise
+
     def receive_event(
         self, event_data: dict[str, Any], channel_id: str, submitter_org: str
     ) -> str:
         """Submit a new event for ordering"""
+        return self.receive_event_result(event_data, channel_id, submitter_org).event_id
+
+    def receive_event_result(
+        self, event_data: dict[str, Any], channel_id: str, submitter_org: str
+    ) -> EventAdmission:
         if self.status == OrderingStatus.MAINTENANCE:
             self.wait_for_active()
 
         if self.status != OrderingStatus.ACTIVE:
             status_str = self.status.value
-            raise RuntimeError(f"Ordering service is in {status_str} mode")
+            raise OrderingUnavailableError(f"Ordering service is in {status_str} mode")
 
         # Validate event_data is a dictionary
         if not isinstance(event_data, dict):
@@ -154,49 +213,63 @@ class OrderingService(OrderingLifecycleMixin):
         # Snapshot before deriving an ID or publishing to the queue. Nested
         # caller mutations must not change the journal/block payload later.
         enriched_data = make_serializable(copy.deepcopy(event_data))
+        if JOURNAL_ADMITTED_AT in enriched_data:
+            raise ValueError(f"Reserved field in ordering event: {JOURNAL_ADMITTED_AT}")
         supplied_event_id = enriched_data.get("event_id")
-        if supplied_event_id is not None:
-            if not isinstance(supplied_event_id, str) or not supplied_event_id.strip():
-                raise ValueError("event_id must be a non-empty string when supplied")
-            event_id = supplied_event_id
-            existing_kind, journal_row = self._find_stable_event(
-                event_id, channel_id, enriched_data
-            )
-            if existing_kind in {"pending", "batch", "processed", "stored"}:
-                return event_id
-            if existing_kind == "journal":
-                if journal_row is None:
-                    raise ValueError(f"Missing journal record for event ID {event_id}")
-                # A prior journal append may have succeeded before the caller
-                # lost its acknowledgement. Requeue that exact durable record.
-                journal_body = idempotency.event_body_from_journal(journal_row)
-                pending_event = PendingEvent(
-                    event_id=event_id,
-                    event_data=journal_body,
-                    channel_id=channel_id,
-                    submitter_org=submitter_org,
-                    received_at=time.time(),
-                    status=EventStatus.PENDING,
-                )
-                self._enqueue_event(pending_event)
-                return event_id
-        else:
-            event_id = generate_event_id(enriched_data, channel_id)
+        validate_event_id(supplied_event_id)
+        if supplied_event_id and supplied_event_id == idempotency.secure_request_alias(enriched_data):
+            supplied_event_id = self._journal_lookup.resolve_secure_id(supplied_event_id, channel_id)
+            enriched_data["event_id"] = supplied_event_id
+        event_id = supplied_event_id or generate_event_id(enriched_data, channel_id)
+        checked_tip = self.storage_handler.last_block
+        if supplied_event_id is None:
+            if self.storage_handler.may_have_ordered_event(event_id) and idempotency.is_stored_duplicate(
+                self, event_id, channel_id, enriched_data
+            ):
+                return EventAdmission(event_id, False)
+        elif self._reuse_stable_event(event_id, channel_id, submitter_org, enriched_data, checked_tip):
+            return EventAdmission(event_id, False)
         enriched_data["event_id"] = event_id
+        if enriched_data.get("event") in (BLOCK_CUT_EVENT, REJECTED_EVENT):
+            raise ValueError("Event type is reserved for ordering records")
+        validate_storable_event(enriched_data)
 
+        admitted_at = time.time()
         pending_event = PendingEvent(
             event_id=event_id,
             event_data=enriched_data,
             channel_id=channel_id,
             submitter_org=submitter_org,
-            received_at=time.time(),
-            status=EventStatus.PENDING
+            received_at=admitted_at,
+            status=EventStatus.PENDING,
+            admitted_at=admitted_at,
         )
 
-        logged_data = {**enriched_data, "channel_id": channel_id}
-        self._enqueue_event(pending_event, logged_data)
+        logged_data = {**enriched_data, "channel_id": channel_id, JOURNAL_ADMITTED_AT: admitted_at}
+        enqueued = self._enqueue_event(pending_event, logged_data, checked_tip=checked_tip)
+        return EventAdmission(event_id, enqueued)
 
-        return event_id
+    def _reuse_stable_event(
+        self, event_id: str, channel_id: str, submitter_org: str, event_data: dict[str, Any], checked_tip: Block | None,
+    ) -> bool:
+        existing_kind, journal_row = self._find_stable_event(event_id, channel_id, event_data)
+        if existing_kind != "journal":
+            return existing_kind is not None
+        if journal_row is None:
+            raise ValueError(f"Missing journal record for event ID {event_id}")
+        # A prior journal append may have succeeded before the caller
+        # lost its acknowledgement. Requeue that exact durable record.
+        pending_event = PendingEvent(
+            event_id=event_id,
+            event_data=idempotency.event_body_from_journal(journal_row),
+            channel_id=channel_id,
+            submitter_org=submitter_org,
+            received_at=time.time(),
+            status=EventStatus.PENDING,
+            admitted_at=idempotency.admitted_at_from_journal(journal_row),
+        )
+        self._enqueue_event(pending_event, checked_tip=checked_tip)
+        return True
 
     def _find_stable_event(
         self,
@@ -209,9 +282,14 @@ class OrderingService(OrderingLifecycleMixin):
             self, event_id, channel_id, candidate_data
         )
 
-    def _enqueue_event(self, event: PendingEvent, journal_data: dict[str, Any] | None = None) -> None:
+    def _enqueue_event(
+        self, event: PendingEvent, journal_data: dict[str, Any] | None = None, *, checked_tip: Block | None
+    ) -> bool:
         """Reserve queue capacity before the durable write, then publish atomically."""
-        return admission.enqueue_event(self, event, journal_data)
+        return admission.enqueue_event(self, event, journal_data, checked_tip=checked_tip)
+
+    def is_event_in_flight(self, event_id: str) -> bool:
+        return event_id in self.pending_events or event_id in self.storage_handler.processed_events
 
     def reconcile_journal_event(self, event_data: dict[str, Any]) -> str:
         """Requeue a durable journal event without appending a second copy."""
@@ -229,11 +307,14 @@ class OrderingService(OrderingLifecycleMixin):
         ):
             raise ValueError("journal event must contain event_id and channel_id")
 
+        checked_tip = self.storage_handler.last_block
         existing_kind, journal_row = self._find_stable_event(
             event_id, channel_id, snapshot
         )
         if existing_kind in {"pending", "batch", "processed", "stored"}:
             return event_id
+        if existing_kind == "rejected":
+            raise ValueError(f"Event ID {event_id} was already rejected")
         if existing_kind != "journal" or journal_row is None:
             raise ValueError(f"Event ID {event_id} is not present in the journal")
 
@@ -249,10 +330,18 @@ class OrderingService(OrderingLifecycleMixin):
             submitter_org="recovery",
             received_at=time.time(),
             status=EventStatus.PENDING,
+            admitted_at=idempotency.admitted_at_from_journal(journal_row),
         )
-        self._enqueue_event(pending_event)
+        self._enqueue_event(pending_event, checked_tip=checked_tip)
 
         return event_id
+
+    def is_journal_event_ordered(self, event_data: dict[str, Any]) -> bool:
+        event_id = event_data.get("event_id")
+        channel_id = event_data.get("channel_id")
+        if not isinstance(event_id, str) or not isinstance(channel_id, str):
+            return False
+        return idempotency.is_stored_duplicate(self, event_id, channel_id, event_data)
 
     def get_latest_block(self) -> Block | None:
         """Retrieve the latest block for the current chain"""
@@ -357,11 +446,11 @@ class OrderingService(OrderingLifecycleMixin):
             "statistics": self.metrics.get_stats()
         }
 
-    def get_event_status(self, event_id: str) -> dict[str, Any] | None:
+    def get_event_status(self, event_id: str, *, require_durable_rejection: bool = False) -> dict[str, Any] | None:
         """Get the status of a specific event"""
         # Check pending events first
-        if event_id in self.pending_events:
-            pending = self.pending_events[event_id]
+        pending = self.pending_events.get(event_id)
+        if pending is not None and (not require_durable_rejection or pending.status != EventStatus.REJECTED):
             return {
                 "event_id": event_id,
                 "status": str(pending.status.value),
@@ -372,8 +461,8 @@ class OrderingService(OrderingLifecycleMixin):
             }
 
         # Check processed events in storage handler
-        if event_id in self.storage_handler.processed_events:
-            processed = self.storage_handler.processed_events[event_id]
+        processed = self.storage_handler.processed_events.get(event_id)
+        if processed is not None:
             return {
                 "event_id": event_id,
                 "status": str(processed.status.value),
@@ -383,18 +472,24 @@ class OrderingService(OrderingLifecycleMixin):
                 "certification_result": processed.certification_result
             }
 
-        # Check certified events in certifier
         certification = self.certifier.get_certification(event_id)
-        if certification:
+        if self.rejections.contains(event_id):
+            return {"event_id": event_id, "status": "rejected", "certification_result": certification}
+
+        if self.storage_handler.may_have_ordered_event(event_id):
+            stored = idempotency.get_ordered_event(self, event_id)
+            chain_name = self.storage_handler.chain_name
+            if stored is not None and (chain_name is None or stored.get("chain_name") == chain_name):
+                return {"event_id": event_id, "status": "ordered", "certification_result": None}
+
+        # Check certified events in certifier
+        if certification and (certification.get("valid") or not require_durable_rejection):
             return {
                 "event_id": event_id,
                 "status": "certified" if certification.get("valid") else "rejected",
                 "certification_result": certification
             }
 
-        stored = self.storage_handler.storage.get_event_by_id(event_id)
-        if stored is not None and stored.get("chain_name") == self.storage_handler.chain_name:
-            return {"event_id": event_id, "status": "ordered", "certification_result": None}
         return None
 
     def add_validation_rule(self, rule: Callable) -> None:

@@ -7,12 +7,9 @@ import logging
 import time
 from typing import Any
 
-from hierachain.consensus.ordering.types import OrderingPausedError, OrderingStatus
+from hierachain.consensus.ordering.types import BLOCK_CUT_EVENT, OrderingPausedError, OrderingStatus
 from hierachain.core.block import Block
-from hierachain.core.merkle_tree import (
-    MerkleTree,
-    compute_leaves_from_events_standalone,
-)
+from hierachain.security.identity_loader import block_signer
 from hierachain.security.verify.block_verifier import sign_block
 
 logger = logging.getLogger(__name__)
@@ -29,7 +26,7 @@ def _configured_block_spacing(config: Any) -> float:
 
 class OrderingBlockManager:
     """Manages block creation, hashing, and committing to storage"""
-    def __init__(self, service):
+    def __init__(self, service) -> None:
         self.service = service
         self.storage_handler = service.storage_handler
         self.block_builder = service.block_builder
@@ -48,17 +45,7 @@ class OrderingBlockManager:
         if not events:
             return
 
-        merkle_leaves = await asyncio.to_thread(
-            compute_leaves_from_events_standalone, events
-        )
-        merkle_tree = MerkleTree(leaves=merkle_leaves)
-
-        block = Block(
-            index=0,
-            events=events,
-            previous_hash="",
-            merkle_root=merkle_tree.root
-        )
+        block = await asyncio.to_thread(Block, index=0, events=events)
         # Spacing belongs to block creation, so wait before taking the commit lock.
         async with self._spacing_lock:
             await self._wait_for_block_spacing()
@@ -80,7 +67,7 @@ class OrderingBlockManager:
             return
         delay = previous_block.timestamp + self.block_spacing - time.time()
         if delay > 0:
-            await asyncio.sleep(delay)
+            await asyncio.to_thread(self.service.should_stop.wait, delay)
 
     def _require_commit_allowed(self) -> None:
         if self.service.status == OrderingStatus.LOCKDOWN:
@@ -100,38 +87,26 @@ class OrderingBlockManager:
                 previous_block = self.storage_handler.last_block
                 block.index = self.service.blocks_created
                 block.previous_hash = previous_block.hash if previous_block else "0"
-                block.creator_id = self.service.node_identity.node_id
+                key_id, keypair = block_signer(self.service.node_identity)
+                block.creator_id = key_id
                 block.hash = block.calculate_hash()
                 finalizer = getattr(self.service, "block_finalizer", None)
                 if finalizer is not None:
                     block = finalizer(block, previous_block)
                 self._require_commit_allowed()
-                sign_block(
-                    block,
-                    self.service.node_identity.node_id,
-                    self.service.node_identity.signing_keypair,
-                )
-                chain_name = self.config.get("chain_name")
-                event_count, block_latency = self.storage_handler.save_block(
-                    block, chain_name
-                )
-                self.metrics.record_block_created(event_count, block_latency)
+                sign_block(block, key_id, keypair)
+                self.service._unconfirmed_block = block
+                self._persist_and_publish(block)
                 
                 if self.service.status == OrderingStatus.ACTIVE:
                     system_event = {
-                        "event": "$SYSTEM_BLOCK_CUT",
+                        "event": BLOCK_CUT_EVENT,
                         "entity_id": "SYSTEM",
                         "timestamp": time.time(),
                         "details": {"block_index": block.index, "block_hash": block.hash}
                     }
                     self.journal.log_event(system_event)
 
-                self.service.blocks_created += 1
-                bootstrap = getattr(self.service, "_bootstrap_blocks", None)
-                if bootstrap is not None:
-                    bootstrap.append(block)
-                self.commit_queue.put(block)
-                logger.info("Block #%d committed with %d events", block.index, event_count)
             except Exception as e:
                 logger.error("Failed to commit block #%d: %s", block.index, e)
                 if self.service.status not in (
@@ -139,6 +114,27 @@ class OrderingBlockManager:
                 ):
                     self.service.status = OrderingStatus.MAINTENANCE
                 raise
+
+    def _persist_and_publish(self, block: Block) -> None:
+        event_count, block_latency = self.storage_handler.save_block(block, self.config.get("chain_name"))
+        bootstrap = getattr(self.service, "_bootstrap_blocks", None)
+        if bootstrap is not None:
+            bootstrap.append(block)
+        self.commit_queue.put(block)
+        self.service.blocks_created += 1
+        self.service._unconfirmed_block = None
+        self.metrics.record_block_created(event_count, block_latency)
+        logger.info("Block #%d committed with %d events", block.index, event_count)
+
+    async def recover_unconfirmed_block(self, block: Block) -> None:
+        while True:
+            try:
+                with self._block_index_lock:
+                    self._require_commit_allowed()
+                    self._persist_and_publish(block)
+                return
+            except OrderingPausedError:
+                await asyncio.sleep(0.05)
 
     async def check_timeout_block_creation(self, force: bool = False) -> None:
         """Check if block needs to be created due to timeout or forced"""

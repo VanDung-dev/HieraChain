@@ -14,7 +14,7 @@ logger = logging.getLogger(__name__)
 class OrderingMaintenance:
     """Handles emergency and maintenance operations for the ordering service"""
 
-    def __init__(self, service):
+    def __init__(self, service) -> None:
         self.service = service
         self._status_lock = service._commit_lock
 
@@ -38,6 +38,11 @@ class OrderingMaintenance:
         with self._status_lock:
             if self.service.should_stop.is_set():
                 return False
+            if self.service._recovering:
+                if self.service.status == OrderingStatus.LOCKDOWN:
+                    self.service.status = OrderingStatus.MAINTENANCE
+                    return True
+                return False
             if self.service.status == OrderingStatus.ACTIVE:
                 return True
 
@@ -51,6 +56,7 @@ class OrderingMaintenance:
         while not self.service.event_pool.empty():
             try:
                 self.service.event_pool.get_nowait()
+                self.service.event_pool.task_done()
                 count += 1
             except queue.Empty:
                 break

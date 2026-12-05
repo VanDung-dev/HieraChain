@@ -6,10 +6,19 @@ import asyncio
 import logging
 import threading
 import time
-from typing import Any, Protocol
+from queue import Queue
+from typing import TYPE_CHECKING, Any, Protocol
 
 from hierachain.consensus.ordering.processor import OrderingProcessor
-from hierachain.consensus.ordering.types import OrderingStatus
+from hierachain.consensus.ordering.types import OrderingStatus, PendingEvent
+
+if TYPE_CHECKING:
+    from hierachain.consensus.ordering.block_builder import BlockBuilder
+    from hierachain.consensus.ordering.certifier import EventCertifier
+    from hierachain.consensus.ordering.metrics import OrderingMetrics
+    from hierachain.consensus.ordering.rejections import OrderingRejections
+    from hierachain.consensus.ordering.storage import OrderingStorageHandler
+    from hierachain.error_mitigation.journal import EventJournal
 
 logger = logging.getLogger(__name__)
 
@@ -17,14 +26,31 @@ logger = logging.getLogger(__name__)
 class OrderingLifecycleHost(Protocol):
     config: dict[str, Any]
     should_stop: threading.Event
-    processor: Any
+    processor: OrderingProcessor
     processing_thread: threading.Thread | None
-    loop: Any
-    event_pool: Any
-    storage_handler: Any
-    journal: Any
+    loop: asyncio.AbstractEventLoop
+    event_pool: Queue[PendingEvent]
+    storage_handler: OrderingStorageHandler
+    journal: EventJournal
+    rejections: OrderingRejections
+    block_builder: BlockBuilder
+    certifier: EventCertifier
+    metrics: OrderingMetrics
+    pending_events: dict[str, PendingEvent]
     _status: OrderingStatus
+    _recovering: bool
     _commit_lock: threading.RLock
+    _lifecycle_lock: threading.Lock
+
+    @property
+    def status(self) -> OrderingStatus: ...
+
+    @status.setter
+    def status(self, value: OrderingStatus) -> None: ...
+
+    def _reopen_resources(self) -> None: ...
+
+    def _close_journals(self) -> None: ...
 
 
 class OrderingLifecycleMixin(OrderingLifecycleHost):
@@ -47,7 +73,7 @@ class OrderingLifecycleMixin(OrderingLifecycleHost):
         self.processing_thread = thread
         thread.start()
 
-    def _init_processing_thread(self):
+    def _init_processing_thread(self) -> None:
         """Entry point for the background processing thread with watchdog restart."""
         max_restarts = int(self.config.get("processor_max_restarts", 5))
         failures = 0
@@ -59,16 +85,19 @@ class OrderingLifecycleMixin(OrderingLifecycleHost):
                 self.loop.run_until_complete(self.processor.run_async())
                 return
             except Exception as exc:
-                if self.should_stop.is_set():
-                    return
-                failures += 1
+                with self._commit_lock:
+                    if self.should_stop.is_set() or self.status == OrderingStatus.SHUTDOWN:
+                        return
+                    failures += 1
+                    if failures > max_restarts:
+                        self.status = OrderingStatus.ERROR
+                    elif self.status != OrderingStatus.LOCKDOWN:
+                        self.status = OrderingStatus.MAINTENANCE
                 logger.error(
                     "Ordering processor stopped unexpectedly; restart %d/%d: %s",
                     failures, max_restarts, exc,
                 )
-                self.status = OrderingStatus.MAINTENANCE
                 if failures > max_restarts:
-                    self.status = OrderingStatus.ERROR
                     logger.critical(
                         "Ordering processor exceeded %d restarts; manual intervention required",
                         max_restarts,
@@ -103,28 +132,33 @@ class OrderingLifecycleMixin(OrderingLifecycleHost):
 
     def start(self) -> None:
         """Start or restart the ordering service"""
-        if self.status == OrderingStatus.ACTIVE:
-            logger.warning("Ordering service is already active")
-            return
-
-        logger.info("Starting ordering service...")
-        self.should_stop.clear()
-        self.status = OrderingStatus.MAINTENANCE
-
-        if self.processing_thread is None or not self.processing_thread.is_alive():
+        with self._lifecycle_lock:
+            if self.processing_thread is not None and self.processing_thread.is_alive():
+                return
+            if self.status == OrderingStatus.SHUTDOWN:
+                self._reopen_resources()
+            self.processor = OrderingProcessor(self)
+            self.should_stop.clear()
+            self.status = OrderingStatus.MAINTENANCE
             self._start_processing_thread()
         logger.info("Ordering service started")
 
-    def shutdown(self):
+    def shutdown(self) -> None:
         """Graceful service shutdown"""
-        logger.info("Ordering service shutting down...")
-        self.status = OrderingStatus.SHUTDOWN
-        self.should_stop.set()
-        with self.event_pool.not_full:
-            self.event_pool.not_full.notify_all()
-        if self.processing_thread and self.processing_thread.is_alive():
-            # In-flight processing must finish before releasing its storage and writer lease.
-            self.processing_thread.join()
-        self.storage_handler.close()
-        self.journal.close()
+        with self._lifecycle_lock:
+            if self.status == OrderingStatus.SHUTDOWN:
+                return
+            logger.info("Ordering service shutting down...")
+            with self._commit_lock:
+                self.status = OrderingStatus.SHUTDOWN
+                self.should_stop.set()
+            with self.event_pool.not_full:
+                self.event_pool.not_full.notify_all()
+            if self.processing_thread and self.processing_thread.is_alive():
+                # In-flight processing must finish before releasing its storage and writer lease.
+                self.processing_thread.join()
+            try:
+                self.storage_handler.close()
+            finally:
+                self._close_journals()
         logger.info("Ordering service shutdown complete.")
