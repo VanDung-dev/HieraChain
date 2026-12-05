@@ -15,6 +15,7 @@ from typing import Any
 
 from dotenv import load_dotenv
 
+from hierachain.config.storage import DEFAULT_POSTGRES_URL, resolve_storage, storage_backend_from_url
 from hierachain.config.version import VERSION, get_version
 
 # Environment-backed class attributes below are captured during import. Load
@@ -28,6 +29,9 @@ def _configured_database_url() -> str:
         (os.getenv("DATABASE_URL") or "").strip()
         or (os.getenv("HRC_DATABASE_URL") or "").strip()
     )
+
+
+_INITIAL_DATABASE_URL = _configured_database_url() or DEFAULT_POSTGRES_URL
 
 
 def _first_nonblank_environment_value(*names: str, default: str = "") -> str:
@@ -109,12 +113,20 @@ class Settings:
             if backend not in {"memory", "redis", "sqlite", "postgres", "postgresql"}:
                 raise ValueError(f"Unsupported HRC_STORAGE_BACKEND value: {backend!r}")
             return backend
-        db_url = _configured_database_url()
-        if db_url.startswith(("sqlite://", "sqlite3://")):
-            return "sqlite"
-        if db_url.startswith(("postgres://", "postgresql://", "postgresql+psycopg://")):
-            return "postgres"
-        return self.DEFAULT_STORAGE_BACKEND
+        database_url = self.DATABASE_URL
+        if database_url == _INITIAL_DATABASE_URL:
+            database_url = _configured_database_url()
+        return storage_backend_from_url(database_url) or self.DEFAULT_STORAGE_BACKEND
+
+    def get_ledger_storage(self) -> tuple[str, str]:
+        backend = self.STORAGE_BACKEND
+        configured_url = _configured_database_url()
+        database_url = self.DATABASE_URL
+        if configured_url and database_url == _INITIAL_DATABASE_URL:
+            database_url = configured_url
+        if backend == "sqlite" and not configured_url and database_url == DEFAULT_POSTGRES_URL:
+            database_url = ""
+        return resolve_storage(backend, database_url)
 
     DEFAULT_STORAGE_BACKEND = "postgres"
     
@@ -178,7 +190,7 @@ class Settings:
     CLI_CONFIG_FILE = "data/config.yaml"
     
     # Database settings (if using database storage)
-    DATABASE_URL = _configured_database_url() or "postgresql://localhost:5432/hierachain"
+    DATABASE_URL = _INITIAL_DATABASE_URL
     
     # Redis settings (if using Redis storage)
     REDIS_HOST = _first_nonblank_environment_value(
@@ -211,6 +223,14 @@ class Settings:
     ZK_PROOF_REQUIRED_FOR_MAINCHAIN = (
         os.getenv("HRC_ZK_REQUIRED_MAINCHAIN", "false").lower() == "true"
     )
+    AUTO_PROOF_SUBMISSION = os.getenv("HRC_AUTO_PROOF_SUBMISSION", "false").lower() == "true"
+
+    @property
+    def PROOF_SUBMISSION_INTERVAL(self) -> int:
+        interval = int(os.getenv("HRC_PROOF_SUBMISSION_INTERVAL", "60"))
+        if interval <= 0:
+            raise ValueError("HRC_PROOF_SUBMISSION_INTERVAL must be positive")
+        return interval
 
     # Cross-level State Sync settings
     CROSS_LEVEL_SYNC_ENABLED = (
