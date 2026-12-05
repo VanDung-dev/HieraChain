@@ -83,6 +83,10 @@ class CrossLevelSyncRequest:
         }
 
 
+class ProofAnchorConflict(ValueError):
+    pass
+
+
 @dataclass
 class SyncResult:
     success: bool
