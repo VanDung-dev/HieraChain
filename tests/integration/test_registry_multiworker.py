@@ -22,6 +22,7 @@ from hierachain.api.ledger.depds import get_hierarchy_manager
 from hierachain.core.block import Block
 from hierachain.hierarchical import HierarchyManager
 from hierachain.hierarchical.channel import Channel
+from hierachain.hierarchical.channel.types import ChannelEventResult
 from hierachain.security.key_manager import KeyManager
 from hierachain.security.verify.api_key_verifier import APIKeyVerifier
 from hierachain.serialization import dumps_json
@@ -466,19 +467,38 @@ def test_channel_append_rejects_access_revision_revoked_after_authorization(
     first.register_organization_member(
         org_id, "member", {"user_id": "member", "org_id": org_id, "role": "member"}, "member",
     )
-    writer = first.create_channel(channel_id, [org_id], {"write": "MEMBER"})
+    first.create_channel(channel_id, [org_id], {"write": "MEMBER"})
     held = second.get_channel(channel_id)
+    assert held is not None
+    initial_records = first.storage.load_channel_records(channel_id)
     append = second.storage.append_channel_record
-    def revoke(*args: Any, **kwargs: Any) -> bool:
-        assert writer.update_channel_policy({"write": "ADMIN"}, [org_id])
-        return append(*args, **kwargs)
+    append_attempts: list[bool] = []
+
+    def revoke(
+        active_channel_id: str, record: dict[str, object], *,
+        expected_sequence: int, expected_registry_revision: str | None,
+    ) -> bool:
+        registry = first.storage.load_hierarchy_registry()
+        assert expected_registry_revision == registry["_revision"]
+        assert expected_sequence == initial_records["revision"]
+        registry["channels"][channel_id]["policy"]["write"] = "ADMIN"
+        registry["_revision"] = uuid.uuid4().hex
+        assert first.storage.save_hierarchy_registry(registry, expected_revision=expected_registry_revision)
+        accepted = append(
+            active_channel_id, record, expected_sequence=expected_sequence,
+            expected_registry_revision=expected_registry_revision,
+        )
+        append_attempts.append(accepted)
+        return accepted
+
     monkeypatch.setattr(second.storage, "append_channel_record", revoke)
-    with pytest.raises(RuntimeError, match="persist channel ledger"):
-        held.submit_event({"entity_id": "denied", "event": "created"}, org_id, submitter_user_id="member")
+    event = {"entity_id": "denied", "event": "created"}
+    assert held.submit_event_result(event, org_id, submitter_user_id="member") is ChannelEventResult.DENIED
     assert held.event_statistics["total_events"] == 0
     assert not held.ledger.current_block_events
-    assert not held.submit_event({"entity_id": "denied", "event": "created"}, org_id, submitter_user_id="member")
-    assert all(event["entity_id"] != "denied" for event in writer.ledger.current_block_events)
+    assert not held.submit_event(event, org_id, submitter_user_id="member")
+    assert append_attempts == [False]
+    assert first.storage.load_channel_records(channel_id) == initial_records
 
 
 def test_legacy_embedded_channel_ledger_migrates_with_signed_blocks_and_pending_events(

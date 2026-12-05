@@ -5,14 +5,19 @@ This module contains tests for the 2PC implementation in HierarchyManager.
 It includes tests for both successful and failed 2PC transactions.
 """
 
+import threading
+
 import pytest
 
+from hierachain.consensus.ordering.types import PendingEvent
+from hierachain.domains.chains.domain_chain import DomainChain
 from hierachain.hierarchical import HierarchyManager, TransactionState
+from hierachain.hierarchical.types import CrossChainTransaction
 
 pytestmark = pytest.mark.usefixtures("isolated_chain_storage")
 
 
-def _assert_2pc_outcome(hierarchy, tx_id, source_chain, dest_chain, expected_state):
+def _assert_2pc_outcome(hierarchy, tx_id, source_chain, dest_chain, expected_state) -> None:
     assert tx_id is not None
     tx = hierarchy.transaction_manager.get_transaction(tx_id)
     assert tx.state == expected_state
@@ -41,15 +46,24 @@ def hierarchy_setup():
     try:
         yield hierarchy, source_chain, dest_chain
     finally:
-        for chain in hierarchy.get_all_sub_chains().values():
-            chain.shutdown()
-        hierarchy.transaction_manager.journal.close()
-        hierarchy.storage.close()
+        hierarchy.close()
 
 
-def test_2pc_success(hierarchy_setup):
+def test_2pc_success(
+    hierarchy_setup: tuple[HierarchyManager, DomainChain, DomainChain], monkeypatch: pytest.MonkeyPatch,
+) -> None:
     """Test a successful 2PC transaction."""
     hierarchy, source_chain, dest_chain = hierarchy_setup
+    committed = threading.Event()
+    coordinator = hierarchy.transaction_manager
+    set_state = coordinator._set_state
+
+    def observe_state(transaction: CrossChainTransaction, state: TransactionState) -> None:
+        set_state(transaction, state)
+        if state is TransactionState.COMMITTED:
+            committed.set()
+
+    monkeypatch.setattr(coordinator, "_set_state", observe_state)
     
     payload = {
         "entity_id": "item-123",
@@ -61,6 +75,7 @@ def test_2pc_success(hierarchy_setup):
     tx_id = hierarchy.initiate_cross_chain_transaction(
         "SourceChain", "DestChain", payload
     )
+    assert committed.wait(timeout=8)
     
     _assert_2pc_outcome(
         hierarchy,
@@ -77,9 +92,45 @@ def test_2pc_success(hierarchy_setup):
         assert [event["transaction_step"] for event in events] == ["start", "complete"]
         # The journal preserves typed nested details before block serialization.
         assert events[0]["details"]["operation_details"] == payload["details"]
+        blocks = chain.ordering_service.storage_handler.get_blocks_from_db(0)
+        assert [
+            event["transaction_step"]
+            for block in blocks for event in block.to_event_list()
+            if event.get("transaction_id") == tx_id
+        ] == ["start", "complete"]
+    assert coordinator._read_latest_records()[tx_id]["blocks_confirmed"] is True
 
 
-def test_2pc_prepare_failure(hierarchy_setup):
+def test_2pc_stays_in_doubt_after_durable_certification_rejection(
+    hierarchy_setup: tuple[HierarchyManager, DomainChain, DomainChain], monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    hierarchy, _, destination = hierarchy_setup
+    coordinator = hierarchy.transaction_manager
+    orderer = destination.ordering_service
+    orderer.certifier.add_validation_rule(lambda event: event.get("transaction_step") != "complete")
+    rejected = threading.Event()
+    rejected_ids: list[str] = []
+    record_rejection = orderer.rejections.record
+
+    def observe_rejection(event: PendingEvent) -> None:
+        record_rejection(event)
+        rejected_ids.append(event.event_id)
+        rejected.set()
+
+    monkeypatch.setattr(orderer.rejections, "record", observe_rejection)
+    tx_id = hierarchy.initiate_cross_chain_transaction(
+        "SourceChain", "DestChain", {"entity_id": "item-123", "operation_type": "transfer", "details": {}},
+    )
+    assert tx_id is not None
+    assert rejected.wait(timeout=8)
+    coordinator.retry_pending()
+
+    assert coordinator.get_transaction(tx_id).state is TransactionState.IN_DOUBT
+    assert coordinator._read_latest_records()[tx_id]["phase"] == "commit"
+    assert orderer.get_event_status(rejected_ids[0], require_durable_rejection=True)["status"] == "rejected"
+
+
+def test_2pc_prepare_failure(hierarchy_setup) -> None:
     """Test failure during prepare phase (e.g. invalid domain rule)."""
     hierarchy, source_chain, dest_chain = hierarchy_setup
     

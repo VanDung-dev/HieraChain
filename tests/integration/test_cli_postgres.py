@@ -58,7 +58,7 @@ def test_postgres_cli_verifies_persisted_event_signatures(
     assert "Events: 1 Valid, 0 Invalid" in audit.output
 
     event["signature"] = "00" * 64
-    bad_block = Block(index=0, events=[event], previous_hash="0", creator_id="validator-1")
+    bad_block = Block(index=1, events=[event], previous_hash=block.hash, creator_id="validator-1")
     bad_block.signature = signer.sign(BlockVerifier._get_signable_content(bad_block)).hex()
     data = bad_block.to_dict()
     data["chain_name"] = "p2-cli-test"
@@ -74,4 +74,4 @@ def test_postgres_cli_verifies_persisted_event_signatures(
         backend.close()
     audit = runner.invoke(verify_group, ["signatures", "--db", url])
     assert audit.exit_code != 0
-    assert "Events: 0 Valid, 1 Invalid" in audit.output
+    assert "Events: 1 Valid, 1 Invalid" in audit.output

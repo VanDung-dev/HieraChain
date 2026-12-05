@@ -504,7 +504,7 @@ def test_secure_queue_backpressure_is_not_reported_as_commit(
     def full(*args: Any, **kwargs: Any) -> str:
         raise OrderingBackpressureError("full-event", journaled=False)
 
-    monkeypatch.setattr(harness.chain.ordering_service, "receive_event", full)
+    monkeypatch.setattr(harness.chain.ordering_service, "receive_event_result", full)
     response = harness.client.post(
         "/api/admin/chains/confirmation/secure-events",
         json=secure_body(),

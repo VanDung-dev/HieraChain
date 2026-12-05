@@ -5,10 +5,15 @@ import uuid
 from collections.abc import Iterator
 from contextlib import contextmanager
 from pathlib import Path
-from typing import Any
+from sqlite3 import Connection as SQLiteConnection, Cursor as SQLiteCursor, Row
+from typing import LiteralString
 
 import pytest
+from psycopg import Connection as PostgresConnection, Cursor as PostgresCursor, ServerCursor
+from psycopg.rows import DictRow
 
+from hierachain.adapters.database.postgres_adapter import PostgresAdapter
+from hierachain.adapters.database.sqlite_adapter import SQLiteAdapter
 from hierachain.consensus.ordering.storage import OrderingStorageHandler
 from hierachain.core.block import Block
 from hierachain.security.identity_loader import require_block_identity
@@ -60,24 +65,35 @@ def test_bulk_reads_use_one_statement_and_preserve_event_order(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     execute_calls: list[str] = []
+    cursor_names: list[str | None] = []
+    closed_cursors: list[SQLiteCursor | PostgresCursor[DictRow] | ServerCursor[DictRow]] = []
+    assert isinstance(store.storage, (SQLiteAdapter, PostgresAdapter))
     connect = store.storage._get_connection
 
     class Cursor:
-        def __init__(self, cursor: Any) -> None:
+        def __init__(self, cursor: SQLiteCursor | PostgresCursor[DictRow] | ServerCursor[DictRow]) -> None:
             self.cursor = cursor
 
-        def execute(self, query: str, params: tuple) -> None:
+        def execute(self, query: LiteralString, params: tuple[object, ...]) -> None:
             execute_calls.append(query)
             self.cursor.execute(query, params)
 
-        def __iter__(self) -> Iterator:
+        def __iter__(self) -> Iterator[Row | DictRow]:
             return iter(self.cursor)
 
+        def close(self) -> None:
+            self.cursor.close()
+            closed_cursors.append(self.cursor)
+
     class Connection:
-        def __init__(self, connection: Any) -> None:
+        def __init__(self, connection: SQLiteConnection | PostgresConnection[DictRow]) -> None:
             self.connection = connection
 
-        def cursor(self) -> Cursor:
+        def cursor(self, *, name: str | None = None) -> Cursor:
+            cursor_names.append(name)
+            if name is not None:
+                assert isinstance(self.connection, PostgresConnection)
+                return Cursor(self.connection.cursor(name=name))
             return Cursor(self.connection.cursor())
 
     @contextmanager
@@ -88,6 +104,9 @@ def test_bulk_reads_use_one_statement_and_preserve_event_order(
     monkeypatch.setattr(store.storage, "_get_connection", counted_connection)
     blocks = store.get_blocks_from_db(0)
     assert len(execute_calls) == 1
+    assert len(closed_cursors) == 1
+    assert len(cursor_names) == 1
+    assert bool(cursor_names[0]) == isinstance(store.storage, PostgresAdapter)
     assert [block.index for block in blocks] == list(range(12))
     assert [block.to_event_list()[0]["details"]["value"] for block in blocks] == list(
         range(12)

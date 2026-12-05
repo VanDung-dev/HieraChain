@@ -56,15 +56,28 @@ def ledger(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Generator[RedisLe
         client.close()
 
 
-def signed_block(name: str, index: int = 0, previous_hash: str = "0", value: str = "original") -> dict[str, Any]:
+def signed_block(
+    name: str, index: int = 0, previous_hash: str = "0", value: str = "original", *, event_id: str | None = None,
+) -> dict[str, Any]:
     identity = load_node_identity()
     assert identity is not None
     block = Block(index, [{
         "entity_id": "E-1", "event": "received", "timestamp": 1.0,
-        "event_id": f"{name}-{index}", "details": {"value": value},
+        "event_id": event_id or f"{name}-{index}", "details": {"value": value},
     }], timestamp=1.0, previous_hash=previous_hash)
     sign_block(block, identity.node_id, identity.signing_keypair)
     return {**block.to_dict(), "chain_name": name}
+
+
+def test_scoped_event_lookup_keeps_identical_ids_independent(ledger: RedisLedgerAdapter) -> None:
+    for name in ("east", "west"):
+        assert ledger.save_block(signed_block(name, value=name, event_id="shared"))
+
+    for name in ("east", "west"):
+        stored = ledger.get_event_by_id("shared", chain_name=name)
+        assert stored is not None and stored["data"]["details"]["value"] == name
+
+    assert ledger.get_event_by_id("shared", chain_name="unknown") is None
 
 
 def test_signed_round_trip_and_queries(ledger: RedisLedgerAdapter) -> None:
