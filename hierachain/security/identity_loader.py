@@ -17,13 +17,26 @@ logger = logging.getLogger(__name__)
 
 class NodeIdentity:
     """Loaded identity of a node."""
-    def __init__(self, data: dict[str, Any]):
+    def __init__(self, data: dict[str, Any]) -> None:
         self.node_id = data["node_id"]
         self.msp_id = data["msp_id"]
         self.signing_keypair = KeyPair.from_private_key(data["signing_key"])
         self.signing_public_key = data["signing_public_key"]
         if self.signing_keypair.public_key != self.signing_public_key:
             raise ValueError("Node signing public key does not match its private key")
+        block_key_id = data.get("block_signing_key_id")
+        block_key = data.get("block_signing_key")
+        if block_key_id is None and block_key is None:
+            self.block_signing_key_id = self.node_id
+            self.block_signing_keypair = self.signing_keypair
+        elif (
+            isinstance(block_key_id, str) and block_key_id.strip() == block_key_id and block_key_id
+            and isinstance(block_key, str) and block_key
+        ):
+            self.block_signing_key_id = block_key_id
+            self.block_signing_keypair = KeyPair.from_private_key(block_key)
+        else:
+            raise ValueError("Configure both block_signing_key_id and block_signing_key")
         self.transport_secret_key = data["transport_secret_key"].encode('utf-8')
         self.transport_public_key = data["transport_public_key"].encode('utf-8')
 
@@ -92,12 +105,20 @@ def require_block_identity(
         trusted_public_keys if trusted_public_keys is not None
         else load_trusted_block_keys(settings.BLOCK_TRUSTED_KEYS_FILE)
     )
+    key_id, keypair = block_signer(identity)
     expected = Ed25519PublicKey.from_public_bytes(
-        bytes.fromhex(identity.signing_public_key)
+        bytes.fromhex(keypair.public_key)
     ).public_bytes(
         encoding=serialization.Encoding.PEM,
         format=serialization.PublicFormat.SubjectPublicKeyInfo,
     )
-    if keys.get(identity.node_id) != expected:
-        raise RuntimeError(f"Node {identity.node_id} has no matching trusted block key")
+    if keys.get(key_id) != expected:
+        raise RuntimeError(f"Node {identity.node_id} has no matching trusted block key for {key_id}")
     return identity, keys
+
+
+def block_signer(identity: NodeIdentity) -> tuple[str, KeyPair]:
+    return (
+        getattr(identity, "block_signing_key_id", identity.node_id),
+        getattr(identity, "block_signing_keypair", identity.signing_keypair),
+    )
