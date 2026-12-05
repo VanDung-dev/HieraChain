@@ -9,6 +9,7 @@ import logging
 import threading
 from typing import Any
 
+from hierachain.core.event_contract import EventStorageError, validate_storable_event
 from hierachain.domains.chains.base_chain import BaseChain
 from hierachain.domains.chains.tx_manager import TransactionManager
 
@@ -78,6 +79,14 @@ class TransactionOperationsMixin(BaseChain):
 
         details = payload_snapshot.get("details", {})
 
+        try:
+            validate_storable_event({
+                "entity_id": entity_id, "event": "operation_start", "details": details,
+                "operation_type": operation_type,
+            })
+        except EventStorageError:
+            return False
+
         if not self._validate_transaction_payload(entity_id, operation_type, details):
             return False
 
@@ -132,10 +141,6 @@ class TransactionOperationsMixin(BaseChain):
                 (transaction_id, step) in markers
                 for step in ("start", "complete")
             ):
-                if not self._reconcile_transaction_events(transaction_id):
-                    self._transaction_event_markers = None
-                    return False
-                self._tx_manager.mark_committed(transaction_id)
                 return True
 
             self._tx_manager.store_pending(
@@ -183,8 +188,7 @@ class TransactionOperationsMixin(BaseChain):
                     (transaction_id, step) in markers
                     for step in ("start", "complete")
                 ):
-                    if not self._reconcile_transaction_events(transaction_id):
-                        self._transaction_event_markers = None
+                    if not self._transaction_events_ordered(transaction_id):
                         return False
                     self._tx_manager.mark_committed(transaction_id)
                     return True
@@ -193,8 +197,6 @@ class TransactionOperationsMixin(BaseChain):
             if not self._execute_commit(transaction_id, pending_data):
                 return False
 
-            # An ordering ACK is only a commit ACK once both events can be
-            # read back from the durable journal after the write.
             if not callable(getattr(self.ordering_service.journal, "read_since", None)):
                 self._transaction_event_markers = None
             if not self._load_transaction_event_markers():
@@ -206,8 +208,7 @@ class TransactionOperationsMixin(BaseChain):
             ):
                 self._transaction_event_markers = None
                 return False
-            if not self._reconcile_transaction_events(transaction_id):
-                self._transaction_event_markers = None
+            if not self._transaction_events_ordered(transaction_id):
                 return False
 
             self._tx_manager.pop_pending(transaction_id)
@@ -249,15 +250,16 @@ class TransactionOperationsMixin(BaseChain):
         self._transaction_journal_cursor = cursor
         return True
 
-    def _reconcile_transaction_events(self, transaction_id: str) -> bool:
-        """Ensure durable transaction events are represented in live ordering state."""
+    def _transaction_events_ordered(self, transaction_id: str) -> bool:
         markers = self._transaction_event_markers
         if markers is None:
             return False
 
         for step in ("start", "complete"):
             event = markers.get((transaction_id, step))
-            if event is not None and not self._reconcile_journal_event(event):
+            if not isinstance(event, dict) or not self._reconcile_journal_event(event):
+                return False
+            if not self.ordering_service.is_journal_event_ordered(event):
                 return False
         return True
 
