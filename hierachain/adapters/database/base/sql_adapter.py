@@ -15,8 +15,8 @@ Template method pattern:
 
 import time
 from abc import ABC, abstractmethod
-from collections.abc import Callable
-from contextlib import contextmanager
+from collections.abc import Callable, Generator
+from contextlib import closing, contextmanager
 from typing import Any
 
 from hierachain.adapters.database.channel_ledger_sql import ChannelLedgerSQLStorage
@@ -499,44 +499,12 @@ class SQLBase(ChannelLedgerSQLStorage, ABC):
         return proofs
 
     def cleanup_old_data(self, days_to_keep: int = 30) -> bool:
-        """Clean up old data from the database."""
-        try:
-            cutoff_time = time.time() - (days_to_keep * 24 * 60 * 60)
-            with self._get_connection() as conn:
-                cursor = conn.cursor()
-                self._execute_cleanup(cursor, cutoff_time)
-                conn.commit()
-                return True
-        except Exception as e:
-            self.logger.error("Database operation failed", operation="cleanup")
-            if settings.LOG_SQL_DETAIL:
-                self.logger.debug("Cleanup error detail", error_type=type(e).__name__)
-            return False
-
-    def _execute_cleanup(self, cursor: Any, cutoff_time: float) -> None:
-        """Default SQLite implementation."""
-        cursor.execute("DELETE FROM events WHERE created_at < ?", (cutoff_time,))
-        events_deleted = cursor.rowcount
-
-        cursor.execute(
-            """
-            DELETE FROM blocks WHERE hash NOT IN (
-                SELECT DISTINCT block_hash FROM events
-            ) AND created_at < ?
-            """,
-            (cutoff_time,),
+        """Refuse age-based pruning of ledger history."""
+        self.logger.warning(
+            "SQL ledger history cannot be pruned by age",
+            days_to_keep=days_to_keep,
         )
-        blocks_deleted = cursor.rowcount
-
-        cursor.execute("DELETE FROM proofs WHERE created_at < ?", (cutoff_time,))
-        proofs_deleted = cursor.rowcount
-
-        self.logger.info(
-            "Cleanup completed",
-            events_deleted=events_deleted,
-            blocks_deleted=blocks_deleted,
-            proofs_deleted=proofs_deleted,
-        )
+        return False
 
     def __str__(self) -> str:
         return f"{self.__class__.__name__}()"
@@ -545,7 +513,7 @@ class SQLBase(ChannelLedgerSQLStorage, ABC):
         return f"{self.__class__.__name__}()"
 
     def save_block(self, block_data: dict[str, Any]) -> bool:
-        """Upsert a block and its events into the database."""
+        """Append a block and its events into the database."""
         def _op():
             with self._get_connection() as conn:
                 return self._execute_save_block(conn, block_data)
@@ -556,8 +524,49 @@ class SQLBase(ChannelLedgerSQLStorage, ABC):
         )
         return result if result is not None else False
 
+    def _block_append_decision(
+        self, cursor: Any, chain_name: str, block_data: dict[str, Any], metadata: dict[str, Any],
+    ) -> bool | None:
+        p = self._block_range_placeholder
+        index = block_data["index"]
+        if type(index) is not int or index < 0:
+            return False
+        cursor.execute(
+            f'SELECT "index", hash FROM blocks WHERE chain_name = {p} ORDER BY "index" DESC LIMIT 1',
+            (chain_name,),
+        )
+        tip = cursor.fetchone()
+        if tip is None:
+            return None
+        if index > tip["index"]:
+            if index == tip["index"] + 1 and block_data["previous_hash"] == tip["hash"]:
+                return None
+            return False
+        existing = self._execute_get_block_by_index(cursor, index, chain_name)
+        return existing is not None and (
+            existing["hash"] == block_data["hash"]
+            and existing["previous_hash"] == block_data["previous_hash"]
+            and existing["timestamp"] == block_data["timestamp"]
+            and existing["nonce"] == block_data.get("nonce", 0)
+            and existing["merkle_root"] == metadata.get("merkle_root", "")
+            and existing["creator_id"] == metadata.get("creator_id")
+            and existing["signature"] == metadata.get("signature")
+            and dumps_json(existing["events"], sort_keys=True) == dumps_json(block_data.get("events", []), sort_keys=True)
+        )
+
+    @staticmethod
+    def _block_metadata(block_data: dict[str, Any]) -> dict[str, Any]:
+        metadata = block_data.get("metadata_json") or block_data.get("metadata") or {}
+        if isinstance(metadata, (str, bytes)):
+            metadata = loads_json(metadata)
+        if not isinstance(metadata, dict):
+            raise ValueError("Block metadata must be an object")
+        if block_data.get("merkle_root") and "merkle_root" not in metadata:
+            return {**metadata, "merkle_root": block_data["merkle_root"]}
+        return metadata
+
     def _execute_save_block(self, conn: Any, block_data: dict[str, Any]) -> bool:
-        """Default SQLite implementation — upsert block then insert events."""
+        """Default SQLite implementation — append block then insert events."""
         cursor = conn.cursor()
         chain_name = str(block_data.get("chain_name", ""))
         idx = block_data["index"]
@@ -569,21 +578,12 @@ class SQLBase(ChannelLedgerSQLStorage, ABC):
                 (chain_name, "sub", time.time(), time.time()),
             )
 
-        # Remove existing block at same position (cascade deletes events via FK)
-        cursor.execute(
-            "DELETE FROM events WHERE block_hash IN "
-            "(SELECT hash FROM blocks WHERE chain_name = ? AND \"index\" = ?)",
-            (chain_name, idx),
-        )
-        cursor.execute(
-            "DELETE FROM blocks WHERE chain_name = ? AND \"index\" = ?",
-            (chain_name, idx),
-        )
-
         events = block_data.get("events", [])
-        metadata = block_data.get("metadata", {})
-        if block_data.get("merkle_root") and "merkle_root" not in metadata:
-            metadata["merkle_root"] = block_data["merkle_root"]
+        metadata = self._block_metadata(block_data)
+        decision = self._block_append_decision(cursor, chain_name, block_data, metadata)
+        if decision is not None:
+            conn.commit()
+            return decision
 
         cursor.execute(
             """
@@ -640,14 +640,21 @@ class SQLBase(ChannelLedgerSQLStorage, ABC):
         self, start_index: int, chain_name: str | None = None,
     ) -> list[dict[str, Any]]:
         """Load headers and ordered events in one coherent SQL statement."""
+        return list(self.iter_blocks_from_index(start_index, chain_name))
+
+    def _open_block_range_cursor(self, conn: Any) -> Any:
+        return conn.cursor()
+
+    def iter_blocks_from_index(
+        self, start_index: int, chain_name: str | None = None,
+    ) -> Generator[dict[str, Any], None, None]:
         p = self._block_range_placeholder
         where = f'b."index">={p}'
         params: tuple[Any, ...] = (start_index,)
         if chain_name is not None:
             where += f' AND b.chain_name={p}'
             params += (chain_name,)
-        with self._get_connection() as conn:
-            cursor = conn.cursor()
+        with self._get_connection() as conn, closing(self._open_block_range_cursor(conn)) as cursor:
             cursor.execute(
                 f'SELECT b.*, e.id AS event_row_id, e.entity_id AS event_entity_id, '
                 f'e.event_type AS event_type, e.timestamp AS event_timestamp, e.data AS event_data '
@@ -656,20 +663,23 @@ class SQLBase(ChannelLedgerSQLStorage, ABC):
                 f'ORDER BY b.chain_name, b."index", e.id',
                 params,
             )
-            blocks: list[dict[str, Any]] = []
+            block: dict[str, Any] | None = None
             previous_key = None
             for row in cursor:
                 key = (row["chain_name"], row["index"])
-                if key != previous_key:
-                    blocks.append(self._create_block_data(row, []))
+                if block is None or key != previous_key:
+                    if block is not None:
+                        yield block
+                    block = self._create_block_data(row, [])
                     previous_key = key
                 if row["event_row_id"] is not None:
-                    blocks[-1]["events"].append(self._create_event_from_row({
+                    block["events"].append(self._create_event_from_row({
                         "chain_name": row["chain_name"], "entity_id": row["event_entity_id"],
                         "event_type": row["event_type"], "timestamp": row["event_timestamp"],
                         "data": row["event_data"],
                     }))
-            return blocks
+            if block is not None:
+                yield block
 
     def _execute_get_block_by_index(
         self, cursor: Any, index: int, chain_name: str | None,
@@ -715,19 +725,28 @@ class SQLBase(ChannelLedgerSQLStorage, ABC):
         events = self._execute_fetch_block_events(cursor, row["hash"])
         return self._create_block_data(row, events)
 
-    def get_event_by_id(self, event_id: str) -> dict[str, Any] | None:
+    def get_event_by_id(self, event_id: str, *, chain_name: str | None = None) -> dict[str, Any] | None:
         """Retrieve an event by its unique ID."""
         with self._get_connection() as conn:
             cursor = conn.cursor()
-            return self._execute_get_event_by_id(cursor, event_id)
+            return self._execute_get_event_by_id(cursor, event_id, chain_name=chain_name)
 
     @staticmethod
-    def _execute_get_event_by_id(cursor: Any, event_id: str) -> dict[str, Any] | None:
+    def _fetch_event_row(cursor: Any, event_id: str, chain_name: str | None, placeholder: str) -> Any:
+        where = f"event_id = {placeholder}"
+        params = (event_id,)
+        if chain_name is not None:
+            where += f" AND chain_name = {placeholder}"
+            params += (chain_name,)
+        cursor.execute(f"SELECT * FROM events WHERE {where} ORDER BY id LIMIT 1", params)
+        return cursor.fetchone()
+
+    @staticmethod
+    def _execute_get_event_by_id(
+        cursor: Any, event_id: str, *, chain_name: str | None = None,
+    ) -> dict[str, Any] | None:
         """Default SQLite implementation."""
-        cursor.execute(
-            "SELECT * FROM events WHERE event_id = ? LIMIT 1", (event_id,)
-        )
-        row = cursor.fetchone()
+        row = SQLBase._fetch_event_row(cursor, event_id, chain_name, "?")
         if not row:
             return None
         return {
@@ -741,7 +760,7 @@ class SQLBase(ChannelLedgerSQLStorage, ABC):
 
     def update_state(self, key: str, value: Any, last_block_hash: str) -> None:
         """Upsert a key-value pair in the chain_state table."""
-        def _op():
+        def _op() -> None:
             with self._get_connection() as conn:
                 self._execute_update_state(conn, key, value, last_block_hash)
         self._execute_with_error_handling(

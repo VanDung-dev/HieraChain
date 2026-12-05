@@ -45,15 +45,18 @@ class PostgresAdapter(SQLBase):
     _ledger_registry_lock_suffix = " FOR SHARE"
     _ledger_begin = ""
 
+    def _open_block_range_cursor(self, conn: Any) -> Any:
+        return conn.cursor(name="hrc_block_range")
+
     def __init__(
         self,
         database_url: str = "postgresql://localhost:5432/hierachain",
         pool_min: int = 1,
         pool_max: int = 10,
-    ):
-        self.database_url = database_url
-        self.pool_min = pool_min
-        self.pool_max = pool_max
+    ) -> None:
+        self.database_url: str = database_url
+        self.pool_min: int = pool_min
+        self.pool_max: int = pool_max
         self._pool = None
         self._init_pool()
         self._init_schema()
@@ -271,16 +274,6 @@ class PostgresAdapter(SQLBase):
 
         return stats
 
-    def _execute_cleanup(self, cursor: Any, cutoff_time: float) -> None:
-        cursor.execute(
-            "DELETE FROM events WHERE created_at < %s",
-            (cutoff_time,)
-        )
-        cursor.execute(
-            "DELETE FROM proofs WHERE created_at < %s",
-            (cutoff_time,)
-        )
-
     def _execute_save_block(self, conn: Any, block_data: dict[str, Any]) -> bool:
         cursor = conn.cursor()
         chain_name = block_data.get("chain_name")
@@ -296,32 +289,18 @@ class PostgresAdapter(SQLBase):
             """,
             (chain_name, "sub", time.time(), time.time()),
         )
-        metadata = block_data.get("metadata_json") or block_data.get("metadata")
-        if not metadata and block_data.get("merkle_root"):
-            metadata = {"merkle_root": block_data["merkle_root"]}
+        cursor.execute("SELECT name FROM chains WHERE name = %s FOR UPDATE", (chain_name,))
+        metadata = self._block_metadata(block_data)
+        decision = self._block_append_decision(cursor, chain_name, block_data, metadata)
+        if decision is not None:
+            conn.commit()
+            return decision
         meta_json = dumps_json(metadata) if metadata else None
-        cursor.execute(
-            """
-            DELETE FROM events
-            WHERE chain_name = %s AND block_hash IN (
-                SELECT hash FROM blocks WHERE chain_name = %s AND "index" = %s
-            )
-            """,
-            (chain_name, chain_name, block_data["index"]),
-        )
         cursor.execute(
             """
             INSERT INTO blocks
             (chain_name, "index", hash, previous_hash, timestamp, nonce, events_count, metadata_json, created_at)
             VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s)
-            ON CONFLICT (chain_name, "index") DO UPDATE SET
-                hash = EXCLUDED.hash,
-                previous_hash = EXCLUDED.previous_hash,
-                timestamp = EXCLUDED.timestamp,
-                nonce = EXCLUDED.nonce,
-                events_count = EXCLUDED.events_count,
-                metadata_json = EXCLUDED.metadata_json,
-                created_at = EXCLUDED.created_at
             """,
             (
                 chain_name,
@@ -396,9 +375,10 @@ class PostgresAdapter(SQLBase):
         return self._create_block_data(row, events)
 
     @staticmethod
-    def _execute_get_event_by_id(cursor: Any, event_id: str) -> dict[str, Any] | None:
-        cursor.execute("SELECT * FROM events WHERE event_id = %s LIMIT 1", (event_id,))
-        row = cursor.fetchone()
+    def _execute_get_event_by_id(
+        cursor: Any, event_id: str, *, chain_name: str | None = None,
+    ) -> dict[str, Any] | None:
+        row = SQLBase._fetch_event_row(cursor, event_id, chain_name, "%s")
         if not row:
             return None
         return {

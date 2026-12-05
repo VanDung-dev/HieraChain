@@ -99,6 +99,7 @@ def create_indexes(cursor: sqlite3.Cursor) -> None:
         "CREATE INDEX IF NOT EXISTS idx_events_timestamp ON events (timestamp)",
         "CREATE INDEX IF NOT EXISTS idx_events_chain ON events (chain_name)",
         "CREATE INDEX IF NOT EXISTS idx_events_event_id ON events (event_id)",
+        "CREATE INDEX IF NOT EXISTS idx_events_chain_event_id ON events (chain_name, event_id)",
         "CREATE INDEX IF NOT EXISTS idx_blocks_hash_val ON blocks (hash)",
         "CREATE INDEX IF NOT EXISTS idx_blocks_chain ON blocks (chain_name)",
         "CREATE INDEX IF NOT EXISTS idx_proofs_sub_chain ON proofs (sub_chain_name)",

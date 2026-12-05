@@ -150,10 +150,14 @@ class SQLiteApiStateStore:
         self.path = str(db_path)
         with closing(sqlite3.connect(self.path, timeout=5)) as connection:
             with connection:
+                connection.execute("BEGIN IMMEDIATE")
                 connection.execute(
                     "CREATE TABLE IF NOT EXISTS replay_nonces "
-                    "(nonce TEXT PRIMARY KEY, expires_at REAL NOT NULL)"
+                    "(nonce TEXT PRIMARY KEY, expires_at REAL NOT NULL, reservation TEXT)"
                 )
+                columns = {row[1] for row in connection.execute("PRAGMA table_info(replay_nonces)")}
+                if "reservation" not in columns:
+                    connection.execute("ALTER TABLE replay_nonces ADD COLUMN reservation TEXT")
                 connection.execute(
                     "CREATE INDEX IF NOT EXISTS replay_nonces_expiry ON replay_nonces (expires_at)"
                 )
@@ -165,15 +169,26 @@ class SQLiteApiStateStore:
 
     def consume_nonce(self, nonce: str, now: float, ttl: float) -> bool:
         """Return True only when this nonce has not been seen within its TTL."""
+        return self.reserve_nonce(nonce, now, ttl) is not None
+
+    def reserve_nonce(self, nonce: str, now: float, ttl: float) -> str | None:
+        reservation = uuid.uuid4().hex
         with closing(sqlite3.connect(self.path, timeout=5)) as connection:
             with connection:
                 connection.execute("BEGIN IMMEDIATE")
                 connection.execute("DELETE FROM replay_nonces WHERE expires_at <= ?", (now,))
                 cursor = connection.execute(
-                    "INSERT OR IGNORE INTO replay_nonces (nonce, expires_at) VALUES (?, ?)",
-                    (nonce, now + ttl),
+                    "INSERT OR IGNORE INTO replay_nonces (nonce, expires_at, reservation) VALUES (?, ?, ?)",
+                    (nonce, now + ttl, reservation),
                 )
-                return cursor.rowcount == 1
+                return reservation if cursor.rowcount == 1 else None
+
+    def release_nonce(self, nonce: str, reservation: str) -> None:
+        with closing(sqlite3.connect(self.path, timeout=5)) as connection:
+            with connection:
+                connection.execute(
+                    "DELETE FROM replay_nonces WHERE nonce = ? AND reservation = ?", (nonce, reservation),
+                )
 
     def allow_request(self, bucket: str, now: float, window: float, limit: int) -> bool:
         """Atomically count a request in a fixed window shared by all workers."""
@@ -223,13 +238,17 @@ class RedisApiStateStore:
 
     def consume_nonce(self, nonce: str, now: float, ttl: float) -> bool:
         """Return True only when this nonce has not been seen within its TTL."""
-        return bool(
-            self.client.set(
-                self._nonce_key(nonce),
-                "1",
-                nx=True,
-                ex=max(1, math.ceil(ttl)),
-            )
+        return self.reserve_nonce(nonce, now, ttl) is not None
+
+    def reserve_nonce(self, nonce: str, now: float, ttl: float) -> str | None:
+        reservation = uuid.uuid4().hex
+        accepted = self.client.set(self._nonce_key(nonce), reservation, nx=True, ex=max(1, math.ceil(ttl)))
+        return reservation if accepted else None
+
+    def release_nonce(self, nonce: str, reservation: str) -> None:
+        self.client.eval(
+            "if redis.call('GET', KEYS[1]) == ARGV[1] then return redis.call('DEL', KEYS[1]) end",
+            1, self._nonce_key(nonce), reservation,
         )
 
     def allow_request(self, bucket: str, now: float, window: float, limit: int) -> bool:

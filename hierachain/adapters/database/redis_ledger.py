@@ -186,8 +186,8 @@ class RedisLedgerAdapter(RedisStorageAdapter):
         ]
         return sorted(events, key=lambda event: event.get("timestamp", 0))
 
-    def get_event_by_id(self, event_id: str) -> dict[str, Any] | None:
-        for block in self.get_blocks_from_index(0):
+    def get_event_by_id(self, event_id: str, *, chain_name: str | None = None) -> dict[str, Any] | None:
+        for block in self.get_blocks_from_index(0, chain_name=chain_name):
             for event in block["events"]:
                 if event.get("event_id") == event_id:
                     return {

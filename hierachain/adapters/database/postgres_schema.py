@@ -111,6 +111,7 @@ def create_indexes(cursor: Any) -> None:
         "CREATE INDEX IF NOT EXISTS idx_events_entity_chain ON events (entity_id, chain_name)",
         "CREATE INDEX IF NOT EXISTS idx_events_block_hash ON events (block_hash)",
         "CREATE INDEX IF NOT EXISTS idx_events_event_id ON events (event_id)",
+        "CREATE INDEX IF NOT EXISTS idx_events_chain_event_id ON events (chain_name, event_id)",
         "CREATE INDEX IF NOT EXISTS idx_blocks_hash_val ON blocks (hash)",
         "CREATE INDEX IF NOT EXISTS idx_blocks_chain_idx ON blocks (chain_name, \"index\")",
         "CREATE INDEX IF NOT EXISTS idx_proofs_sub_chain ON proofs (sub_chain_name, block_index)",
