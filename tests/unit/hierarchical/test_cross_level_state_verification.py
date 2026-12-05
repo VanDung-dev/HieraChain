@@ -9,6 +9,7 @@ import pytest
 from hierachain.adapters.database.sqlite_adapter import SQLiteAdapter
 from hierachain.cluster.cross_level_sync import CrossLevelSyncManager
 from hierachain.config.settings import settings
+from hierachain.core.proof_contract import proof_acknowledgement_id
 from hierachain.domains.chains.domain_chain import DomainChain
 from hierachain.hierarchical.hierarchy_manager import validation as validation_module
 from hierachain.hierarchical.main_chain.base import MainChain
@@ -113,10 +114,12 @@ def test_reconnect_restores_stale_proof_schedule_and_does_not_report_pending(
     monkeypatch.setattr(
         validation_module, "get_block_verifier", lambda: _ValidBlockVerifier()
     )
-    tip = SimpleNamespace(index=4, hash="current-tip")
+    tip = SimpleNamespace(
+        index=4, hash="current-tip", to_event_list=lambda: [{"event": "created"}],
+    )
     child = SimpleNamespace(
         name="orders",
-        chain=[object()] * 5,
+        chain=[object(), object(), SimpleNamespace(hash="old-tip"), object(), tip],
         trusted_public_keys={},
         last_proof_submission=10_000.0,
         last_proof_block_index=0,
@@ -143,6 +146,7 @@ def test_reconnect_restores_stale_proof_schedule_and_does_not_report_pending(
     )
 
     assert _restore_proof_schedule(child, main)
+    assert child.last_proof_block_index == 2
     report = validation_module._validate_cross_chain_consistency(
         SimpleNamespace(main_chain=main, sub_chains={"orders": child})
     )
@@ -151,6 +155,28 @@ def test_reconnect_restores_stale_proof_schedule_and_does_not_report_pending(
     assert not report["proof_consistency"]["orders"]["pending"]
     assert not report["proof_consistency"]["orders"]["consistent"]
     assert not report["overall_consistent"]
+
+
+def test_proof_acknowledgement_keeps_business_events_covered() -> None:
+    anchor = SimpleNamespace(index=1, hash="anchor-hash")
+    acknowledgement = {
+        "event": "proof_submitted", "entity_id": "orders",
+        "event_id": proof_acknowledgement_id("orders", anchor.index, anchor.hash),
+        "details": {"block_index": anchor.index, "proof_hash": anchor.hash},
+    }
+    tip = SimpleNamespace(index=2, hash="acknowledgement-block", to_event_list=lambda: [acknowledgement])
+    child = SimpleNamespace(
+        name="orders", chain=[object(), anchor, tip], get_latest_block=lambda: tip,
+        should_submit_proof=lambda: True,
+    )
+    main = SimpleNamespace(latest_proofs={"orders": {"proof_hash": anchor.hash, "latest_block_index": anchor.index}})
+
+    report = validation_module._compute_proof_consistency(main, {"orders": child})["orders"]
+    assert report["consistent"] and not report["tip_anchored"] and not report["pending"]
+
+    acknowledgement["details"] = {"block_index": anchor.index, "proof_hash": "different-hash"}
+    report = validation_module._compute_proof_consistency(main, {"orders": child})["orders"]
+    assert not report["consistent"]
 
 
 @pytest.mark.parametrize("timestamp,block_index", [

@@ -85,7 +85,7 @@ def test_verify_cli_checks_persisted_event_signatures(tmp_path: Path, monkeypatc
     assert "Unsigned events: 0" in audit.output
 
     event["signature"] = os.urandom(64).hex()
-    bad_block = Block(index=0, events=[event], previous_hash="0", creator_id="validator-1")
+    bad_block = Block(index=1, events=[event], previous_hash=block.hash, creator_id="validator-1")
     bad_block.signature = signer.sign(BlockVerifier._get_signable_content(bad_block)).hex()
     bad_data = bad_block.to_dict()
     bad_data["chain_name"] = "cli-test"
@@ -101,4 +101,4 @@ def test_verify_cli_checks_persisted_event_signatures(tmp_path: Path, monkeypatc
         backend.close()
     audit = runner.invoke(verify_group, ["signatures", "--db", str(db_path)])
     assert audit.exit_code != 0
-    assert "Events: 0 Valid, 1 Invalid" in audit.output
+    assert "Events: 1 Valid, 1 Invalid" in audit.output

@@ -1,22 +1,34 @@
 """Queue cancellation and certification retention preserve durable outcomes."""
 
 import asyncio
+import json
+import os
+import subprocess
+import sys
 import threading
 import time
 from collections.abc import Iterator
 from pathlib import Path
 from queue import Queue
 from types import SimpleNamespace
+from typing import Any
+from unittest.mock import AsyncMock
 
 import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
+import hierachain.consensus.ordering.processor as processor_module
+from hierachain.api.ledger import events as events_module
 from hierachain.api.ledger.depds import get_hierarchy_manager
 from hierachain.api.ledger.events import router
+from hierachain.config.settings import settings
+from hierachain.consensus.ordering import idempotency
 from hierachain.consensus.ordering.certifier import EventCertifier
 from hierachain.consensus.ordering.service import OrderingService
 from hierachain.consensus.ordering.types import (
+    JOURNAL_ADMITTED_AT,
+    EventAdmission,
     EventStatus,
     OrderingBackpressureError,
     OrderingStatus,
@@ -27,6 +39,7 @@ from hierachain.domains.chains.domain_chain import DomainChain
 from hierachain.domains.chains.tx_manager import TransactionManager
 from hierachain.hierarchical.sub_chain.base import SubChain
 from hierachain.security.key_manager import KeyManager
+from hierachain.security.security_utils import KeyPair
 from hierachain.security.verify.api_key_verifier import APIKeyVerifier
 
 
@@ -49,9 +62,13 @@ def service(
     instance.shutdown()
 
 
+def _capacity_marker() -> PendingEvent:
+    return PendingEvent("test-capacity", {}, "p2", "org", time.time(), EventStatus.PENDING)
+
+
 def test_full_queue_rejects_before_journal_write(service: OrderingService) -> None:
     service.event_pool = Queue(maxsize=1)
-    service.event_pool.put(object())
+    service.event_pool.put(_capacity_marker())
     with pytest.raises(OrderingBackpressureError) as error:
         service.receive_event(
             {"entity_id": "item", "event": "created", "timestamp": time.time()},
@@ -63,35 +80,43 @@ def test_full_queue_rejects_before_journal_write(service: OrderingService) -> No
     assert service.journal.read_since()[0] == []
 
 
-def test_authenticated_http_backpressure_reports_unjournaled_event(
-    service: OrderingService,
+@pytest.mark.parametrize("explicit_id", [False, True])
+def test_authenticated_http_backpressure_and_retry_broadcast(
+    service: OrderingService, monkeypatch: pytest.MonkeyPatch, explicit_id: bool,
 ) -> None:
     keys = KeyManager()
-    key = keys.create_key(user_id="p2-user", permissions=["events"])
+    key = keys.create_key(user_id="p2-user", permissions=["events", "chains"])
     verifier = APIKeyVerifier(
         {"enabled": True, "key_location": "header", "key_name": "x-api-key"}
     )
     verifier.key_manager = keys
-    chain = SimpleNamespace(
-        add_event=lambda event: service.receive_event(event, "p2", "org")
-    )
+    chain = object.__new__(SubChain)
+    chain.name = "p2"
+    chain.lock = threading.RLock()
+    chain.pending_events = []
+    chain.ordering_service = service
+    broadcast = AsyncMock()
+    monkeypatch.setattr(events_module.ws_manager, "broadcast_event", broadcast)
     app = FastAPI()
     app.state.auth_verifier = verifier
     app.include_router(router)
     app.dependency_overrides[get_hierarchy_manager] = lambda: SimpleNamespace(
         get_sub_chain=lambda _: chain,
         can_access_chain=lambda name, user, permission: (
-            name == "p2" and user == "p2-user" and permission == "write"
+            name == "p2" and user == "p2-user" and permission in {"read", "write"}
         ),
     )
     service.event_pool = Queue(maxsize=1)
-    service.event_pool.put(object())
+    service.event_pool.put(_capacity_marker())
     body = {
         "entity_id": "item",
         "event_type": "created",
         "sender": "a" * 64,
         "details": {},
+        "timestamp": time.time(),
     }
+    if explicit_id:
+        body["event_id"] = "retry-event"
     with TestClient(app) as client:
         denied = client.post(
             "/chains/p2/events", json=body, headers={"x-api-key": "invalid"}
@@ -110,9 +135,73 @@ def test_authenticated_http_backpressure_reports_unjournaled_event(
             "/chains/p2/events", json=body, headers={"x-api-key": key}
         )
         assert accepted.status_code == 200, accepted.text
-        assert accepted.json()["event_id"] in service.pending_events
+        event_id = accepted.json()["event_id"]
+        assert event_id in service.pending_events
+        status_path = "/chains/p2/events/status"
+        assert client.get(status_path, params={"event_id": event_id}, headers={"x-api-key": key}).json()[
+            "status"
+        ] == "pending"
+        retry = client.post("/chains/p2/events", json=body, headers={"x-api-key": key})
+        assert retry.status_code == 200 and retry.json()["event_id"] == event_id
+        asyncio.run(service.processor.process_single_event(service.event_pool.get_nowait()))
+        service.event_pool.task_done()
+        asyncio.run(service.processor.block_manager.check_timeout_block_creation(force=True))
+        assert service.certifier.get_certification(event_id) is not None
+        assert service.get_event_status(event_id)["status"] == "ordered"
+        assert client.get(status_path, params={"event_id": event_id}, headers={"x-api-key": key}).json()[
+            "status"
+        ] == "ordered"
+        retry = client.post("/chains/p2/events", json=body, headers={"x-api-key": key})
+        assert retry.status_code == 200 and retry.json()["event_id"] == event_id
+        if explicit_id:
+            conflict = client.post(
+                "/chains/p2/events", json={**body, "entity_id": "other"}, headers={"x-api-key": key},
+            )
+            assert conflict.status_code == 409, conflict.text
+        assert service.event_pool.empty()
+        broadcast.assert_awaited_once()
     keys.key_cache.clear()
     keys.permission_cache.clear()
+
+
+def test_shutdown_during_block_spacing_reopens_and_recovers_pending_event(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.chdir(tmp_path)
+    service = OrderingService({
+        "db_url": f"sqlite:///{tmp_path / 'ordering.db'}", "chain_name": "p2",
+        "block_size": 1, "batch_size": 1, "batch_timeout": 0.1, "block_spacing": 30,
+    })
+    try:
+        assert service.wait_for_active()
+        event = {"entity_id": "first", "event": "created", "timestamp": time.time()}
+        service.receive_event(event, "p2", "org")
+        first = service.get_next_block(timeout=5)
+        assert first is not None
+
+        waiting = threading.Event()
+        wait = service.processor.block_manager._wait_for_block_spacing
+
+        async def observed_wait() -> None:
+            waiting.set()
+            await wait()
+
+        monkeypatch.setattr(service.processor.block_manager, "_wait_for_block_spacing", observed_wait)
+        event_id = service.receive_event({**event, "entity_id": "second"}, "p2", "org")
+        assert waiting.wait(5)
+        adapter = service.storage_handler.storage
+        service.shutdown()
+        assert service.status == OrderingStatus.SHUTDOWN
+
+        service.config["block_spacing"] = 0
+        service.start()
+        assert service.wait_for_active()
+        assert service.storage_handler.storage is not adapter
+        second = service.get_next_block(timeout=5)
+        assert second is not None and second.previous_hash == first.hash
+        assert [event["event_id"] for event in second.to_event_list()] == [event_id]
+    finally:
+        service.shutdown()
 
 
 def test_shutdown_wakes_a_producer_waiting_for_capacity(
@@ -121,7 +210,7 @@ def test_shutdown_wakes_a_producer_waiting_for_capacity(
 ) -> None:
     service.enqueue_timeout = 10
     service.event_pool = Queue(maxsize=1)
-    service.event_pool.put(object())
+    service.event_pool.put(_capacity_marker())
     waiting = threading.Event()
     wait = service.event_pool.not_full.wait
     errors: list[Exception] = []
@@ -162,7 +251,7 @@ def test_durable_reconcile_retries_same_id_without_another_append(
     }
     assert service.journal.log_event(row)
     service.event_pool = Queue(maxsize=1)
-    service.event_pool.put(object())
+    service.event_pool.put(_capacity_marker())
     with pytest.raises(OrderingBackpressureError) as error:
         service.reconcile_journal_event(row)
     assert error.value.journaled is True
@@ -226,13 +315,16 @@ def test_subchain_snapshots_nested_event_before_ordering_and_local_retention() -
     chain.lock = threading.RLock()
     received: list[dict] = []
 
-    def receive_event(event_data, channel_id, submitter_org):
+    def receive_event_result(event_data: dict[str, Any], channel_id: str, submitter_org: str) -> EventAdmission:
         assert channel_id == "p2"
         assert submitter_org == "p2"
         received.append(event_data)
-        return "subchain-stable-id"
+        return EventAdmission("subchain-stable-id", True)
 
-    chain.ordering_service = SimpleNamespace(receive_event=receive_event)
+    chain.ordering_service = SimpleNamespace(
+        receive_event_result=receive_event_result,
+        is_event_in_flight=lambda _event_id: True,
+    )
     caller_event = {
         "event_id": "subchain-stable-id",
         "entity_id": "item",
@@ -289,7 +381,7 @@ def test_stable_id_conflicting_durable_content_is_rejected(
     monkeypatch.setattr(
         service.storage_handler.storage,
         "get_event_by_id",
-        lambda _event_id: {
+        lambda _event_id, **_scope: {
             "event_id": "durable-stable-id",
             "chain_name": "p2",
             "data": {
@@ -411,6 +503,263 @@ def test_evicted_certification_uses_persisted_event_status(
     assert service.get_event_status("missing") is None
 
 
+def test_restart_preserves_durable_rejections_and_recovers_pending_events(service: OrderingService) -> None:
+    signer = KeyPair.generate()
+    stale_event = {
+        "event_id": "stale-event", "entity_id": "item", "event": "created", "timestamp": time.time() - 301,
+    }
+    invalid_signature = {
+        "event_id": "invalid-signature", "entity_id": "item", "event": "created", "timestamp": time.time(),
+        "sender": signer.public_key, "signature": signer.sign(b"different content"), "details": {"payload": "expected"},
+    }
+    for event in (stale_event, invalid_signature):
+        service.receive_event(event, "p2", "org")
+    asyncio.run(service.processor.process_batch([service.event_pool.get_nowait() for _ in range(2)]))
+    service.receive_event({**stale_event, "event_id": "durable-pending", "timestamp": time.time()}, "p2", "org")
+    service.shutdown()
+
+    restarted = OrderingService(dict(service.config))
+    try:
+        asyncio.run(restarted.processor._initialize_service())
+        assert restarted.status is OrderingStatus.ACTIVE
+        for event in (stale_event, invalid_signature):
+            event_id = event["event_id"]
+            assert isinstance(event_id, str)
+            assert restarted.get_event_status(event_id)["status"] == "rejected"
+            assert restarted.storage_handler.storage.get_event_by_id(event_id) is None
+            assert restarted.receive_event(event, "p2", "org") == event_id
+            with pytest.raises(ValueError, match="already bound"):
+                restarted.receive_event({**event, "entity_id": "another-item"}, "p2", "org")
+            with pytest.raises(ValueError, match="already rejected"):
+                restarted.reconcile_journal_event({**event, "channel_id": "p2"})
+        assert restarted.event_pool.empty()
+        assert restarted.storage_handler.storage.get_event_by_id("durable-pending") is not None
+    finally:
+        restarted.shutdown()
+
+
+def test_acknowledged_event_recovers_once_after_process_exit(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.chdir(tmp_path)
+    config = {"db_url": "sqlite:///ordering.db", "chain_name": "p2", "storage_dir": "p2-journal"}
+    event = {"event_id": "before-exit", "entity_id": "item", "event": "created", "timestamp": time.time()}
+    result = subprocess.run(
+        [sys.executable, "-c", """
+import json
+import os
+import sys
+
+from hierachain.consensus.ordering.service import OrderingService
+from hierachain.consensus.ordering.types import OrderingStatus
+
+OrderingService._start_processing_thread = lambda self: None
+service = OrderingService(json.loads(sys.argv[1]))
+service.status = OrderingStatus.ACTIVE
+admission = service.receive_event_result(json.loads(sys.argv[2]), "p2", "org")
+assert admission.newly_journaled
+assert service.storage_handler.storage.get_event_by_id(admission.event_id) is None
+os._exit(0)
+""", json.dumps(config), json.dumps(event)],
+        cwd=tmp_path,
+        env={
+            **os.environ,
+            "PYTHONPATH": str(Path(__file__).resolve().parents[3]),
+            "HRC_VALIDATOR_IDENTITY": settings.VALIDATOR_IDENTITY_PATH,
+            "HRC_BLOCK_TRUSTED_KEYS_FILE": settings.BLOCK_TRUSTED_KEYS_FILE,
+        },
+        capture_output=True,
+        text=True,
+        timeout=20,
+        check=False,
+    )
+    assert result.returncode == 0, result.stderr
+
+    monkeypatch.setattr(OrderingService, "_start_processing_thread", lambda self: None)
+    for _ in range(2):
+        restarted = OrderingService(config.copy())
+        try:
+            asyncio.run(restarted.processor._initialize_service())
+            assert restarted.get_event_status(event["event_id"])["status"] == "ordered"
+            stored = [
+                record
+                for block in restarted.storage_handler.get_blocks_from_db(0)
+                for record in block.to_event_list()
+                if record.get("event_id") == event["event_id"]
+            ]
+            assert len(stored) == 1
+        finally:
+            restarted.shutdown()
+
+
+def test_rejection_write_failure_keeps_event_unresolved(
+    service: OrderingService, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    event_id = service.receive_event(
+        {"event_id": "stale-event", "entity_id": "item", "event": "created", "timestamp": time.time() - 301},
+        "p2", "org",
+    )
+    monkeypatch.setattr(service.rejections.journal, "log_event", lambda _event: False)
+
+    with pytest.raises(RuntimeError, match="Could not persist rejection"):
+        asyncio.run(service.processor.process_single_event(service.event_pool.get_nowait()))
+
+    assert service.status is OrderingStatus.MAINTENANCE
+    assert service.get_event_status(event_id)["status"] == "processing"
+    assert service.metrics.get_stats()["events_rejected"] == 0
+    assert not service.rejections.contains(event_id)
+    service.event_pool.task_done()
+    service.processor._discard_volatile_events()
+    assert service.get_event_status(event_id, require_durable_rejection=True) is None
+
+
+def test_watchdog_rebuilds_from_journal_and_discards_live_queue_and_batch(service: OrderingService) -> None:
+    first = {"event_id": "first", "entity_id": "item", "event": "created", "timestamp": time.time()}
+    second = {**first, "event_id": "second"}
+    service.receive_event(first, "p2", "org")
+    service.receive_event(second, "p2", "org")
+    batch: list[PendingEvent] = []
+    service.processor.batch_size = 1
+    service.processor._drain_event_pool(batch)
+    asyncio.run(service.processor.process_single_event(batch[0]))
+    assert service.block_builder.current_batch_ids == {"first"}
+    assert service.event_pool.qsize() == 1
+    service.status = OrderingStatus.MAINTENANCE
+
+    replacement = processor_module.OrderingProcessor(service)
+    asyncio.run(replacement._initialize_service())
+
+    assert service.status is OrderingStatus.ACTIVE
+    assert service.event_pool.empty()
+    assert service.event_pool.unfinished_tasks == 0
+    assert not service.pending_events
+    assert not service.storage_handler.processed_events
+    assert service.storage_handler.get_blocks_from_db(0)[0].to_event_list() == [first, second]
+
+
+def test_watchdog_retries_identical_block_after_losing_save_confirmation(
+    service: OrderingService, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    event = {"entity_id": "item", "event": "created", "timestamp": time.time()}
+    event_id = service.receive_event(event, "p2", "org")
+    adapter = service.storage_handler.storage
+    real_save = adapter.save_block
+    attempts: list[dict[str, Any]] = []
+
+    def lose_confirmation(block: dict[str, Any]) -> bool:
+        attempts.append(block)
+        if len(attempts) == 2:
+            raise OSError("Storage temporarily unavailable")
+        assert real_save(block)
+        return len(attempts) != 1
+
+    monkeypatch.setattr(adapter, "save_block", lose_confirmation)
+    asyncio.run(service.processor.process_single_event(service.event_pool.get_nowait()))
+    service.event_pool.task_done()
+    with pytest.raises(RuntimeError, match="Storage adapter rejected block"):
+        asyncio.run(service.processor.block_manager.check_timeout_block_creation(force=True))
+
+    assert service.blocks_created == 0
+    assert service.get_next_block() is None
+    with pytest.raises(OSError, match="temporarily unavailable"):
+        asyncio.run(processor_module.OrderingProcessor(service)._initialize_service())
+    assert service.status is OrderingStatus.MAINTENANCE
+
+    asyncio.run(processor_module.OrderingProcessor(service)._initialize_service())
+    published = service.get_next_block()
+    assert published is not None and published.hash == attempts[0]["hash"]
+    assert published.to_event_list() == [{**event, "event_id": event_id}]
+    assert attempts[0] == attempts[1] == attempts[2]
+    assert service.get_next_block() is None
+    assert service.status is OrderingStatus.ACTIVE
+    assert service.blocks_created == 1
+    assert len(service.storage_handler.get_blocks_from_db(0)) == 1
+
+
+@pytest.mark.parametrize("commit_during_retry", [False, True])
+def test_generated_event_id_is_deduplicated_across_commit(
+    service: OrderingService, monkeypatch: pytest.MonkeyPatch, commit_during_retry: bool,
+) -> None:
+    event = {"entity_id": "item", "event": "created", "timestamp": time.time()}
+
+    def commit() -> None:
+        asyncio.run(service.processor.process_single_event(service.event_pool.get_nowait()))
+        service.event_pool.task_done()
+        asyncio.run(service.processor.block_manager.check_timeout_block_creation(force=True))
+
+    if commit_during_retry:
+        find = idempotency.is_stored_duplicate
+
+        def lookup_before_first_submission_finishes(
+            orderer: OrderingService, event_id: str, channel_id: str, payload: dict[str, Any],
+        ) -> bool:
+            result = find(orderer, event_id, channel_id, payload)
+            with monkeypatch.context() as patch:
+                patch.setattr(idempotency, "is_stored_duplicate", find)
+                assert service.receive_event(event, "p2", "org") == event_id
+            commit()
+            return result
+
+        monkeypatch.setattr(idempotency, "is_stored_duplicate", lookup_before_first_submission_finishes)
+        event_id = service.receive_event(event, "p2", "org")
+    else:
+        event_id = service.receive_event(event, "p2", "org")
+        commit()
+        assert service.receive_event(event, "p2", "org") == event_id
+
+    assert service.event_pool.empty()
+    assert [row["event_id"] for row in service.journal.read_since()[0] if "event_id" in row] == [event_id]
+    assert service.storage_handler.get_blocks_from_db(0)[0].to_event_list() == [{**event, "event_id": event_id}]
+
+
+def test_recovery_uses_original_admission_time_without_a_prior_decision(service: OrderingService) -> None:
+    admitted = time.time() - 1000
+    good = {"event_id": "old-good", "entity_id": "item", "event": "created", "timestamp": admitted}
+    bad = {**good, "event_id": "old-bad", "timestamp": admitted - 301}
+    for event in (bad, good):
+        assert service.journal.log_event({**event, "channel_id": "p2", JOURNAL_ADMITTED_AT: admitted})
+
+    asyncio.run(service.processor._initialize_service())
+
+    assert service.status is OrderingStatus.ACTIVE
+    assert service.rejections.contains("old-bad", "p2")
+    assert service.storage_handler.get_blocks_from_db(0)[0].to_event_list() == [good]
+
+
+def test_replay_validation_dependency_failure_leaves_event_unresolved(service: OrderingService) -> None:
+    service.receive_event({
+        "event_id": "dependency-failure", "entity_id": "item", "event": "created", "timestamp": time.time(),
+    }, "p2", "org")
+
+    def unavailable(_event: dict[str, Any]) -> bool:
+        raise OSError("Dependency unavailable")
+
+    service.add_validation_rule(unavailable)
+    with pytest.raises(RuntimeError, match="Journal recovery failed for event dependency-failure"):
+        asyncio.run(service.processor._initialize_service())
+    assert service.status is OrderingStatus.MAINTENANCE
+    assert not service.rejections.contains("dependency-failure")
+
+
+def test_batch_verifier_failure_does_not_record_a_terminal_rejection(
+    service: OrderingService, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    signer = KeyPair.generate()
+    event_id = service.receive_event({
+        "entity_id": "item", "event": "created", "timestamp": time.time(),
+        "sender": signer.public_key, "signature": signer.sign(b"expected"), "details": {"payload": "expected"},
+    }, "p2", "org")
+
+    def unavailable(_verification_items: list[dict]) -> list[bool]:
+        raise OSError("Batch verifier unavailable")
+
+    monkeypatch.setattr(processor_module, "verify_batch_signatures", unavailable)
+    asyncio.run(service.processor.process_batch([service.event_pool.get_nowait()]))
+
+    assert service.get_event_status(event_id)["status"] == "certified"
+    assert not service.rejections.contains(event_id)
+
+
 def test_participant_tail_reads_new_markers_and_keeps_pending_on_missing_write(
     service: OrderingService,
     monkeypatch: pytest.MonkeyPatch,
@@ -451,7 +800,8 @@ def test_participant_tail_reads_new_markers_and_keeps_pending_on_missing_write(
     for index in range(3):
         tx_id = f"participant-{index}"
         chain._tx_manager.store_pending(tx_id, payload, is_source=True)
-        assert chain.commit_transaction(tx_id)
+        assert not chain.commit_transaction(tx_id)
+        assert tx_id in chain.pending_transactions
     assert max(counts) == 2
     assert sum(counts) == 6
     assert len(service.pending_events) == 6

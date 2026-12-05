@@ -1,16 +1,21 @@
 """Focused regression coverage for durable cross-chain 2PC recovery."""
 
+import copy
 import threading
+from pathlib import Path
 from queue import Queue
 from types import SimpleNamespace
+from typing import Never
+
+import pytest
 
 from hierachain.config.settings import settings
 from hierachain.consensus.ordering.service import OrderingService
-from hierachain.consensus.ordering.types import OrderingStatus
+from hierachain.consensus.ordering.types import JOURNAL_ADMITTED_AT, OrderingStatus
 from hierachain.domains.chains.domain_chain import DomainChain
 from hierachain.domains.chains.tx_manager import TransactionManager
 from hierachain.hierarchical.transaction_manager import CrossChainTransactionManager
-from hierachain.hierarchical.types import TransactionState
+from hierachain.hierarchical.types import CrossChainTransaction, TransactionState
 
 
 class _MemoryJournal:
@@ -23,7 +28,7 @@ class _MemoryJournal:
         phase = record["phase"]
         if phase in self.fail_before:
             return False
-        self.records.append(dict(record))
+        self.records.append(copy.deepcopy(record))
         return phase not in self.fail_after
 
     def replay(self):
@@ -35,11 +40,11 @@ class _MemoryJournal:
 
 class _Participant:
     def __init__(self, name: str, journal: _MemoryJournal) -> None:
-        self.name = name
-        self.journal = journal
+        self.name: str = name
+        self.journal: _MemoryJournal = journal
         self.prepared: set[str] = set()
         self.committed: set[str] = set()
-        self.prepare_result = True
+        self.prepare_result: bool = True
         self.commit_results: list[bool] = []
         self.rollback_results: list[bool] = []
         self.commit_calls: list[str] = []
@@ -102,6 +107,32 @@ def test_commit_decision_is_durable_before_any_participant_commit() -> None:
     assert source.commit_calls == [tx_id]
     assert destination.commit_calls == [tx_id]
     assert manager.get_transaction(tx_id).state is TransactionState.COMMITTED
+
+
+def test_pending_commit_recovers_without_chain_registration() -> None:
+    reconciled = threading.Event()
+
+    class ObservedJournal(_MemoryJournal):
+        def log_event(self, record: dict) -> bool:
+            saved = super().log_event(record)
+            if saved and record["phase"] == "committed":
+                reconciled.set()
+            return saved
+
+    journal = ObservedJournal()
+    source = _Participant("source", journal)
+    destination = _Participant("destination", journal)
+    destination.commit_results = [False, True]
+    manager = _manager(journal, source, destination)
+    manager.enable_recovery()
+    try:
+        tx_id = manager.initiate_transaction("source", "destination", _payload())
+        assert manager.get_transaction(tx_id).state is TransactionState.IN_DOUBT
+        assert reconciled.wait(5)
+        assert manager.get_transaction(tx_id).state is TransactionState.COMMITTED
+        assert tx_id in source.committed and tx_id in destination.committed
+    finally:
+        manager.close()
 
 
 def test_retry_pending_skips_transaction_owned_by_initial_prepare() -> None:
@@ -190,6 +221,80 @@ def test_terminal_state_waits_for_durable_readback() -> None:
     journal.fail_before.clear()
     manager.retry_pending()
     assert manager.get_transaction(tx_id).state is TransactionState.COMMITTED
+    assert journal.records[-1]["blocks_confirmed"] is True
+
+
+def test_retry_uses_the_frozen_commit_payload() -> None:
+    journal = _MemoryJournal()
+    source = _Participant("source", journal)
+    destination = _Participant("destination", journal)
+    recovered_inputs: list[dict] = []
+    recover = destination.recover_committed_transaction
+
+    def observe_recovery(tx_id: str, payload: dict, is_source: bool) -> bool:
+        recovered_inputs.append(copy.deepcopy(payload))
+        return recover(tx_id, payload, is_source)
+
+    destination.recover_committed_transaction = observe_recovery
+    destination.commit_results = [False, True]
+    manager = _manager(journal, source, destination)
+    payload = {**_payload(), "details": {"quantity": 3}}
+    original = copy.deepcopy(payload)
+    tx_id = manager.initiate_transaction("source", "destination", payload)
+
+    payload["details"]["quantity"] = 900
+    manager.get_transaction(tx_id).payload["details"]["quantity"] = 1000
+    manager.retry_pending()
+
+    assert recovered_inputs == [original]
+    assert manager.get_transaction(tx_id).state is TransactionState.COMMITTED
+    assert journal.records[-1]["payload"] == original
+
+
+def test_rollback_is_published_only_after_terminal_readback() -> None:
+    journal = _MemoryJournal()
+    source = _Participant("source", journal)
+    destination = _Participant("destination", journal)
+    destination.prepare_result = False
+    manager = _manager(journal, source, destination)
+    log = journal.log_event
+    observations: list[TransactionState] = []
+
+    def fail_first_terminal_write(record: dict) -> bool:
+        if record["phase"] == "rolled_back":
+            observations.append(manager.get_transaction(record["tx_id"]).state)
+            if len(observations) == 1:
+                return False
+        return log(record)
+
+    journal.log_event = fail_first_terminal_write
+    tx_id = manager.initiate_transaction("source", "destination", _payload())
+    assert observations == [TransactionState.IN_DOUBT]
+    assert manager.get_transaction(tx_id).state is TransactionState.IN_DOUBT
+
+    manager.retry_pending()
+    assert observations == [TransactionState.IN_DOUBT, TransactionState.IN_DOUBT]
+    assert journal.records[-1]["phase"] == "rolled_back"
+    assert manager.get_transaction(tx_id).state is TransactionState.ROLLED_BACK
+
+
+def test_legacy_committed_record_is_rechecked_after_restart() -> None:
+    journal = _MemoryJournal()
+    source = _Participant("source", journal)
+    destination = _Participant("destination", journal)
+    manager = _manager(journal, source, destination)
+    tx_id = manager.initiate_transaction("source", "destination", _payload())
+    del journal.records[-1]["blocks_confirmed"]
+    destination.commit_results = [False]
+    recovered = _manager(journal, source, destination)
+
+    assert recovered.get_transaction(tx_id).state is TransactionState.IN_DOUBT
+    recovered.retry_pending()
+    assert recovered.get_transaction(tx_id).state is TransactionState.IN_DOUBT
+
+    recovered.retry_pending()
+    assert recovered.get_transaction(tx_id).state is TransactionState.COMMITTED
+    assert journal.records[-1]["blocks_confirmed"] is True
 
 
 def test_prepare_failure_requires_both_rollback_acknowledgments() -> None:
@@ -369,10 +474,11 @@ def test_durable_commit_recovery_finishes_start_only_marker_without_validation()
     chain.ordering_service = SimpleNamespace(
         journal=event_journal,
         reconcile_journal_event=lambda event: event["event_id"],
+        is_journal_event_ordered=lambda _event: True,
     )
     chain._transaction_event_markers = None
 
-    def reject_validation(*_args, **_kwargs):
+    def reject_validation(*_args: object, **_kwargs: object) -> Never:
         raise AssertionError("durable COMMIT recovery must not rerun business validation")
 
     chain.start_domain_operation = reject_validation
@@ -433,8 +539,11 @@ def test_ambiguous_event_append_is_reconciled_once_without_duplicate_journal_row
     service.event_pool = Queue()
     service.journal = journal
     service.storage_handler = SimpleNamespace(
-        storage=SimpleNamespace(get_event_by_id=lambda _event_id: None),
+        storage=SimpleNamespace(get_event_by_id=lambda _event_id, **_scope: None),
         processed_events={},
+        last_block=None,
+        chain_name="test-chain",
+        may_have_ordered_event=lambda _event_id: True,
     )
     service.block_builder = SimpleNamespace(current_batch_ids=set())
 
@@ -471,7 +580,7 @@ def test_ambiguous_event_append_is_reconciled_once_without_duplicate_journal_row
     assert service.event_pool.empty()
     assert chain._transaction_event_markers is None
 
-    assert chain.commit_transaction(tx_id) is True
+    assert chain.commit_transaction(tx_id) is False
     start_record = next(
         record
         for record in journal.records
@@ -486,13 +595,14 @@ def test_ambiguous_event_append_is_reconciled_once_without_duplicate_journal_row
     queued_start, queued_complete = queued
     assert queued_start.event_id == start_record["event_id"]
     assert queued_start.channel_id == start_record["channel_id"]
+    assert queued_start.admitted_at == start_record[JOURNAL_ADMITTED_AT]
     assert queued_start.event_data == {
-        key: value for key, value in start_record.items() if key != "channel_id"
+        key: value for key, value in start_record.items() if key not in {"channel_id", JOURNAL_ADMITTED_AT}
     }
     assert queued_complete.event_data["transaction_step"] == "complete"
 
     assert service.reconcile_journal_event(start_record) == start_record["event_id"]
-    assert chain.commit_transaction(tx_id) is True
+    assert chain.commit_transaction(tx_id) is False
     assert service.event_pool.qsize() == 2
     assert sum(
         record.get("transaction_step") == "start" for record in journal.records
@@ -505,7 +615,7 @@ def test_ambiguous_event_append_is_reconciled_once_without_duplicate_journal_row
     }
     journal.records.append(stored_record)
     service.storage_handler.storage.get_event_by_id = (
-        lambda event_id: {
+        lambda event_id, **_scope: {
             "event_id": event_id,
             "chain_name": "test-chain",
             "data": stored_record,
@@ -515,10 +625,11 @@ def test_ambiguous_event_append_is_reconciled_once_without_duplicate_journal_row
     )
     assert service.reconcile_journal_event(stored_record) == "evt-already-stored"
     assert service.event_pool.qsize() == 2
+    assert service.is_journal_event_ordered(stored_record)
 
 
 def test_transaction_event_markers_round_trip_as_top_level_journal_fields(
-    tmp_path, monkeypatch
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     from hierachain.error_mitigation.journal import TransactionJournal
 
@@ -539,7 +650,7 @@ def test_transaction_event_markers_round_trip_as_top_level_journal_fields(
     assert replayed[0]["transaction_step"] == "start"
 
 
-def test_participant_keeps_prepared_payload_until_event_acceptance() -> None:
+def test_participant_keeps_prepared_payload_until_both_events_are_ordered() -> None:
     tx_id = "tx-2"
     chain = DomainChain.__new__(DomainChain)
     chain._tx_manager = TransactionManager()
@@ -547,28 +658,35 @@ def test_participant_keeps_prepared_payload_until_event_acceptance() -> None:
     chain._transaction_event_markers = {}
     chain.name = "source"
     event_journal = _EventJournal()
+    ordered: set[str] = set()
     chain.ordering_service = SimpleNamespace(
         journal=event_journal,
         reconcile_journal_event=lambda event: event["event_id"],
+        is_journal_event_ordered=lambda event: event["event_id"] in ordered,
     )
     chain._tx_manager.store_pending(tx_id, _payload(), is_source=True)
-    results = iter((False, True))
 
     def execute(_tx_id: str, _pending: dict) -> bool:
-        success = next(results)
-        if success:
-            event_journal.records.extend({
-                "event_id": f"evt-{step}",
-                "channel_id": chain.name,
-                "transaction_id": tx_id,
-                "transaction_step": step,
-            } for step in ("start", "complete"))
-        return success
+        if not event_journal.records:
+            event_journal.records.extend(
+                {
+                    "event_id": f"evt-{step}",
+                    "channel_id": chain.name,
+                    "transaction_id": tx_id,
+                    "transaction_step": step,
+                }
+                for step in ("start", "complete")
+            )
+        return True
 
     chain._execute_commit = execute
 
     assert chain.commit_transaction(tx_id) is False
     assert tx_id in chain.pending_transactions
+    ordered.add("evt-start")
+    assert chain.commit_transaction(tx_id) is False
+    assert tx_id in chain.pending_transactions
+    ordered.add("evt-complete")
     assert chain.commit_transaction(tx_id) is True
     assert tx_id not in chain.pending_transactions
     assert chain.commit_transaction(tx_id) is True
@@ -604,6 +722,7 @@ def test_restart_finishes_prepared_decision_without_duplicate_events() -> None:
         chain.ordering_service = SimpleNamespace(
             journal=event_journal,
             reconcile_journal_event=lambda event: event["event_id"],
+            is_journal_event_ordered=lambda _event: True,
         )
         fail_next_complete = [fail_complete]
 
@@ -675,7 +794,7 @@ def test_restart_finishes_prepared_decision_without_duplicate_events() -> None:
 
 
 def test_real_hierarchy_restart_recovers_entity_state_and_committed_transaction(
-    tmp_path, monkeypatch
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     from hierachain.adapters.database.sqlite_adapter import SQLiteAdapter
     from hierachain.hierarchical.hierarchy_manager.base import HierarchyManager
@@ -686,12 +805,6 @@ def test_real_hierarchy_restart_recovers_entity_state_and_committed_transaction(
         settings, "DATABASE_URL", f"sqlite:///{tmp_path / 'metadata.db'}"
     )
     monkeypatch.setattr(settings, "CROSS_LEVEL_SYNC_ENABLED", False)
-
-    def close_manager(manager: HierarchyManager) -> None:
-        for chain in manager.get_all_sub_chains().values():
-            chain.shutdown()
-        manager.transaction_manager.journal.close()
-        manager.storage.close()
 
     manager = HierarchyManager()
     try:
@@ -727,8 +840,19 @@ def test_real_hierarchy_restart_recovers_entity_state_and_committed_transaction(
             if event.get("transaction_id") == tx_id
         ] == []
     finally:
-        close_manager(manager)
+        manager.close()
 
+    committed = threading.Event()
+    set_state = CrossChainTransactionManager._set_state
+
+    def observe_state(
+        self: CrossChainTransactionManager, transaction: CrossChainTransaction, state: TransactionState,
+    ) -> None:
+        set_state(self, transaction, state)
+        if transaction.transaction_id == tx_id and state is TransactionState.COMMITTED:
+            committed.set()
+
+    monkeypatch.setattr(CrossChainTransactionManager, "_set_state", observe_state)
     recovered = HierarchyManager()
     try:
         source = recovered.get_sub_chain("source")
@@ -740,6 +864,7 @@ def test_real_hierarchy_restart_recovers_entity_state_and_committed_transaction(
         assert source.get_entity_info("asset-1")["current_operation"] == "inspection"
         assert not source.start_domain_operation("asset-1", "approval")
         assert source.complete_domain_operation("asset-1", "inspection")
+        assert committed.wait(timeout=8)
         assert (
             recovered.transaction_manager.get_transaction(tx_id).state
             is TransactionState.COMMITTED
@@ -758,117 +883,66 @@ def test_real_hierarchy_restart_recovers_entity_state_and_committed_transaction(
             if event.get("transaction_id") == tx_id
         ] == ["start", "complete"]
     finally:
-        close_manager(recovered)
+        recovered.close()
 
 
+@pytest.mark.parametrize("failure", [False, True])
 def test_domain_chain_can_replace_generic_restored_placeholder(
-    monkeypatch,
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, failure: bool,
 ) -> None:
-    from hierachain.hierarchical.hierarchy_manager import base as hierarchy_module
+    from hierachain.hierarchical.hierarchy_manager import HierarchyManager
+    from hierachain.hierarchical.sub_chain import SubChain
 
-    calls: list[str] = []
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setenv("HRC_STORAGE_BACKEND", "sqlite")
+    monkeypatch.setattr(settings, "DATABASE_URL", f"sqlite:///{tmp_path / 'metadata.db'}")
+    monkeypatch.setattr(settings, "CROSS_LEVEL_SYNC_ENABLED", False)
+    manager = HierarchyManager()
+    try:
+        chain = SubChain("payments", "finance", node_identity=manager.node_identity)
+        manager.add_sub_chain("payments", chain)
+        committed_id = chain.add_event({"entity_id": "payment", "event": "created"})
+        chain.flush_pending_and_finalize()
+        before = [block.hash for block in chain.chain]
+        assert len(before) >= 2
+    finally:
+        manager.close()
 
-    class _Storage:
-        def __init__(self) -> None:
-            self.stored_names: list[str] = []
+    manager = HierarchyManager()
+    try:
+        placeholder = manager.get_sub_chain("payments")
+        assert type(placeholder) is SubChain
+        pending_id = placeholder.add_event({"entity_id": "payment", "event": "reviewed"})
+        if failure:
+            with monkeypatch.context() as patch:
+                patch.setattr(manager.storage, "store_chain", lambda _chain: False)
+                with pytest.raises(RuntimeError, match="Failed to persist DomainChain"):
+                    manager.create_sub_chain("payments", "finance")
+            assert manager.get_sub_chain("payments") is placeholder
+            assert placeholder.ordering_service.status is OrderingStatus.ACTIVE
+        else:
+            assert manager.create_sub_chain("payments", "finance")
+            assert isinstance(manager.get_sub_chain("payments"), DomainChain)
+            assert placeholder.ordering_service.status is OrderingStatus.SHUTDOWN
+        current = manager.get_sub_chain("payments")
+        assert current.pending_events == []
+        assert [block.hash for block in current.chain][:len(before)] == before
+        events = [event.get("event_id") for block in current.chain for event in block.to_event_list()]
+        assert [event_id for event_id in events if event_id in {committed_id, pending_id}] == [
+            committed_id, pending_id,
+        ]
+    finally:
+        manager.close()
 
-        def store_chain(self, _chain) -> bool:
-            self.stored_names.append(_chain.name)
-            return True
-
-        def list_chains(self) -> list[dict[str, str]]:
-            return [{"name": "payments", "domain_type": "finance"}]
-
-        def load_chain(self, name: str) -> dict:
-            return {"name": name, "chain": []}
-
-        def close(self) -> None:
-            pass
-
-    class _TransactionManager:
-        def __init__(self, manager) -> None:
-            self.manager = manager
-            self.journal = _MemoryJournal()
-
-        def retry_pending(self) -> None:
-            calls.append(f"retry:{','.join(self.manager.sub_chains)}")
-
-        def get_transaction(self, _tx_id: str):
-            return None
-
-        def requires_2pc_participant(self, _chain_name: str) -> bool:
-            return False
-
-    class _MainChain:
-        def __init__(self, name: str, node_identity=None) -> None:
-            self.name = name
-            self.node_identity = node_identity
-            self.registered_sub_chains = set()
-            self.pending_events = []
-
-    class _Placeholder:
-        def __init__(self, name: str, domain_type: str, **_kwargs) -> None:
-            self.name = name
-            self.domain_type = domain_type
-
-        def connect_to_main_chain(self, _main_chain) -> bool:
-            calls.append("placeholder-connect")
-            return True
-
-        def shutdown(self) -> None:
-            calls.append("placeholder-shutdown")
-
-    class _DomainParticipant(_Placeholder):
-        def __init__(self, name: str, domain_type: str, **_kwargs) -> None:
-            super().__init__(name, domain_type)
-
-        def prepare_transaction(self, *_args, **_kwargs) -> bool:
-            return True
-
-        def commit_transaction(self, *_args, **_kwargs) -> bool:
-            return True
-
-        def rollback_transaction(self, *_args, **_kwargs) -> bool:
-            return True
-
-        def connect_to_main_chain(self, _main_chain) -> bool:
-            calls.append("domain-connect")
-            return True
-
-        def shutdown(self) -> None:
-            calls.append("domain-shutdown")
-
-    monkeypatch.setattr(hierarchy_module, "MainChain", _MainChain)
-    monkeypatch.setattr(
-        "hierachain.hierarchical.hierarchy_manager.transaction_ops.CrossChainTransactionManager",
-        lambda manager: _TransactionManager(manager),
-    )
-    monkeypatch.setattr(hierarchy_module.HierarchyManager, "_create_storage", staticmethod(lambda: _Storage()))
-    monkeypatch.setattr("hierachain.hierarchical.sub_chain.SubChain", _Placeholder)
-    monkeypatch.setattr("hierachain.domains.chains.domain_chain.DomainChain", _DomainParticipant)
-
-    manager = hierarchy_module.HierarchyManager()
-    placeholder = manager.get_sub_chain("payments")
-    storage = manager.storage
-    calls.clear()
-
-    assert manager.create_sub_chain("payments", "finance") is True
-    assert manager.get_sub_chain("payments") is not placeholder
-    assert calls == ["domain-connect", "placeholder-shutdown", "retry:payments"]
-    assert "payments" not in storage.stored_names
-
-    coordinator_journal = _MemoryJournal()
-    manager.transaction_manager = CrossChainTransactionManager(
-        manager, journal=coordinator_journal
-    )
-    assert manager.create_sub_chain("logistics", "finance") is True
-    tx_id = manager.initiate_cross_chain_transaction(
-        "payments", "logistics", _payload()
-    )
-    assert manager.transaction_manager.get_transaction(tx_id).state is TransactionState.COMMITTED
+    manager = HierarchyManager()
+    try:
+        expected = SubChain if failure else DomainChain
+        assert type(manager.get_sub_chain("payments")) is expected
+    finally:
+        manager.close()
 
 
-def test_restore_uses_domain_chains_only_for_unresolved_participants(monkeypatch) -> None:
+def test_restore_uses_domain_chains_only_for_unresolved_participants(monkeypatch: pytest.MonkeyPatch) -> None:
     from hierachain.hierarchical.hierarchy_manager import base as hierarchy_module
 
     class _Storage:
@@ -898,20 +972,26 @@ def test_restore_uses_domain_chains_only_for_unresolved_participants(monkeypatch
         def retry_pending(self) -> None:
             return None
 
-        def get_transaction(self, _tx_id: str):
+        def enable_recovery(self) -> None:
+            return None
+
+        def close(self) -> None:
+            self.journal.close()
+
+        def get_transaction(self, _tx_id: str) -> None:
             return None
 
     class _MainChain:
         def __init__(self, name: str, node_identity=None) -> None:
-            self.name = name
+            self.name: str = name
             self.node_identity = node_identity
             self.registered_sub_chains = set()
             self.pending_events = []
 
     class _Chain:
         def __init__(self, name: str, domain_type: str, **_kwargs) -> None:
-            self.name = name
-            self.domain_type = domain_type
+            self.name: str = name
+            self.domain_type: str = domain_type
 
         def connect_to_main_chain(self, _main_chain) -> bool:
             return True

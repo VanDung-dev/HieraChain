@@ -16,6 +16,7 @@ def test_processing_thread_stops_supervisor_after_repeated_failures() -> None:
 
     service = SimpleNamespace(
         config={"processor_max_restarts": 0},
+        _commit_lock=threading.RLock(),
         should_stop=threading.Event(),
         status=OrderingStatus.ACTIVE,
         processor=CrashingProcessor(),

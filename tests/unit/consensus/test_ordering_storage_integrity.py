@@ -49,5 +49,6 @@ def test_rehydration_does_not_accept_an_invalid_chain() -> None:
         is_chain_valid=lambda: False,
     )
 
-    with pytest.raises(ValueError, match="failed integrity validation after rehydration"):
-        _apply_rehydrated_blocks(sub_chain, [SimpleNamespace(index=0, events=[])])
+    with pytest.raises(ValueError, match="invalid block sequence during rehydration"):
+        _apply_rehydrated_blocks(sub_chain, [Block(index=0, events=[], previous_hash="wrong")])
+    assert sub_chain.chain == []

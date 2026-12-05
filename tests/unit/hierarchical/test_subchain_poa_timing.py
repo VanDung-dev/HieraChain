@@ -53,6 +53,7 @@ def test_default_commits_consecutive_signed_blocks_without_spacing_wait(
         assert block.previous_hash == previous.hash
         assert block.timestamp - previous.timestamp == pytest.approx(0.01)
         assert chain.consensus.validate_block(block, previous)
+        assert block.creator_id is not None
         assert get_block_verifier().verify_block_signature(block, chain.trusted_public_keys[block.creator_id])
 
 

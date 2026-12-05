@@ -1,13 +1,17 @@
 """Regression tests for signed admin event submission."""
 
 import threading
+from pathlib import Path
 from unittest.mock import Mock
 
+import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
+from hierachain.api.admin import endpoints
 from hierachain.api.admin.endpoints import router
 from hierachain.api.ledger.depds import get_hierarchy_manager
+from hierachain.consensus.ordering.types import EventAdmission, OrderingBackpressureError, OrderingUnavailableError
 from hierachain.core.utils import validate_event_structure
 from hierachain.hierarchical.sub_chain import SubChain
 from hierachain.security.security_utils import KeyPair
@@ -35,8 +39,10 @@ def test_secure_event_preserves_signed_fields_and_rejects_tampering() -> None:
         lock = threading.RLock()
         pending_events = committed
         ordering_service = Mock()
-        ordering_service.receive_event.return_value = "event-hash"
+        ordering_service.receive_event_result.return_value = EventAdmission("event-hash", True)
+        ordering_service.is_event_in_flight.return_value = True
         add_event = SubChain.add_event
+        add_event_result = SubChain.add_event_result
 
     class Manager:
         def get_sub_chain(self, name: str) -> Chain | None:
@@ -55,26 +61,29 @@ def test_secure_event_preserves_signed_fields_and_rejects_tampering() -> None:
     assert response.status_code == 200, response.text
     assert len(committed) == 1
     assert all(committed[0][key] == value for key, value in event.items())
-    Chain.ordering_service.receive_event.assert_called_once()
+    Chain.ordering_service.receive_event_result.assert_called_once()
 
     tampered = {**event, "details": {"value": 200}}
     response = client.post("/api/admin/chains/test-chain/secure-events", json=tampered)
     assert response.status_code == 422, response.text
     assert len(committed) == 1
-    Chain.ordering_service.receive_event.assert_called_once()
+    Chain.ordering_service.receive_event_result.assert_called_once()
 
 
-def test_secure_event_replay_is_rejected_across_workers(
-    monkeypatch, tmp_path
+@pytest.mark.parametrize("first_failure", [None, "unjournaled", "journaled", "unavailable"])
+@pytest.mark.parametrize("shared", [False, True])
+def test_secure_event_nonce_tracks_admission(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, first_failure: str | None, shared: bool,
 ) -> None:
-    monkeypatch.setenv("HRC_API_STATE_DB", str(tmp_path / "api-state.sqlite3"))
+    monkeypatch.setenv("HRC_AUTH_STATE_REDIS_URL", "")
+    monkeypatch.setenv("HRC_API_STATE_DB", str(tmp_path / "api-state.sqlite3") if shared else "")
     keypair = KeyPair.generate()
     event = {
         "entity_id": "asset-001",
         "event_type": "transfer",
         "details": {"value": 100},
         "sender": f"0x{keypair.public_key}",
-        "nonce": "nonce-0002",
+        "nonce": f"nonce-0002-{first_failure}-{shared}",
     }
     event["signature"] = f"0x{keypair.sign(SignatureVerifier.get_canonical_bytes(event))}"
 
@@ -86,8 +95,10 @@ def test_secure_event_replay_is_rejected_across_workers(
         lock = threading.RLock()
         pending_events = committed
         ordering_service = Mock()
-        ordering_service.receive_event.return_value = "event-hash"
+        ordering_service.receive_event_result.return_value = EventAdmission("event-hash", True)
+        ordering_service.is_event_in_flight.return_value = True
         add_event = SubChain.add_event
+        add_event_result = SubChain.add_event_result
 
     class Manager:
         def get_sub_chain(self, name: str) -> Chain | None:
@@ -102,12 +113,94 @@ def test_secure_event_replay_is_rejected_across_workers(
     app.dependency_overrides[require_chain_access] = lambda: None
     client = TestClient(app)
 
-    assert client.post(
-        "/api/admin/chains/test-chain/secure-events", json=event
-    ).status_code == 200
-    replay = client.post("/api/admin/chains/test-chain/secure-events", json=event)
+    path = "/api/admin/chains/test-chain/secure-events"
+    if first_failure is not None:
+        failure = (
+            OrderingUnavailableError()
+            if first_failure == "unavailable"
+            else OrderingBackpressureError("event-hash", journaled=first_failure == "journaled")
+        )
+        Chain.ordering_service.receive_event_result.side_effect = [failure, EventAdmission("event-hash", True)]
+        response = client.post(path, json=event)
+        assert response.status_code == 503, response.text
+        if first_failure != "unavailable":
+            assert response.json()["detail"]["journaled"] is (first_failure == "journaled")
+
+    if first_failure != "journaled":
+        assert client.post(path, json=event).status_code == 200
+    replay = client.post(path, json=event)
     assert replay.status_code == 409, replay.text
-    assert len(committed) == 1
+    assert len(committed) == (0 if first_failure == "journaled" else 1)
+    assert Chain.ordering_service.receive_event_result.call_count == (
+        2 if first_failure in {"unjournaled", "unavailable"} else 1
+    )
+
+
+@pytest.mark.parametrize("historical_event", [False, True])
+def test_same_signed_request_recovers_its_id_after_writer_restart(
+    isolated_chain_storage: None, monkeypatch: pytest.MonkeyPatch, historical_event: bool,
+) -> None:
+    monkeypatch.setenv("HRC_AUTH_STATE_REDIS_URL", "")
+    monkeypatch.setenv("HRC_API_STATE_DB", "")
+    monkeypatch.setattr(endpoints, "_seen_nonces", {})
+    keypair = KeyPair.generate()
+    event = {
+        "entity_id": "restart-asset",
+        "event_type": "transfer",
+        "details": {"value": 100},
+        "sender": f"0x{keypair.public_key}",
+        "nonce": "restart-nonce",
+    }
+    event["signature"] = f"0x{keypair.sign(SignatureVerifier.get_canonical_bytes(event))}"
+
+    class Manager:
+        chain: SubChain
+
+        def get_sub_chain(self, name: str) -> SubChain | None:
+            return self.chain if self.chain.name == name else None
+
+        def can_access_chain(self, name: str, _user_id: str | None, _permission: str) -> bool:
+            return name == self.chain.name
+
+    manager = Manager()
+    app = FastAPI()
+    app.include_router(router)
+    app.dependency_overrides[get_hierarchy_manager] = lambda: manager
+    app.dependency_overrides[require_chain_access] = lambda: None
+    client = TestClient(app)
+    path = "/api/admin/chains/test-chain/secure-events"
+    manager.chain = SubChain("test-chain", "generic")
+    try:
+        if historical_event:
+            event_id = manager.chain.add_event({
+                **event,
+                "event": event["event_type"],
+                "signature_content": {key: value for key, value in event.items() if key not in {"sender", "signature"}},
+            })
+        else:
+            accepted = client.post(path, json=event)
+            assert accepted.status_code == 200
+            event_id = accepted.json()["event_hash"]
+    finally:
+        manager.chain.shutdown()
+
+    endpoints._seen_nonces.clear()
+    manager.chain = SubChain("test-chain", "generic")
+    try:
+        repeated = client.post(path, json=event)
+        assert repeated.status_code == 200
+        assert repeated.json()["event_hash"] == event_id
+        endpoints._seen_nonces.clear()
+        changed = {key: value for key, value in event.items() if key != "signature"}
+        changed["details"] = {"value": 101}
+        changed["signature"] = f"0x{keypair.sign(SignatureVerifier.get_canonical_bytes(changed))}"
+        assert client.post(path, json=changed).status_code == 409
+        assert [
+            row["event_id"] for row in manager.chain.ordering_service.journal.replay()
+            if row.get("nonce") == event["nonce"]
+        ] == [event_id]
+    finally:
+        manager.chain.shutdown()
 
 
 def test_signed_envelope_does_not_exempt_nested_business_terms() -> None:

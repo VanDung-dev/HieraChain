@@ -467,8 +467,9 @@ def test_channel_restore_rejects_tampered_and_swapped_signed_histories(
     assert channel.ledger.blocks[0].previous_hash == "0"
 
 
+@pytest.mark.parametrize("same_event", [False, True])
 def test_channel_conflicting_workers_ack_only_the_persisted_event(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, same_event: bool,
 ) -> None:
     from concurrent.futures import ThreadPoolExecutor
     from threading import Barrier
@@ -494,9 +495,12 @@ def test_channel_conflicting_workers_ack_only_the_persisted_event(
         monkeypatch.setattr(manager.storage, "append_channel_record", synchronized_save)
 
     def submit(manager: HierarchyManager, entity_id: str) -> bool:
+        event = {"entity_id": entity_id, "event": "created"}
+        if same_event:
+            event.update(entity_id="shared", event_id="stable-id")
         try:
             return manager.get_channel("durable").submit_event(
-                {"entity_id": entity_id, "event": "created"}, "org", submitter_user_id="admin",
+                event, "org", submitter_user_id="admin",
             )
         except RuntimeError:
             return False
@@ -504,17 +508,70 @@ def test_channel_conflicting_workers_ack_only_the_persisted_event(
     with ThreadPoolExecutor(max_workers=2) as pool:
         futures = [pool.submit(submit, manager, name) for manager, name in ((first, "first"), (second, "second"))]
         accepted = [future.result(timeout=10) for future in futures]
-    assert sorted(accepted) == [False, True]
+    assert sorted(accepted) == ([True, True] if same_event else [False, True])
     for manager, save in zip((first, second), original_saves):
         monkeypatch.setattr(manager.storage, "append_channel_record", save)
         manager.storage.close()
     restored = HierarchyManager()
     channel = restored.get_channel("durable")
     assert [event["entity_id"] for event in channel.ledger.current_block_events] == [
-        "first" if accepted[0] else "second"
+        "shared" if same_event else ("first" if accepted[0] else "second")
     ]
     assert channel.event_statistics["total_events"] == 1
     restored.storage.close()
+
+
+def test_channel_http_retry_survives_finalization_and_restart(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(
+        HierarchyManager, "_create_storage",
+        staticmethod(lambda: SQLiteAdapter(str(tmp_path / "retry.sqlite"))),
+    )
+    manager = HierarchyManager()
+    manager.create_organization("org", "Organization", ["admin"])
+    channel = manager.create_channel("retries", ["org"])
+    key_manager = KeyManager()
+    key = key_manager.create_key(user_id="admin", permissions=["events", "chains"])
+    outsider = key_manager.create_key(user_id="outsider", permissions=["chains"])
+    verifier = APIKeyVerifier({"enabled": True, "key_location": "header", "key_name": "x-api-key"})
+    verifier.key_manager = key_manager
+    app = FastAPI()
+    app.state.auth_verifier = verifier
+    app.include_router(router)
+    app.dependency_overrides[get_hierarchy_manager] = lambda: manager
+    path = "/channels/retries/organizations/org/events"
+    status_path = "/channels/retries/events/status"
+    params = {"event_id": "stable-id"}
+    headers = {"x-api-key": key}
+    body = {"entity_id": "item", "event_type": "created", "event_id": "stable-id", "details": {"status": "new"}}
+    broadcast = AsyncMock()
+    monkeypatch.setattr("hierachain.api.ledger.events.ws_manager.broadcast_channel_event", broadcast)
+
+    with TestClient(app) as client:
+        for _ in range(2):
+            response = client.post(path, json=body, headers=headers)
+            assert response.status_code == 200, response.text
+            assert response.json()["event_id"] == "stable-id"
+        assert len(channel.ledger.current_block_events) == 1
+        assert client.get(status_path, params=params, headers=headers).json()["status"] == "pending"
+        denied = client.get(status_path, params=params, headers={"x-api-key": outsider})
+        assert denied.status_code == 403
+        assert channel.finalize_block() is not None
+        manager.close()
+        manager = HierarchyManager()
+        channel = manager.get_channel("retries")
+        response = client.post(path, json=body, headers=headers)
+        assert response.status_code == 200, response.text
+        assert response.json()["event_id"] == "stable-id"
+        assert client.get(status_path, params=params, headers=headers).json()["status"] == "ordered"
+        conflict = client.post(path, json={**body, "details": {"status": "changed"}}, headers=headers)
+        assert conflict.status_code == 409, conflict.text
+        invalid = client.post(path, json={**body, "event_id": " "}, headers=headers)
+        assert invalid.status_code == 422, invalid.text
+        assert channel.ledger.current_block_events == []
+        assert channel.event_statistics["total_events"] == 1
+    broadcast.assert_awaited_once()
 
 
 def test_channel_http_rejects_failed_storage_without_accepting_event(
@@ -586,10 +643,12 @@ def test_channel_event_submission_broadcasts_to_websocket_subscribers(
             json={"entity_id": "live", "event_type": "created"},
         )
         assert response.status_code == 200, response.text
+        event_id = response.json()["event_id"]
 
     assert len(broadcasts) == 1
     chain_name, payload = broadcasts[0]
     assert chain_name == "broadcast"
+    assert event_id and payload["event_id"] == event_id
     assert payload["entity_id"] == "live"
     assert payload["event"] == "created"
     assert payload["submitted_by"] == "admin"

@@ -6,6 +6,7 @@ where the main chain stores proofs from registered sub-chains.
 """
 
 from pathlib import Path
+from typing import Any
 from unittest.mock import Mock
 
 import pytest
@@ -14,6 +15,7 @@ from hierachain.adapters.database.sqlite_adapter import SQLiteAdapter
 from hierachain.cluster.cross_level_sync import _persist_proof_anchor
 from hierachain.config.settings import settings
 from hierachain.hierarchical import MainChain
+from hierachain.hierarchical.hierarchy_manager.base import HierarchyManager
 from hierachain.security import get_zk_prover, reset_zk_prover
 from hierachain.security.verify import get_zk_verifier, reset_zk_verifier
 
@@ -29,7 +31,7 @@ def _restore_zk_settings():
     reset_zk_verifier()
 
 
-def test_main_chain_creation():
+def test_main_chain_creation() -> None:
     """Test basic MainChain creation"""
     main_chain = MainChain(name="TestMainChain")
     
@@ -39,7 +41,7 @@ def test_main_chain_creation():
     assert main_chain.proof_count == 0
 
 
-def test_sub_chain_registration():
+def test_sub_chain_registration() -> None:
     """Test registering Sub-Chains with MainChain"""
     main_chain = MainChain(name="RegistrationTestMainChain")
     
@@ -61,7 +63,7 @@ def test_sub_chain_registration():
     assert result2 is False
 
 
-def test_proof_adding():
+def test_proof_adding() -> None:
     """Test adding proofs from Sub-Chains"""
     main_chain = MainChain(name="ProofTestMainChain")
     main_chain.consensus.config["block_interval"] = 0
@@ -98,7 +100,7 @@ def test_proof_adding():
     assert proof_events[0]["details"]["proof_hash"] == proof_hash
 
 
-def test_invalid_proof_adding():
+def test_invalid_proof_adding() -> None:
     """Test adding proofs from unregistered Sub-Chains"""
     main_chain = MainChain(name="InvalidProofTestMainChain")
     
@@ -201,6 +203,54 @@ def test_proof_persistence_reads_only_verified_tip_and_new_suffix(
         storage.close()
 
 
+@pytest.mark.parametrize("commit_succeeded", [False, True])
+def test_maintenance_finalizes_only_after_confirming_storage(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, commit_succeeded: bool,
+) -> None:
+    chain = MainChain("maintenance-main")
+    chain.consensus.config["block_interval"] = 0
+    assert chain.register_sub_chain("sub", {"domain_type": "generic"})
+    manager = HierarchyManager.__new__(HierarchyManager)
+    manager.main_chain = chain
+    storage = SQLiteAdapter(str(tmp_path / "maintenance.db"))
+    try:
+        chain.proof_storage = storage
+        assert storage.store_chain(chain)
+        save = storage.save_block
+        attempted_block: list[dict[str, Any]] = []
+
+        def fail_first_confirmation(data: dict[str, Any]) -> bool:
+            if data["index"] == 0 or attempted_block:
+                return save(data)
+            attempted_block.append(data)
+            if commit_succeeded:
+                assert save(data)
+            return False
+
+        monkeypatch.setattr(storage, "save_block", fail_first_confirmation)
+        assert manager.finalize_main_chain_block() is None
+        assert len(chain.chain) == 1
+        assert len(chain.pending_events) == 1
+
+        chain.add_event({"entity_id": "later", "event": "created"})
+        block = manager.finalize_main_chain_block()
+        assert block is not None and block.hash == attempted_block[0]["hash"]
+        assert block.signature == attempted_block[0]["signature"]
+        assert [event["entity_id"] for event in chain.pending_events] == ["later"]
+        result = chain.finalize_main_chain_block()
+        assert result is not None and result["block_index"] == 2
+
+        restored = HierarchyManager.__new__(HierarchyManager)
+        restored.main_chain = MainChain("maintenance-main")
+        restored.storage = storage
+        restored.main_chain.proof_storage = storage
+        restored._restore_main_chain()
+        assert [block.hash for block in restored.main_chain.chain] == [block.hash for block in chain.chain]
+        assert "sub" in restored.main_chain.registered_sub_chains
+    finally:
+        storage.close()
+
+
 def test_main_chain_stats(tmp_path: Path) -> None:
     """Test MainChain statistics"""
     main_chain = MainChain(name="StatsTestMainChain")
@@ -230,7 +280,7 @@ def test_main_chain_stats(tmp_path: Path) -> None:
 
 
 # New tests for invalid inputs
-def test_main_chain_creation_with_invalid_name():
+def test_main_chain_creation_with_invalid_name() -> None:
     """Test MainChain creation with invalid name"""
     # Test with empty string
     main_chain = MainChain(name="")
@@ -241,7 +291,7 @@ def test_main_chain_creation_with_invalid_name():
     assert main_chain.name == "Test@#$%^&*()"
 
 
-def test_register_sub_chain_with_invalid_inputs():
+def test_register_sub_chain_with_invalid_inputs() -> None:
     """Test registering Sub-Chains with invalid inputs"""
     main_chain = MainChain(name="InvalidInputTestMainChain")
     
@@ -255,7 +305,7 @@ def test_register_sub_chain_with_invalid_inputs():
     assert main_chain.sub_chain_metadata["TestChain2"] == {}
 
 
-def test_add_proof_with_invalid_inputs():
+def test_add_proof_with_invalid_inputs() -> None:
     """Test adding proofs with invalid inputs"""
     main_chain = MainChain(name="InvalidProofInputsTestMainChain")
     
@@ -275,7 +325,7 @@ def test_add_proof_with_invalid_inputs():
     assert result is False  # Detailed data should be rejected
 
 
-def test_verify_proof_with_invalid_inputs():
+def test_verify_proof_with_invalid_inputs() -> None:
     """Test verifying proofs with invalid inputs"""
     main_chain = MainChain(name="InvalidVerifyTestMainChain")
     
@@ -289,7 +339,7 @@ def test_verify_proof_with_invalid_inputs():
 
 
 # Performance benchmark test
-def test_main_chain_performance(benchmark):
+def test_main_chain_performance(benchmark) -> None:
     """Benchmark MainChain performance with multiple operations"""
     def run_performance_test():
         main_chain = MainChain(name="PerformanceTestMainChain")
@@ -319,7 +369,7 @@ def test_main_chain_performance(benchmark):
 
 
 # Mock dependency tests
-def test_main_chain_with_mock_consensus():
+def test_main_chain_with_mock_consensus() -> None:
     """Test MainChain with mocked consensus"""
     main_chain = MainChain(name="MockConsensusTestMainChain")
     
@@ -342,7 +392,7 @@ def test_main_chain_with_mock_consensus():
 
 
 # Regression: ZK mock proof with real sub_chain_name must pass verification
-def test_add_proof_with_zk_mock_proof_and_real_sub_chain_name():
+def test_add_proof_with_zk_mock_proof_and_real_sub_chain_name() -> None:
     """add_proof accepts a mock ZK proof generated with the real sub-chain name."""
     settings.ENABLE_ZK_PROOFS = True
     settings.ZK_MODE = "mock"
@@ -368,7 +418,7 @@ def test_add_proof_with_zk_mock_proof_and_real_sub_chain_name():
     assert result is True, "ZK mock proof with real sub_chain_name was rejected"
 
 
-def test_add_proof_with_zk_mock_proof_and_wrong_state_root_rejected():
+def test_add_proof_with_zk_mock_proof_and_wrong_state_root_rejected() -> None:
     """add_proof rejects a mock ZK proof whose state roots don't match metadata."""
     settings.ENABLE_ZK_PROOFS = True
     settings.ZK_MODE = "mock"
@@ -409,7 +459,7 @@ def test_add_proof_rejects_missing_required_zk_proof(monkeypatch: pytest.MonkeyP
     assert main_chain.proof_count == 0
 
 
-def test_zk_verifier_rejects_fake_mock_proof_prefix():
+def test_zk_verifier_rejects_fake_mock_proof_prefix() -> None:
     """ZK verification must reject a proof with a bare 'mock_proof' prefix."""
     settings.ENABLE_ZK_PROOFS = True
     settings.ZK_MODE = "mock"
@@ -425,7 +475,7 @@ def test_zk_verifier_rejects_fake_mock_proof_prefix():
 
 
 # Regression: empty chain must not crash proof submission
-def test_submit_proof_with_empty_chain_returns_false():
+def test_submit_proof_with_empty_chain_returns_false() -> None:
     """submit_proof_to_main on a sub-chain with an empty chain must return False, not raise."""
     from hierachain.hierarchical.sub_chain.proof import _submit_proof_for_sub_chain
 

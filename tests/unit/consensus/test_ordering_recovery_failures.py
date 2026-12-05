@@ -126,6 +126,17 @@ def test_final_recovery_flush_failure_keeps_service_in_maintenance(
     assert service.commit_queue.empty()
 
 
+def test_duplicate_journal_entry_is_replayed_once_before_commit(tmp_path: Path) -> None:
+    event = _journal_event()
+    service, processor, storage_handler = _make_processor(tmp_path, [event, dict(event)], block_size=10)
+
+    asyncio.run(processor._initialize_service())
+
+    assert service.status is OrderingStatus.ACTIVE
+    blocks = storage_handler.get_blocks_from_db(0)
+    assert [item["event_id"] for block in blocks for item in block.to_event_list()] == [event["event_id"]]
+
+
 def test_stale_journal_event_is_persisted_before_service_activates(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -152,6 +163,53 @@ def test_stale_journal_event_is_persisted_before_service_activates(
     assert save_observations == [(OrderingStatus.MAINTENANCE, True)]
     assert storage_handler.get_latest_block_from_db() is not None
     assert service.status is OrderingStatus.ACTIVE
+
+
+def test_replay_keeps_uncommitted_events_before_a_committed_block_marker(
+    tmp_path: Path,
+) -> None:
+    committed = _journal_event()
+    pending = {**committed, "event_id": "event-2"}
+    journal_events = [
+        committed,
+        pending,
+        {
+            "entity_id": "SYSTEM",
+            "event": "$SYSTEM_BLOCK_CUT",
+            "timestamp": time.time(),
+            "details": {"block_index": 0},
+        },
+    ]
+    service, processor, storage_handler = _make_processor(tmp_path, journal_events, block_size=2)
+    processor.block_manager.commit_block(Block(index=0, events=[committed], previous_hash="0"))
+
+    asyncio.run(processor._initialize_service())
+
+    assert service.status is OrderingStatus.ACTIVE
+    blocks = storage_handler.get_blocks_from_db(0)
+    assert [[event["event_id"] for event in block.to_event_list()] for block in blocks] == [
+        ["event-1"], ["event-2"],
+    ]
+
+
+@pytest.mark.parametrize("verified_startup_snapshot", [False, True])
+def test_recovery_refuses_journal_content_that_conflicts_with_a_signed_block(
+    tmp_path: Path, verified_startup_snapshot: bool,
+) -> None:
+    committed = {**_journal_event(), "details": {"quantity": 1}}
+    changed = {**committed, "details": {"quantity": 2}}
+    service, processor, storage_handler = _make_processor(tmp_path, [changed])
+    processor.block_manager.commit_block(Block(index=0, events=[committed], previous_hash="0"))
+    before = storage_handler.get_blocks_from_db(0)
+    if verified_startup_snapshot:
+        service._recovery_blocks = before
+
+    with pytest.raises(RuntimeError, match="Journal recovery failed for event event-1") as exc:
+        asyncio.run(processor._initialize_service())
+
+    assert str(exc.value.__cause__) == "Ordering journal content conflicts with the stored block"
+    assert service.status is OrderingStatus.MAINTENANCE
+    assert [block.hash for block in storage_handler.get_blocks_from_db(0)] == [before[0].hash]
 
 
 def test_database_read_failure_during_replay_keeps_service_in_maintenance(
@@ -316,7 +374,13 @@ def test_runtime_processing_failure_stops_without_retrying(
         received_at=1.0,
         status=EventStatus.PENDING,
     )
-    service.event_pool.put(pending_event)
+    initialize = processor._initialize_service
+
+    async def initialize_with_runtime_event() -> None:
+        await initialize()
+        service.event_pool.put(pending_event)
+
+    monkeypatch.setattr(processor, "_initialize_service", initialize_with_runtime_event)
     failed_saves = 0
 
     def reject_save(_data: dict[str, Any]) -> bool:
@@ -345,6 +409,7 @@ def test_null_journal_entry_fails_closed(tmp_path: Path) -> None:
 
 def test_runtime_stale_event_is_rejected(tmp_path: Path) -> None:
     service, processor, storage_handler = _make_processor(tmp_path, [])
+    service.rejections = SimpleNamespace(record=lambda _event: None)
     event_data = _journal_event()
     event_data["timestamp"] = time.time() - 301
     pending_event = PendingEvent(

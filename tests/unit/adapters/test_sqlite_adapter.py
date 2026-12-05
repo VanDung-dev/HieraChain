@@ -240,6 +240,20 @@ def test_save_fetch_block_preserves_events_and_merkle_root(adapter) -> None:
     assert restored.calculate_merkle_root() == block.merkle_root
 
 
+def test_save_block_rejects_a_conflicting_block_and_accepts_an_identical_retry(adapter: SQLiteAdapter) -> None:
+    chain = Blockchain("sqlite-append-only")
+    first = {**chain.chain[0].to_dict(), "chain_name": chain.name}
+    assert adapter.save_block(first)
+    assert adapter.save_block(first)
+    assert not adapter.save_block({**first, "hash": "conflicting-hash"})
+    assert not adapter.save_block({**first, "index": 2, "hash": "gap", "previous_hash": first["hash"]})
+    conflicting = {**first, "index": 1, "hash": "wrong-parent", "previous_hash": "wrong"}
+    assert not adapter.save_block(conflicting)
+    loaded = adapter.get_blocks_from_index(0, chain.name)
+    assert [block["hash"] for block in loaded] == [first["hash"]]
+    assert loaded[0]["events"] == first["events"]
+
+
 def test_legacy_event_row_keeps_normalized_fallback_shape(adapter) -> None:
     event = adapter._create_event_from_row(
         {

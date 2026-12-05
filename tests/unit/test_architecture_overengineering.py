@@ -1,13 +1,17 @@
 """Executable evidence for duplicated runtime paths and state ownership."""
 
 from queue import Queue
-from threading import Lock
+from threading import Lock, RLock
 from types import SimpleNamespace
 from unittest.mock import Mock
 
+import pytest
+
+from hierachain.consensus.ordering.types import EventAdmission, OrderingStatus
 from hierachain.hierarchical.hierarchy_manager.base import HierarchyManager
 from hierachain.hierarchical.sub_chain.base import SubChain
 from hierachain.hierarchical.sub_chain.block import (
+    _consumer_loop,
     _process_and_finalize_single_block,
 )
 from hierachain.security.key_manager import KeyManager
@@ -20,12 +24,13 @@ class _OrderingStub:
         self.pending_events: dict[str, dict] = {}
         self.event_pool: Queue[dict] = Queue()
 
-    def receive_event(
-        self, event_data: dict, channel_id: str, submitter_org: str
-    ) -> str:
+    def receive_event_result(self, event_data: dict, channel_id: str, submitter_org: str) -> EventAdmission:
         self.pending_events[self.authoritative_id] = event_data.copy()
         self.event_pool.put(event_data.copy())
-        return self.authoritative_id
+        return EventAdmission(self.authoritative_id, True)
+
+    def is_event_in_flight(self, event_id: str) -> bool:
+        return event_id in self.pending_events
 
 
 def _bare_sub_chain(ordering_service: _OrderingStub) -> SubChain:
@@ -118,7 +123,7 @@ def test_rejected_committed_block_does_not_change_state_or_rewrite_storage() -> 
     assert block.hash is None
 
 
-def test_key_manager_does_not_start_cache_cleanup_workers(monkeypatch) -> None:
+def test_key_manager_does_not_start_cache_cleanup_workers(monkeypatch: pytest.MonkeyPatch) -> None:
     started: list[object] = []
 
     class _Thread:
@@ -139,6 +144,12 @@ def test_auto_proof_submission_requires_explicit_opt_in() -> None:
     sub_chain = SimpleNamespace(
         auto_proof_submission=False,
         should_submit_proof=Mock(return_value=True),
+        lock=RLock(),
+        name="orders",
+        last_proof_block_index=0,
+        _next_auto_proof_attempt=0.0,
+        _pending_proof_acknowledgements={},
+        chain=[object(), SimpleNamespace(to_event_list=lambda: [{"event": "created"}])],
     )
     sub_chain.main_chain_connection = object()
     sub_chain.submit_proof_to_main = Mock(return_value=True)
@@ -151,6 +162,55 @@ def test_auto_proof_submission_requires_explicit_opt_in() -> None:
     sub_chain.submit_proof_to_main.assert_called_once_with(
         sub_chain.main_chain_connection
     )
+
+
+def test_idle_consumer_checks_due_proof_without_a_new_block() -> None:
+    sub_chain = SimpleNamespace(
+        running=True,
+        is_shutting_down=False,
+        finalize_sub_chain_block=Mock(return_value=None),
+        ordering_service=SimpleNamespace(status=OrderingStatus.ACTIVE),
+        auto_submit_proof_if_needed=Mock(return_value=True),
+        _shutdown_event=Mock(),
+    )
+
+    def stop_consumer(_timeout: float) -> None:
+        sub_chain.running = False
+
+    sub_chain._shutdown_event.wait.side_effect = stop_consumer
+    _consumer_loop(sub_chain)
+
+    sub_chain.auto_submit_proof_if_needed.assert_called_once_with()
+
+
+def test_idle_proof_skips_its_own_acknowledgement_and_backs_off_failed_submission() -> None:
+    acknowledgement = SimpleNamespace(to_event_list=lambda: [
+        {
+            "event": "proof_submitted", "entity_id": "orders", "event_id": "proof-submitted:orders:1:hash-1",
+            "details": {"block_index": 1, "proof_hash": "hash-1"},
+        },
+        {"event": "consensus_finalization"},
+    ])
+    sub_chain = SimpleNamespace(
+        auto_proof_submission=True,
+        should_submit_proof=Mock(return_value=True),
+        main_chain_connection=object(),
+        submit_proof_to_main=Mock(return_value=False),
+        lock=RLock(),
+        name="orders",
+        last_proof_block_index=1,
+        _next_auto_proof_attempt=0.0,
+        _pending_proof_acknowledgements={},
+        chain=[object(), SimpleNamespace(hash="hash-1"), acknowledgement],
+    )
+
+    assert not SubChain.auto_submit_proof_if_needed(sub_chain)
+    sub_chain.submit_proof_to_main.assert_not_called()
+
+    sub_chain.chain.append(SimpleNamespace(to_event_list=lambda: [{"event": "created"}]))
+    assert not SubChain.auto_submit_proof_if_needed(sub_chain)
+    assert not SubChain.auto_submit_proof_if_needed(sub_chain)
+    sub_chain.submit_proof_to_main.assert_called_once_with(sub_chain.main_chain_connection)
 
 
 def test_configure_auto_proof_propagates_to_every_subchain() -> None:

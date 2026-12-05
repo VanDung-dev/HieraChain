@@ -7,10 +7,8 @@ import os
 import re
 import subprocess
 import sys
-import threading
 import time
 from pathlib import Path
-from queue import Queue
 from types import SimpleNamespace
 
 import pytest
@@ -48,7 +46,8 @@ def test_hc001_failed_block_save_does_not_advance_state(
         assert save.call_count == (0 if failure == "consensus" else 1)
         assert service.blocks_created == 1
         assert service.commit_queue.empty()
-        assert service.storage_handler.last_block.index == 0
+        last_block = service.storage_handler.last_block
+        assert last_block is not None and last_block.index == 0
         assert service.status is OrderingStatus.MAINTENANCE
         assert len(chain.chain) == 1
         assert not chain.world_state.get_entity_state("E1")
@@ -224,30 +223,29 @@ finally:
 
 
 def test_hc006_journal_rejection_does_not_accept_or_queue_event(
-    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    import hierachain.consensus.ordering.service as service_module
+    from unittest.mock import Mock
+
     from hierachain.consensus.ordering.service import OrderingService
     from hierachain.consensus.ordering.types import OrderingStatus
 
-    service = object.__new__(OrderingService)
-    service._commit_lock = threading.RLock()
-    service.enqueue_timeout = 1.0
-    service.should_stop = threading.Event()
-    service.status = OrderingStatus.ACTIVE
-    service.metrics = SimpleNamespace(record_received=lambda: None)
-    service.pending_events = {}
-    service.storage_handler = SimpleNamespace(processed_events={})
-    service.event_pool = Queue()
-    service.journal = SimpleNamespace(log_event=lambda _event: False)
-    monkeypatch.setattr(service_module, "generate_event_id", lambda *_args: "event-1")
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setattr(OrderingService, "_start_processing_thread", lambda _service: None)
+    service = OrderingService({"db_url": f"sqlite:///{tmp_path / 'ordering.db'}"})
+    try:
+        service.status = OrderingStatus.ACTIVE
+        log_event = Mock(return_value=False)
+        monkeypatch.setattr(service.journal, "log_event", log_event)
+        with pytest.raises(RuntimeError, match="journal"):
+            service.receive_event(
+                {"entity_id": "entity-1", "event": "created"},
+                "test-channel",
+                "test-org",
+            )
 
-    with pytest.raises(RuntimeError, match="journal"):
-        service.receive_event(
-            {"entity_id": "entity-1", "event": "created"},
-            "test-channel",
-            "test-org",
-        )
-
-    assert service.pending_events == {}
-    assert service.event_pool.empty()
+        log_event.assert_called_once()
+        assert service.pending_events == {}
+        assert service.event_pool.empty()
+    finally:
+        service.shutdown()

@@ -20,7 +20,7 @@ from hierachain.consensus.ordering.block_manager import (
 from hierachain.consensus.ordering.lifecycle import OrderingLifecycleMixin
 from hierachain.consensus.ordering.processor import OrderingProcessor
 from hierachain.consensus.ordering.service import OrderingService
-from hierachain.consensus.ordering.types import EventStatus, OrderingStatus
+from hierachain.consensus.ordering.types import EventAdmission, EventStatus, OrderingStatus
 from hierachain.consensus.ordering.utils import generate_event_id
 from hierachain.core.block import Block
 from hierachain.core.blockchain import Blockchain
@@ -74,46 +74,34 @@ def test_generated_event_ids_are_deterministic_per_payload() -> None:
     assert generate_event_id({**event, "timestamp": 2.5}, "orders") != first
 
 
-def test_proof_submitted_event_id_is_stable_across_retries() -> None:
+def test_proof_submitted_event_keeps_identity_when_admission_time_changes(monkeypatch: pytest.MonkeyPatch) -> None:
+    from hierachain.consensus.ordering.idempotency import event_content_fingerprint
+    from hierachain.hierarchical.sub_chain import proof
+
     captured: list[dict] = []
     sub_chain = SimpleNamespace(
         name="orders",
         last_proof_submission=0.0,
         last_proof_block_index=-1,
         add_event=captured.append,
+        ordering_service=SimpleNamespace(get_event_status=lambda *_args, **_kwargs: None),
+        _pending_proof_acknowledgements={},
+        _next_proof_acknowledgement_attempt=0.0,
     )
     block = SimpleNamespace(index=3, hash="a" * 64, timestamp=123.0)
     main_chain = SimpleNamespace(name="MainChain")
+    clock = [400.0]
+    monkeypatch.setattr(proof, "time", SimpleNamespace(time=lambda: clock[0]))
 
     _update_local_state_after_proof(sub_chain, main_chain, block, None)
-    sub_chain.last_proof_block_index = -1
+    clock[0] = 800.0
     _update_local_state_after_proof(sub_chain, main_chain, block, None)
 
     assert [event["event_id"] for event in captured] == [captured[0]["event_id"]] * 2
     assert captured[0]["event_id"] == f"proof-submitted:orders:3:{block.hash}"
-    assert captured[0]["timestamp"] == block.timestamp
+    assert [event["timestamp"] for event in captured] == [400.0, 800.0]
+    assert event_content_fingerprint(captured[0]) == event_content_fingerprint(captured[1])
     assert captured[0]["details"]["submitted_at"] == block.timestamp
-
-
-def test_proof_state_is_not_advanced_when_audit_event_append_fails() -> None:
-    def fail_add_event(_event: dict) -> None:
-        raise RuntimeError("append failed")
-
-    sub_chain = SimpleNamespace(
-        name="orders",
-        last_proof_submission=0.0,
-        last_proof_block_index=-1,
-        add_event=fail_add_event,
-    )
-    block = SimpleNamespace(index=3, hash="a" * 64, timestamp=123.0)
-
-    with pytest.raises(RuntimeError, match="append failed"):
-        _update_local_state_after_proof(
-            sub_chain, SimpleNamespace(name="MainChain"), block, None
-        )
-
-    assert sub_chain.last_proof_block_index == -1
-    assert sub_chain.last_proof_submission == 0.0
 
 
 def test_watchdog_still_counts_failures_that_return_to_active(
@@ -134,6 +122,7 @@ def test_watchdog_still_counts_failures_that_return_to_active(
     )
     _service = SimpleNamespace(
         config={"processor_max_restarts": 2},
+        _commit_lock=threading.RLock(),
         should_stop=threading.Event(),
         status=OrderingStatus.ACTIVE,
         processor=FlappingProcessor(),
@@ -149,16 +138,17 @@ def test_watchdog_still_counts_failures_that_return_to_active(
 def test_add_event_holds_chain_lock_while_publishing() -> None:
     lock_states: list[bool] = []
 
-    def receive_event(*, event_data: dict, channel_id: str, submitter_org: str) -> str:
+    def receive_event_result(*, event_data: dict, channel_id: str, submitter_org: str) -> EventAdmission:
         lock_states.append(fake.lock._is_owned())
-        return "event-1"
+        return EventAdmission("event-1", True)
 
-    fake = SimpleNamespace(
-        name="orders",
-        lock=threading.RLock(),
-        pending_events=[],
-        _PENDING_EVENTS_LIMIT=10,
-        ordering_service=SimpleNamespace(receive_event=receive_event),
+    fake = object.__new__(SubChain)
+    fake.name = "orders"
+    fake.lock = threading.RLock()
+    fake.pending_events = []
+    fake.ordering_service = SimpleNamespace(
+        receive_event_result=receive_event_result,
+        is_event_in_flight=lambda _: True,
     )
 
     event_id = SubChain.add_event(fake, {"entity_id": "item", "event": "created"})

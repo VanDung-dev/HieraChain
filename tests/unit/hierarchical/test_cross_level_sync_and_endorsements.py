@@ -2,17 +2,20 @@
 
 import asyncio
 import threading
+import time
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
 
 import pytest
+from fastapi import HTTPException
 
 from hierachain.adapters.database.sqlite_adapter import SQLiteAdapter
 from hierachain.api.ledger.proofs import submit_proof
 from hierachain.cluster.cross_level_sync import CrossLevelSyncManager
 from hierachain.cluster.cross_level_sync_types import SyncResult
 from hierachain.config.settings import settings
+from hierachain.consensus.ordering.types import OrderingBackpressureError
 from hierachain.domains.chains.domain_chain import DomainChain
 from hierachain.hierarchical.channel.channel import Channel
 from hierachain.hierarchical.channel.policy import ChannelPolicy
@@ -24,8 +27,8 @@ from hierachain.hierarchical.private_data import PrivateCollection
 
 
 class _ProofVerifier:
-    def __init__(self, valid_proof: bytes):
-        self.valid_proof = valid_proof
+    def __init__(self, valid_proof: bytes) -> None:
+        self.valid_proof: bytes = valid_proof
 
     def verify(self, proof: bytes, _public_inputs: dict[str, Any]) -> bool:
         return proof == self.valid_proof
@@ -201,6 +204,99 @@ def test_direct_subchain_submission_rejects_missing_durable_storage(
         subchain.shutdown()
 
 
+def test_automatic_submission_respects_the_existing_anchor(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    mainchain, subchain, _sync = _real_chain_pair(tmp_path / "conflict", monkeypatch)
+    try:
+        tip = subchain.get_latest_block()
+        existing_hash = "a" * 64
+        assert mainchain.add_proof(subchain.name, existing_hash, {
+            "latest_block_index": tip.index, "latest_merkle_root": "b" * 64,
+        })
+        assert mainchain.finalize_block() is not None
+
+        with subchain.lock:
+            assert subchain.connect_to_main_chain(mainchain)
+            assert subchain.last_proof_block_index < tip.index
+            subchain.auto_proof_submission = True
+            subchain.proof_submission_interval = 0.0
+            assert not subchain.auto_submit_proof_if_needed()
+            assert mainchain.proof_count == 1
+            assert mainchain.latest_proofs[subchain.name]["proof_hash"] == existing_hash
+
+        manager = HierarchyManager.__new__(HierarchyManager)
+        manager.sub_chains = {subchain.name: subchain}
+        manager.main_chain = mainchain
+        manager.cross_level_sync = None
+        with pytest.raises(HTTPException) as exc:
+            asyncio.run(submit_proof(subchain.name, manager))
+        assert exc.value.status_code == 409
+        assert mainchain.proof_count == 1
+    finally:
+        subchain.shutdown()
+
+
+@pytest.mark.parametrize("retry_after_restart", [False, True])
+def test_receipt_is_available_when_subchain_acknowledgement_must_retry(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, retry_after_restart: bool,
+) -> None:
+    mainchain, subchain, sync = _real_chain_pair(tmp_path / "ack-retry", monkeypatch)
+    manager = HierarchyManager.__new__(HierarchyManager)
+    manager.sub_chains = {subchain.name: subchain}
+    manager.main_chain = mainchain
+    manager.cross_level_sync = sync
+    add_event = DomainChain.add_event
+    stalled = True
+
+    def fail_ack(chain: DomainChain, event: dict[str, Any]) -> str:
+        if chain is subchain and event.get("event") == "proof_submitted" and stalled:
+            raise OrderingBackpressureError(event["event_id"], journaled=False)
+        return add_event(chain, event)
+
+    monkeypatch.setattr(DomainChain, "add_event", fail_ack)
+    try:
+        tip = subchain.get_latest_block()
+        response = asyncio.run(submit_proof(subchain.name, manager))
+        assert response.proof_hash == tip.hash
+        assert mainchain.proof_count == 1
+
+        stalled = False
+        if retry_after_restart:
+            subchain.shutdown()
+            subchain = DomainChain("orders", "generic")
+            assert subchain.connect_to_main_chain(mainchain)
+            assert subchain.auto_submit_proof_if_needed() is False
+        else:
+            repeated = asyncio.run(submit_proof(subchain.name, manager))
+            assert repeated.proof_id == response.proof_id
+        assert mainchain.proof_count == 1
+        assert sum(
+            event.get("event") == "proof_submitted"
+            for event in subchain.ordering_service.journal.replay()
+        ) == 1
+    finally:
+        subchain.shutdown()
+
+
+def test_acknowledgement_for_an_older_block_can_be_ordered(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    mainchain, subchain, sync = _real_chain_pair(tmp_path / "old-tip", monkeypatch)
+    wall_clock = time.time
+    monkeypatch.setattr(time, "time", lambda: wall_clock() + 360.0)
+    try:
+        assert sync.sync_to_mainchain(subchain.name).success
+        assert subchain.flush_pending_and_finalize(timeout=2.0) is not None
+        assert any(
+            event.get("event") == "proof_submitted"
+            for block in subchain.chain for event in block.to_event_list()
+        )
+        assert mainchain.proof_count == 1
+    finally:
+        subchain.shutdown()
+
+
 def test_mainchain_proof_survives_manager_restart(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -253,6 +349,11 @@ def test_rest_proof_submission_records_once_through_cross_level_manager(
         response = asyncio.run(submit_proof("orders", manager))
 
         assert response.success
+        proof = mainchain.latest_proofs["orders"]
+        assert response.proof_id == proof["proof_id"]
+        assert response.proof_hash == proof["proof_hash"]
+        assert response.sub_chain_block_index == proof["latest_block_index"]
+        assert response.main_chain_block_index == proof["block_index"]
         assert mainchain.proof_count == 1
         assert sync.get_stats()["syncs_completed"] == 1
     finally:
@@ -343,7 +444,7 @@ def test_precomputed_proof_requires_verifier_and_rejects_invalid_proof(
         subchain.shutdown()
 
 
-def test_hierarchy_manager_propagates_cross_level_sync_failure():
+def test_hierarchy_manager_propagates_cross_level_sync_failure() -> None:
     manager = HierarchyManager.__new__(HierarchyManager)
     manager.sub_chains = {
         "subchain": SimpleNamespace(submit_proof_to_main=lambda _mainchain: True)
@@ -358,7 +459,7 @@ def test_hierarchy_manager_propagates_cross_level_sync_failure():
     assert not manager.submit_proof_to_main_chain("subchain")
 
 
-def test_duplicate_endorsements_do_not_inflate_private_collection_quorum():
+def test_duplicate_endorsements_do_not_inflate_private_collection_quorum() -> None:
     collection = PrivateCollection(
         "private",
         {"org-a": object(), "org-b": object(), "org-c": object()},
@@ -370,7 +471,7 @@ def test_duplicate_endorsements_do_not_inflate_private_collection_quorum():
     assert collection._verify_endorsements(["org-a", "org-b"])
 
 
-def test_duplicate_endorsements_do_not_inflate_channel_quorum():
+def test_duplicate_endorsements_do_not_inflate_channel_quorum() -> None:
     policy = ChannelPolicy({"endorsement": "MAJORITY"})
 
     assert not policy.evaluate_endorsement(["org-a", "org-a"], 2)
@@ -382,7 +483,7 @@ def test_duplicate_endorsements_do_not_inflate_channel_quorum():
     )
 
 
-def test_hierarchy_manager_channel_uses_registered_member_role_and_fails_closed():
+def test_hierarchy_manager_channel_uses_registered_member_role_and_fails_closed() -> None:
     org_id = "org-membership"
     admin_user_id = "org-admin"
     member_user_id = "ordinary-member"
@@ -445,7 +546,7 @@ def test_hierarchy_manager_channel_uses_registered_member_role_and_fails_closed(
     )
 
 
-def test_nonmember_endorsement_does_not_satisfy_channel_quorum():
+def test_nonmember_endorsement_does_not_satisfy_channel_quorum() -> None:
     organizations = [
         Organization(
             org_id=org_id,

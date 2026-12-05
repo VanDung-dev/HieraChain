@@ -13,6 +13,7 @@ from hierachain.api.ledger import depds
 from hierachain.api.ledger.router import ledger_router
 from hierachain.api.websocket.endpoints import router as websocket_router
 from hierachain.api.websocket.manager import ws_manager
+from hierachain.consensus.ordering.types import EventAdmission, OrderingStatus
 from hierachain.core.block import Block
 from hierachain.hierarchical.hierarchy_manager import HierarchyManager
 from hierachain.security.key_manager import KeyManager
@@ -33,7 +34,7 @@ def setup(
                            "details": {"value": name}}], previous_hash="0")
         manager.sub_chains[name] = SimpleNamespace(
             name=name, chain=[block], get_latest_block=lambda block=block: block,
-            add_event=Mock(return_value="accepted"), shutdown=Mock(),
+            add_event_result=Mock(return_value=EventAdmission("accepted", True)), shutdown=Mock(),
         )
     assert manager.assign_organization_to_chain("org-a", "private", permissions=["read", "write", "proofs"])
     monkeypatch.setattr(depds, "_hierarchy_manager", manager)
@@ -88,7 +89,7 @@ def test_rest_reads_writes_and_scope_intersection(setup: tuple) -> None:
         assert manager.assign_organization_to_chain("org-a", "private", permissions=["read"])
         assert client.post("/api/ledger/chains/private/events", json=payload,
                            headers=headers["alice"]).status_code == 403
-    assert manager.sub_chains["private"].add_event.call_count == 1
+    assert manager.sub_chains["private"].add_event_result.call_count == 1
 
 
 def test_disabled_authentication_cannot_bypass_managed_chain(
@@ -102,6 +103,38 @@ def test_disabled_authentication_cannot_bypass_managed_chain(
         assert client.get("/api/ledger/chains/private/blocks").status_code == 403
         assert client.put("/api/ledger/chains/private/organizations/org-b",
                           json={"permissions": ["read"]}).status_code == 403
+
+
+@pytest.mark.parametrize("event_status", ["pending", "processing", "certified", "ordered", "rejected"])
+def test_event_status_requires_chain_read_and_exposes_only_state(setup: tuple, event_status: str) -> None:
+    app, manager, headers = setup
+    ordering = SimpleNamespace(
+        status=OrderingStatus.ACTIVE,
+        get_event_status=Mock(return_value={"status": event_status, "certification_result": {"private": True}}),
+    )
+    manager.sub_chains["private"].ordering_service = ordering
+    path = "/api/ledger/chains/private/events/status"
+    event_id = "orders/item#event"
+    with TestClient(app) as client:
+        assert client.get(path, params={"event_id": event_id}, headers=headers["bob"]).status_code == 403
+        ordering.get_event_status.assert_not_called()
+        response = client.get(path, params={"event_id": event_id}, headers=headers["alice"])
+    ordering.get_event_status.assert_called_once_with(event_id, require_durable_rejection=True)
+    assert response.status_code == 200
+    assert response.json() == {"chain_name": "private", "event_id": event_id, "status": event_status}
+
+
+def test_event_status_distinguishes_missing_event_from_recovery(setup: tuple) -> None:
+    app, manager, headers = setup
+    ordering = SimpleNamespace(status=OrderingStatus.ACTIVE, get_event_status=Mock(return_value=None))
+    manager.sub_chains["private"].ordering_service = ordering
+    path = "/api/ledger/chains/private/events/status"
+    params = {"event_id": "missing"}
+    with TestClient(app) as client:
+        assert client.get(path, headers=headers["alice"]).status_code == 422
+        assert client.get(path, params=params, headers=headers["alice"]).status_code == 404
+        ordering.status = OrderingStatus.MAINTENANCE
+        assert client.get(path, params=params, headers=headers["alice"]).status_code == 503
 
 
 def test_lists_and_cross_chain_trace_filter_private_chain(setup: tuple) -> None:

@@ -171,8 +171,9 @@ def test_mainchain_wins_keeps_existing_anchor(monkeypatch: pytest.MonkeyPatch) -
 
     result = sync.sync_to_mainchain("child")
 
-    assert result.success
+    assert result.success is False
     assert result.blocks_synced == 0
+    assert result.conflicts_found == result.conflicts_resolved == 1
     assert submitted == []
     stats = sync.get_stats()
     assert stats["conflicts_total"] == 1
