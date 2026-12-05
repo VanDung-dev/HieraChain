@@ -17,7 +17,8 @@ from hierachain.hierarchical.channel.query import (
     _build_query_expression,
     _create_query_filter,
 )
-from hierachain.hierarchical.channel.types import ChannelStatus, Organization
+from hierachain.hierarchical.channel.types import ChannelEventResult, ChannelStatus, Organization
+from hierachain.core.event_contract import new_event_id
 from hierachain.hierarchical.federation_records import FEDERATION_EVENT
 
 if TYPE_CHECKING:
@@ -86,8 +87,8 @@ class Channel:
         *,
         node_identity: NodeIdentity | None = None,
         trusted_public_keys: dict[str, bytes] | None = None,
-    ):
-        self.channel_id = channel_id
+    ) -> None:
+        self.channel_id: str = channel_id
         self.organizations = {org.org_id: org for org in organizations}
         self.policy = ChannelPolicy(policy_config)
         self.private_collections: dict[str, PrivateCollection] = {}
@@ -97,6 +98,7 @@ class Channel:
         self._persist_registry: Callable[[], bool] | None = None
         self._refresh_registry: Callable[[], None] | None = None
         self._registry_lock = threading.RLock()
+        self.ledger._lock = self._registry_lock
         self._finalization_timer: threading.Timer | None = None
         self._finalization_stopped = False
 
@@ -232,7 +234,6 @@ class Channel:
             return True
         return bool(self._persist_registry())
 
-    @_registry_operation
     def submit_event(
         self,
         event: dict[str, Any],
@@ -246,19 +247,23 @@ class Channel:
         alone does not grant a role: this method resolves it in the live member
         registry captured from HierarchyManager and checks its registered org/role.
         """
-        if (
-            self.status != ChannelStatus.ACTIVE or submitter_org_id not in self.organizations
-            or event.get("event") == FEDERATION_EVENT
-        ):
-            return False
+        return self.submit_event_result(
+            event, submitter_org_id, submitter_user_id=submitter_user_id,
+        ) is not ChannelEventResult.DENIED
 
-        submitter_org = self.organizations[submitter_org_id]
-        if not submitter_user_id:
-            return False
+    def _can_submit_event(self, org_id: str, user_id: str | None) -> bool:
+        org = self.organizations.get(org_id)
+        return bool(
+            self.status is ChannelStatus.ACTIVE and org is not None and user_id
+            and self.policy.evaluate_write_access(org, _member_role(org, user_id))
+        )
 
-        member_role = _member_role(submitter_org, submitter_user_id)
-        if not self.policy.evaluate_write_access(submitter_org, member_role):
-            return False
+    @_registry_operation
+    def submit_event_result(
+        self, event: dict[str, Any], submitter_org_id: str, *, submitter_user_id: str | None = None,
+    ) -> ChannelEventResult:
+        if event.get("event") == FEDERATION_EVENT or not self._can_submit_event(submitter_org_id, submitter_user_id):
+            return ChannelEventResult.DENIED
 
         enriched_event = {
             **event,
@@ -266,14 +271,33 @@ class Channel:
             "submitter_org": submitter_org_id,
             "timestamp": time.time(),
         }
+        if enriched_event.get("event_id") is None:
+            enriched_event["event_id"] = new_event_id()
+        enriched_event["submitted_by"] = submitter_user_id
 
-        if not self.ledger.add_event(enriched_event):
-            return False
+        if self.ledger.is_event_retry(enriched_event):
+            self._schedule_finalization()
+            return ChannelEventResult.DUPLICATE
+        try:
+            if not self.ledger.add_event(enriched_event):
+                return ChannelEventResult.DENIED
+        except RuntimeError:
+            if enriched_event.get("event_id") is None:
+                raise
+            if self._refresh_registry is not None:
+                self._refresh_registry()
+            self._refresh_ledger()
+            if not self._can_submit_event(submitter_org_id, submitter_user_id):
+                return ChannelEventResult.DENIED
+            if self.ledger.is_event_retry(enriched_event):
+                self._schedule_finalization()
+                return ChannelEventResult.DUPLICATE
+            raise
 
         self._record_event_statistics(enriched_event)
         self.last_activity = time.time()
         self._on_event_appended()
-        return True
+        return ChannelEventResult.ACCEPTED
 
     def _on_event_appended(self) -> None:
         block_size = self.configuration.get("block_size", 500)
@@ -348,6 +372,12 @@ class Channel:
             if role is not None and self.policy.evaluate_read_access(organization, role):
                 return True
         return False
+
+    @_registry_operation
+    def get_event_status(self, event_id: str, user_id: str | None) -> str | None:
+        if not self.can_read(user_id):
+            raise PermissionError("Access to this channel is not permitted")
+        return self.ledger.get_event_status(event_id)
 
     def _refresh_ledger(self) -> None:
         for event in self.ledger.refresh():

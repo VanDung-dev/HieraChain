@@ -7,23 +7,17 @@ from hierachain.config.settings import settings
 
 
 def create_storage_backend() -> Any | None:
-    backend = getattr(settings, "STORAGE_BACKEND", settings.DEFAULT_STORAGE_BACKEND)
-
-    def create_sqlite_storage() -> SQLiteAdapter:
-        db_path = "hierachain.db"
-        if settings.DATABASE_URL.startswith("sqlite:///"):
-            db_path = settings.DATABASE_URL.replace("sqlite:///", "")
-        return SQLiteAdapter(database_path=db_path)
+    backend, database_location = settings.get_ledger_storage()
 
     if backend == "sqlite":
-        return create_sqlite_storage()
+        return SQLiteAdapter(database_path=database_location)
 
-    if backend in ("postgres", "postgresql"):
+    if backend == "postgres":
         postgres = None
         try:
             from hierachain.adapters.database.postgres_adapter import PostgresAdapter
 
-            postgres = PostgresAdapter(database_url=settings.DATABASE_URL)
+            postgres = PostgresAdapter(database_url=database_location)
             with postgres._get_connection() as connection:
                 connection.cursor().execute("SELECT 1 FROM chains LIMIT 0")
             return postgres

@@ -4,8 +4,10 @@ Validation and reporting functions for HierarchyManager.
 
 import logging
 import time
+from contextlib import nullcontext
 from typing import Any
 
+from hierachain.core.proof_contract import proof_covered_block
 from hierachain.security.verify.block_verifier import get_block_verifier
 
 logger = logging.getLogger(__name__)
@@ -118,70 +120,74 @@ def _compute_proof_consistency(
     """Compute proof consistency between main chain and sub-chains."""
     consistency_report: dict[str, Any] = {}
     for name, chain in sub_chains.items():
-        latest_block = chain.get_latest_block()
-        latest_proof = main_chain.latest_proofs.get(name)
-        chain_height = len(chain.chain)
-        block_index = latest_block.index if latest_block else None
+        with getattr(chain, "lock", None) or nullcontext():
+            latest_block = chain.get_latest_block()
+            latest_proof = main_chain.latest_proofs.get(name)
+            chain_height = len(chain.chain)
+            block_index = latest_block.index if latest_block else None
 
-        def submission_is_due() -> bool:
-            should_submit = getattr(chain, "should_submit_proof", None)
-            if not callable(should_submit):
-                return True
-            try:
-                return bool(should_submit())
-            except Exception:
-                logger.exception("Could not determine proof schedule for %s", name)
-                return True
+            def submission_is_due() -> bool:
+                should_submit = getattr(chain, "should_submit_proof", None)
+                if not callable(should_submit):
+                    return True
+                try:
+                    return bool(should_submit())
+                except Exception:
+                    logger.exception("Could not determine proof schedule for %s", name)
+                    return True
 
-        if not latest_proof:
-            pending = latest_block is not None and not submission_is_due()
+            if not latest_proof:
+                pending = latest_block is not None and not submission_is_due()
+                consistency_report[name] = {
+                    "consistent": False,
+                    "tip_anchored": False,
+                    "pending": pending,
+                    "reason": (
+                        "No proof submitted yet; the current tip is within the "
+                        "configured submission interval"
+                        if pending
+                        else "No proof submitted for the current Sub-Chain tip"
+                    ),
+                    "chain_height": chain_height,
+                    "last_block_index": block_index,
+                }
+                continue
+
+            proof_hash = latest_proof.get("proof_hash")
+            matches_tip = (
+                latest_block is not None
+                and isinstance(proof_hash, str)
+                and proof_hash == latest_block.hash
+            )
+            anchored_index = latest_proof.get("latest_block_index")
+            tip_advanced = (
+                isinstance(anchored_index, int)
+                and not isinstance(anchored_index, bool)
+                and isinstance(block_index, int)
+                and block_index > anchored_index
+            )
+            covers_events = proof_covered_block(chain, latest_proof) is not None
+            pending = not covers_events and tip_advanced and not submission_is_due()
             consistency_report[name] = {
-                "consistent": False,
+                "consistent": covers_events,
+                "tip_anchored": matches_tip,
                 "pending": pending,
                 "reason": (
-                    "No proof submitted yet; the current tip is within the "
-                    "configured submission interval"
-                    if pending
-                    else "No proof submitted for the current Sub-Chain tip"
+                    None
+                    if covers_events
+                    else (
+                        "The Sub-Chain tip advanced and its next proof is not yet due"
+                        if pending
+                        else "The latest MainChain proof does not match the current "
+                        "Sub-Chain tip"
+                    )
                 ),
+                "latest_proof_hash": proof_hash,
+                "latest_block_hash": latest_block.hash if latest_block else None,
+                "latest_proof_block_index": anchored_index,
                 "chain_height": chain_height,
                 "last_block_index": block_index,
             }
-            continue
-
-        proof_hash = latest_proof.get("proof_hash")
-        matches_tip = (
-            latest_block is not None
-            and isinstance(proof_hash, str)
-            and proof_hash == latest_block.hash
-        )
-        anchored_index = latest_proof.get("latest_block_index")
-        tip_advanced = (
-            isinstance(anchored_index, int)
-            and not isinstance(anchored_index, bool)
-            and isinstance(block_index, int)
-            and block_index > anchored_index
-        )
-        pending = not matches_tip and tip_advanced and not submission_is_due()
-        consistency_report[name] = {
-            "consistent": matches_tip,
-            "pending": pending,
-            "reason": (
-                None
-                if matches_tip
-                else (
-                    "The Sub-Chain tip advanced and its next proof is not yet due"
-                    if pending
-                    else "The latest MainChain proof does not match the current "
-                    "Sub-Chain tip"
-                )
-            ),
-            "latest_proof_hash": proof_hash,
-            "latest_block_hash": latest_block.hash if latest_block else None,
-            "latest_proof_block_index": anchored_index,
-            "chain_height": chain_height,
-            "last_block_index": block_index,
-        }
 
     return consistency_report
 
@@ -211,9 +217,6 @@ def _validate_cross_chain_consistency(manager: Any) -> dict[str, Any]:
     results["proof_consistency"] = _compute_proof_consistency(
         manager.main_chain, manager.sub_chains
     )
-    # Pending describes why an anchor is not yet available; it does not make
-    # the child tip match the latest durable MainChain proof. Keep the useful
-    # scheduling detail while reporting the cross-chain state as unverified.
     if any(
         not proof["consistent"]
         for proof in results["proof_consistency"].values()

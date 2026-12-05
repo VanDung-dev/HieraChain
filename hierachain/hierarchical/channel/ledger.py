@@ -5,15 +5,44 @@ ChannelLedger — block storage and event journaling for channels.
 import logging
 import threading
 import time
+from collections.abc import Iterable
 from copy import deepcopy
+from hashlib import sha256
+from itertools import islice
 from typing import Any, Callable
 
 from hierachain.core.block import Block, convert_events_to_arrow
+from hierachain.core.event_contract import (
+    EventConflictError,
+    canonical_event_content,
+    validate_event_id,
+    validate_storable_event,
+)
 from hierachain.hierarchical.channel.query import _filter_block_events
-from hierachain.security.identity_loader import NodeIdentity, require_block_identity
+from hierachain.security.identity_loader import NodeIdentity, block_signer, require_block_identity
 from hierachain.security.verify.block_verifier import get_block_verifier, sign_block
 
 logger = logging.getLogger(__name__)
+
+
+class ChannelEventConflict(EventConflictError):
+    pass
+
+
+def _event_fingerprint(event: dict[str, Any]) -> bytes:
+    return sha256(canonical_event_content(event, ignored_fields=("timestamp", "channel_event"))).digest()
+
+
+def _index_events(index: dict[str, bytes | None], events: Iterable[dict[str, Any]]) -> None:
+    updates: dict[str, bytes | None] = {}
+    for event in events:
+        event_id = event.get("event_id")
+        if not isinstance(event_id, str) or not event_id.strip():
+            continue
+        fingerprint = _event_fingerprint(event)
+        previous = updates.get(event_id, index.get(event_id, fingerprint))
+        updates[event_id] = fingerprint if previous == fingerprint else None
+    index.update(updates)
 
 
 class ChannelLedger:
@@ -34,7 +63,8 @@ class ChannelLedger:
         self._storage: Any | None = None
         self._registry_revision: Callable[[], str | None] | None = None
         self._sequence = 0
-        self.channel_id = channel_id
+        self._event_fingerprints: dict[str, bytes | None] = {}
+        self.channel_id: str | None = channel_id
 
     def bind_storage(self, storage: Any, registry_revision: Callable[[], str | None]) -> None:
         """Use an initialized durable channel stream instead of registry snapshots."""
@@ -58,18 +88,24 @@ class ChannelLedger:
             ):
                 raise RuntimeError("Invalid durable channel ledger suffix")
             previous_blocks, previous_pending = self.blocks, self.current_block_events
+            previous_fingerprints = self._event_fingerprints
             block_count, pending_count = len(previous_blocks), len(previous_pending)
             previous_sequence, previous_hash = self._sequence, self.last_block_hash
             accepted = []
+            indexed_count = 0
             try:
                 for record in suffix["records"]:
                     accepted.extend(self._replay_record(record))
+                    if self._sequence == 0:
+                        indexed_count = len(accepted)
                     self._sequence += 1
+                _index_events(self._event_fingerprints, islice(accepted, indexed_count, None))
             except Exception:
                 # Roll back only newly applied records, without copying old history.
                 del previous_blocks[block_count:]
                 del previous_pending[pending_count:]
                 self.blocks, self.current_block_events = previous_blocks, previous_pending
+                self._event_fingerprints = previous_fingerprints
                 self.height, self.last_block_hash = block_count, previous_hash
                 self._sequence = previous_sequence
                 raise
@@ -153,9 +189,13 @@ class ChannelLedger:
             self._validate_block(block, index, previous)
         for event in pending:
             self._validate_pending_event(event)
+        index: dict[str, bytes | None] = {}
+        _index_events(index, (event for block in blocks for event in block.to_event_list()))
+        _index_events(index, pending)
         with self._lock:
             self.blocks = blocks
             self.current_block_events = deepcopy(pending)
+            self._event_fingerprints = index
             self.height = len(blocks)
             self.last_block_hash = blocks[-1].hash if blocks else "0"
 
@@ -190,9 +230,36 @@ class ChannelLedger:
                 accepted["channel_id"] = self.channel_id
             accepted["timestamp"] = accepted.get("timestamp", time.time())
             accepted["channel_event"] = True
+            if self.is_event_retry(accepted):
+                return True
+            validate_storable_event(accepted)
+            event_id = accepted.get("event_id")
+            fingerprint = _event_fingerprint(accepted) if event_id is not None else None
             self._save({"kind": "event", "data": accepted})
             self.current_block_events.append(accepted)
+            if event_id is not None:
+                self._event_fingerprints[event_id] = fingerprint
             return True
+
+    def is_event_retry(self, event: dict[str, Any]) -> bool:
+        event_id = event.get("event_id")
+        if event_id is None:
+            return False
+        validate_event_id(event_id)
+        with self._lock:
+            if event_id not in self._event_fingerprints:
+                return False
+            if self._event_fingerprints[event_id] != _event_fingerprint(event):
+                raise ChannelEventConflict("Event ID is already bound to different channel event content")
+            return True
+
+    def get_event_status(self, event_id: str) -> str | None:
+        with self._lock:
+            if event_id not in self._event_fingerprints:
+                return None
+            if any(event.get("event_id") == event_id for event in self.current_block_events):
+                return "pending"
+            return "ordered"
 
     def finalize_block(self) -> Block | None:
         with self._lock:
@@ -210,10 +277,9 @@ class ChannelLedger:
             timestamp=time.time(),
             previous_hash=self.last_block_hash,
         )
-        sign_block(
-            block, self.node_identity.node_id, self.node_identity.signing_keypair
-        )
-        public_key = self.trusted_public_keys[self.node_identity.node_id]
+        key_id, keypair = block_signer(self.node_identity)
+        sign_block(block, key_id, keypair)
+        public_key = self.trusted_public_keys[key_id]
         if not get_block_verifier().verify_block(block, public_key=public_key).is_valid:
             raise ValueError("Channel block signature verification failed")
 

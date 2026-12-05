@@ -53,15 +53,15 @@ class HierarchyManager(
     - Coordination of cross-chain transactions (via TransactionManager)
     """
 
-    def __init__(self, name: str = "MainChain", node_identity: Any | None = None):
+    def __init__(self, name: str = "MainChain", node_identity: Any | None = None) -> None:
         """Initialize main chain."""
         self.main_chain: MainChain = MainChain(name, node_identity=node_identity)
         self.sub_chains: dict[str, DomainChain] = {}
         self.system_started_at: float = time.time()
         self.node_identity = self.main_chain.node_identity
 
-        self.auto_proof_submission: bool = False
-        self.proof_submission_interval: int = 60
+        self.auto_proof_submission: bool = settings.AUTO_PROOF_SUBMISSION
+        self.proof_submission_interval: int = settings.PROOF_SUBMISSION_INTERVAL
 
         self.system_stats: dict[str, Any] = {
             "total_transactions": 0,
@@ -76,14 +76,18 @@ class HierarchyManager(
         self.private_collections: dict[str, Any] = {}
         self._registry_lock = threading.RLock()
         self._registry_state: dict[str, Any] | None = None
-        self._registry_mutating = False
+        self._registry_mutating: bool = False
         self.federation_channel: str = settings.FEDERATION_CHANNEL
         self.federation = Federation(self)
 
         self._transaction_manager: Any | None = None
+        self._recovery_ready = False
         self._closed = False
 
         bootstrap.initialize(self, node_identity)
+        self._recovery_ready = True
+        if self._transaction_manager is not None:
+            self._transaction_manager.enable_recovery()
 
     def close(self) -> None:
         """Release owned orderers, coordinator and storage without opening new resources."""
@@ -93,12 +97,13 @@ class HierarchyManager(
             self._closed = True
             for channel in self.channels.values():
                 channel._stop_finalization()
-            with ExitStack() as cleanup:
-                if self.storage is not None:
-                    cleanup.callback(self.storage.close)
-                cleanup.callback(self._close_transaction_manager)
-                for chain in self.sub_chains.values():
-                    cleanup.callback(chain.shutdown)
+            sub_chains = tuple(self.sub_chains.values())
+        with ExitStack() as cleanup:
+            if self.storage is not None:
+                cleanup.callback(self.storage.close)
+            for chain in sub_chains:
+                cleanup.callback(chain.shutdown)
+            self._close_transaction_manager()
 
     def get_sub_chain(self, name: str) -> DomainChain | None:
         return self.sub_chains.get(name)
@@ -113,7 +118,7 @@ class HierarchyManager(
     def _create_storage() -> Any | None:
         return storage_factory.create_storage_backend()
 
-    def set_main_chain(self, main_chain):
+    def set_main_chain(self, main_chain) -> None:
         self.main_chain = main_chain
 
     def __str__(self) -> str:

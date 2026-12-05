@@ -99,11 +99,13 @@ def _consumer_loop(sub_chain: Any) -> None:
     """Background loop to continuously pull and finalize blocks."""
     while sub_chain.running and not sub_chain.is_shutting_down:
         try:
-            sub_chain.finalize_sub_chain_block()
-            time.sleep(0.5)
+            finalized = sub_chain.finalize_sub_chain_block()
+            if finalized is None and sub_chain.ordering_service.status == OrderingStatus.ACTIVE:
+                sub_chain.auto_submit_proof_if_needed()
+            sub_chain._shutdown_event.wait(0.5)
         except Exception as e:
             logger.error("Error in block consumer loop: %s", e)
-            time.sleep(1.0)
+            sub_chain._shutdown_event.wait(1.0)
 
 
 def _force_block_creation(ordering_service: Any, timeout: float) -> None:

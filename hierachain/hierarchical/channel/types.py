@@ -14,6 +14,12 @@ class ChannelStatus(Enum):
     MAINTENANCE = "maintenance"
 
 
+class ChannelEventResult(Enum):
+    DENIED = "denied"
+    ACCEPTED = "accepted"
+    DUPLICATE = "duplicate"
+
+
 @dataclass
 class Organization:
     org_id: str

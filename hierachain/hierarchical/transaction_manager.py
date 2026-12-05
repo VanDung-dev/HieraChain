@@ -5,6 +5,7 @@ The coordinator's journal is separate from each OrderingService event journal:
 its records must never be replayed as ledger events.
 """
 
+import copy
 import logging
 import threading
 import time
@@ -39,13 +40,18 @@ class CrossChainTransactionManager:
 
     def __init__(self, hierarchy_manager: Any, journal: Any | None = None) -> None:
         self.hierarchy_manager = hierarchy_manager
-        self.transactions: dict[str, CrossChainTransaction] = {}
+        self._transactions: dict[str, CrossChainTransaction] = {}
         self._phases: dict[str, str] = {}
         self._journal_cursor: tuple[int, int] | None = None
         self._durable_records: dict[str, dict[str, Any]] = {}
         self._journal_lock = threading.RLock()
         self._activity_lock = threading.Lock()
         self._active_owners: dict[str, int] = {}
+        self._recovery_lock = threading.Lock()
+        self._recovery_enabled = False
+        self._recovery_stop = threading.Event()
+        self._recovery_ready = threading.Event()
+        self._recovery_thread: threading.Thread | None = None
         self.journal = journal or TransactionJournal(
             storage_dir="transactions",
             active_log_name="cross_chain_2pc.arrow",
@@ -56,6 +62,42 @@ class CrossChainTransactionManager:
             if journal is None:
                 self.journal.close()
             raise
+
+    def enable_recovery(self) -> None:
+        with self._recovery_lock:
+            self._recovery_enabled = True
+        self._schedule_recovery()
+
+    def _has_unresolved_work(self) -> bool:
+        return any(phase in _UNRESOLVED_PHASES for phase in tuple(self._phases.values()))
+
+    def _schedule_recovery(self) -> None:
+        with self._recovery_lock:
+            if not self._recovery_enabled or self._recovery_stop.is_set() or not self._has_unresolved_work():
+                return
+            if self._recovery_thread is None:
+                self._recovery_thread = threading.Thread(target=self._recover_until_resolved, daemon=True)
+                self._recovery_thread.start()
+            self._recovery_ready.set()
+
+    def _recover_until_resolved(self) -> None:
+        while not self._recovery_stop.is_set():
+            self._recovery_ready.wait()
+            self._recovery_ready.clear()
+            while self._has_unresolved_work() and not self._recovery_stop.wait(1.0):
+                try:
+                    self.retry_pending()
+                except Exception:
+                    logger.exception("Could not reconcile pending cross-chain decisions")
+
+    def close(self) -> None:
+        with self._recovery_lock:
+            self._recovery_stop.set()
+            self._recovery_ready.set()
+            recovery_thread = self._recovery_thread
+        if recovery_thread is not None:
+            recovery_thread.join()
+        self.journal.close()
 
     def _journal_record(self, transaction: CrossChainTransaction, phase: str) -> bool:
         record = {
@@ -71,6 +113,8 @@ class CrossChainTransactionManager:
             "updated_at": time.time(),
             "error_message": transaction.error_message,
         }
+        if phase == "committed":
+            record["blocks_confirmed"] = True
         with self._journal_lock:
             try:
                 persisted = self.journal.log_event(record)
@@ -85,8 +129,8 @@ class CrossChainTransactionManager:
                 logger.exception("Could not read back 2PC phase %s for %s", phase, transaction.transaction_id)
                 return False
         if durable is None or any(
-            durable.get(key) != record[key]
-            for key in ("phase", "source_chain", "destination_chain", "payload")
+            durable.get(key) != record.get(key)
+            for key in ("phase", "source_chain", "destination_chain", "payload", "blocks_confirmed")
         ):
             return False
         self._phases[transaction.transaction_id] = phase
@@ -127,6 +171,8 @@ class CrossChainTransactionManager:
                 raise RuntimeError(f"Invalid durable 2PC record for transaction {tx_id}")
 
             phase = record["phase"]
+            if phase == "committed" and record.get("blocks_confirmed") is not True:
+                phase = "commit"
             if phase == "committed":
                 state = CrossChainState.COMMITTED
             elif phase == "rolled_back":
@@ -146,7 +192,7 @@ class CrossChainTransactionManager:
                 updated_at=record.get("updated_at", record.get("timestamp", time.time())),
                 error_message=record.get("error_message"),
             )
-            self.transactions[tx_id] = transaction
+            self._transactions[tx_id] = transaction
             self._phases[tx_id] = phase
 
     def _get_participants(self, transaction: CrossChainTransaction) -> tuple[Any, Any] | None:
@@ -189,7 +235,8 @@ class CrossChainTransactionManager:
         self._set_state(transaction, CrossChainState.IN_DOUBT)
         # This record is advisory; the durable absence of a COMMIT decision is
         # what makes abort the safe recovery action.
-        self._journal_record(transaction, "abort_pending")
+        if self._phases.get(tx_id) != "abort_pending":
+            self._journal_record(transaction, "abort_pending")
 
         failures: list[str] = []
         for chain_name, chain in (
@@ -207,13 +254,11 @@ class CrossChainTransactionManager:
                 part for part in (transaction.error_message, *failures) if part
             )
             self._set_state(transaction, CrossChainState.IN_DOUBT)
-            self._journal_record(transaction, "abort_pending")
             return False
 
-        self._set_state(transaction, CrossChainState.ROLLED_BACK)
         if not self._journal_record(transaction, "rolled_back"):
-            self._set_state(transaction, CrossChainState.IN_DOUBT)
             return False
+        self._set_state(transaction, CrossChainState.ROLLED_BACK)
         return True
 
     def _prepare_participants(
@@ -224,9 +269,9 @@ class CrossChainTransactionManager:
     ) -> bool:
         tx_id = transaction.transaction_id
         try:
-            if source_chain.prepare_transaction(tx_id, transaction.payload, is_source=True) is not True:
+            if source_chain.prepare_transaction(tx_id, copy.deepcopy(transaction.payload), is_source=True) is not True:
                 raise RuntimeError(f"Source chain {transaction.source_chain} failed to prepare")
-            if dest_chain.prepare_transaction(tx_id, transaction.payload, is_source=False) is not True:
+            if dest_chain.prepare_transaction(tx_id, copy.deepcopy(transaction.payload), is_source=False) is not True:
                 raise RuntimeError(f"Destination chain {transaction.destination_chain} failed to prepare")
         except Exception as exc:
             logger.warning("2PC prepare failed for %s: %s", tx_id, exc)
@@ -261,7 +306,7 @@ class CrossChainTransactionManager:
                         raise RuntimeError(
                             f"{chain_name} does not support committed-transaction recovery"
                         )
-                    if recover(tx_id, transaction.payload, is_source=is_source) is not True:
+                    if recover(tx_id, copy.deepcopy(transaction.payload), is_source=is_source) is not True:
                         raise RuntimeError(
                             f"{chain_name} could not restore committed transaction state"
                         )
@@ -278,21 +323,22 @@ class CrossChainTransactionManager:
         ):
             try:
                 if chain.commit_transaction(tx_id) is not True:
-                    failures.append(f"{chain_name} did not acknowledge commit")
+                    failures.append(f"{chain_name} has not confirmed both events in blocks")
             except Exception as exc:
                 failures.append(f"{chain_name} commit failed: {exc}")
 
         if failures:
             transaction.error_message = "; ".join(failures)
             self._set_state(transaction, CrossChainState.IN_DOUBT)
-            logger.error("2PC commit decision %s remains in doubt: %s", tx_id, transaction.error_message)
+            logger.info("2PC commit decision %s remains in doubt: %s", tx_id, transaction.error_message)
             return False
 
-        self._set_state(transaction, CrossChainState.COMMITTED)
+        transaction.error_message = None
         if not self._journal_record(transaction, "committed"):
             transaction.error_message = "Both participants committed, but the terminal acknowledgment was not persisted"
             self._set_state(transaction, CrossChainState.IN_DOUBT)
             return False
+        self._set_state(transaction, CrossChainState.COMMITTED)
         return True
 
     def _execute_2pc(self, transaction: CrossChainTransaction) -> bool:
@@ -330,21 +376,16 @@ class CrossChainTransactionManager:
         self._set_state(transaction, CrossChainState.IN_DOUBT)
         return self._commit_forward(transaction, source_chain, dest_chain)
 
-    def _refresh_unknown_decisions(self) -> None:
+    def _refresh_unknown_decision(self, tx_id: str) -> None:
         try:
             records = self._read_latest_records()
         except Exception:
             logger.exception("Could not resolve ambiguous 2PC journal writes")
             return
-        for tx_id, phase in list(self._phases.items()):
-            if phase != "commit_unknown":
-                continue
-            record = records.get(tx_id)
-            if record is None:
-                continue
-            durable_phase = record.get("phase")
-            if isinstance(durable_phase, str):
-                self._phases[tx_id] = durable_phase
+        record = records.get(tx_id)
+        durable_phase = record.get("phase") if record is not None else None
+        if isinstance(durable_phase, str):
+            self._phases[tx_id] = durable_phase
 
     def _prune_resolved(self, now: float | None = None) -> None:
         """Drop terminal transactions older than the configured retention."""
@@ -354,26 +395,28 @@ class CrossChainTransactionManager:
         cutoff = (now if now is not None else time.time()) - ttl
         with self._activity_lock:
             with self._journal_lock:
-                for tx_id, transaction in list(self.transactions.items()):
+                for tx_id, transaction in list(self._transactions.items()):
                     if self._phases.get(tx_id) in _UNRESOLVED_PHASES:
                         continue
                     if tx_id in self._active_owners:
                         continue
                     if transaction.updated_at >= cutoff:
                         continue
-                    del self.transactions[tx_id]
+                    del self._transactions[tx_id]
                     self._phases.pop(tx_id, None)
                     self._durable_records.pop(tx_id, None)
 
     def retry_pending(self) -> None:
         """Retry unresolved aborts or durable COMMIT decisions when chains are live."""
         self._prune_resolved()
-        self._refresh_unknown_decisions()
-        for tx_id, transaction in list(self.transactions.items()):
-            if not self._claim_transaction(tx_id):
+        for tx_id, transaction in list(self._transactions.items()):
+            if self._phases.get(tx_id) not in _UNRESOLVED_PHASES or not self._claim_transaction(tx_id):
                 continue
             try:
                 phase = self._phases.get(tx_id)
+                if phase == "commit_unknown":
+                    self._refresh_unknown_decision(tx_id)
+                    phase = self._phases.get(tx_id)
                 if phase not in _UNRESOLVED_PHASES:
                     continue
                 participants = self._get_participants(transaction)
@@ -407,20 +450,28 @@ class CrossChainTransactionManager:
             transaction_id=tx_id,
             source_chain=source_chain_name,
             destination_chain=dest_chain_name,
-            payload=payload,
+            payload=copy.deepcopy(payload),
         )
-        self.transactions[tx_id] = transaction
-        self._execute_2pc(transaction)
+        self._transactions[tx_id] = transaction
+        try:
+            self._execute_2pc(transaction)
+        finally:
+            if self._phases.get(tx_id) in _UNRESOLVED_PHASES:
+                self._schedule_recovery()
         return tx_id
 
     def get_transaction(self, tx_id: str) -> CrossChainTransaction | None:
         """Return the in-memory or recovered transaction state."""
-        return self.transactions.get(tx_id)
+        return copy.deepcopy(self._transactions.get(tx_id))
+
+    @property
+    def transactions(self) -> dict[str, CrossChainTransaction]:
+        return copy.deepcopy(self._transactions.copy())
 
     def requires_2pc_participant(self, chain_name: str) -> bool:
         """Whether an unresolved durable decision needs this chain rebound as DomainChain."""
         return any(
             self._phases.get(tx_id) in _UNRESOLVED_PHASES
             and chain_name in {transaction.source_chain, transaction.destination_chain}
-            for tx_id, transaction in self.transactions.items()
+            for tx_id, transaction in self._transactions.copy().items()
         )

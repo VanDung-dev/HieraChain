@@ -3,6 +3,7 @@
 import logging
 from typing import Any
 
+from hierachain.cluster.cross_level_sync_types import ProofAnchorConflict
 from hierachain.hierarchical.hierarchy_manager.contracts import HierarchyHost
 from hierachain.hierarchical.transaction_manager import CrossChainTransactionManager
 
@@ -23,6 +24,8 @@ class TransactionCoordinationMixin(HierarchyHost):
                 raise RuntimeError("Hierarchy manager is closed")
             if self._transaction_manager is None:
                 self._transaction_manager = CrossChainTransactionManager(self)
+                if self._recovery_ready:
+                    self._transaction_manager.enable_recovery()
             return self._transaction_manager
 
     @transaction_manager.setter
@@ -31,7 +34,7 @@ class TransactionCoordinationMixin(HierarchyHost):
 
     def _close_transaction_manager(self) -> None:
         if self._transaction_manager is not None:
-            self._transaction_manager.journal.close()
+            self._transaction_manager.close()
 
     def initiate_cross_chain_transaction(
         self, source_chain_name: str, dest_chain_name: str, payload: dict[str, Any],
@@ -74,6 +77,8 @@ class TransactionCoordinationMixin(HierarchyHost):
                 sub_chain_name
             )
             if not sync_result.success:
+                if getattr(sync_result, "conflicts_found", 0):
+                    raise ProofAnchorConflict(sync_result.error_message)
                 logger.warning(
                     "Cross-level sync to MainChain failed: %s",
                     sync_result.error_message,

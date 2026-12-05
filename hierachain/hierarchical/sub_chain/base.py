@@ -11,12 +11,15 @@ import time
 from collections.abc import Callable
 from typing import Any
 
+from hierachain.cluster.cross_level_sync_types import ProofAnchorConflict
 from hierachain.config.settings import settings, validate_ledger_runtime
 from hierachain.consensus import OrderingNode, OrderingService, OrderingStatus
+from hierachain.consensus.ordering.types import EventAdmission
 from hierachain.consensus.proof_of_authority import ProofOfAuthority
 from hierachain.consensus.proof_of_federation import ProofOfFederation
 from hierachain.core.block import Block
 from hierachain.core.blockchain import Blockchain
+from hierachain.core.proof_contract import has_unanchored_events
 from hierachain.core.utils import create_event, validate_event_structure
 from hierachain.hierarchical.sub_chain.block import (
     _consumer_loop,
@@ -30,7 +33,9 @@ from hierachain.hierarchical.sub_chain.ordering import (
 )
 from hierachain.hierarchical.sub_chain.proof import (
     _connect_sub_chain_to_main,
+    _reconcile_proof_acknowledgements,
     _submit_proof_for_sub_chain,
+    _update_local_state_after_proof,
 )
 from hierachain.hierarchical.sub_chain.stats import (
     _get_domain_stats_summary,
@@ -56,6 +61,9 @@ class SubChain(Blockchain):
     __slots__ = (
         '_async_sync_lock',
         '_block_processing_lock',
+        '_next_auto_proof_attempt',
+        '_next_proof_acknowledgement_attempt',
+        '_pending_proof_acknowledgements',
         '_shutdown_event',
         'auto_proof_submission',
         'completed_operations',
@@ -78,7 +86,7 @@ class SubChain(Blockchain):
         domain_type: str = "generic",
         config: dict[str, Any] | None = None,
         node_identity: Any | None = None,
-    ):
+    ) -> None:
         """Initialize a Sub-Chain."""
         if not re.match(r"^[a-zA-Z0-9_\-]+$", name):
             raise ValueError(
@@ -93,7 +101,7 @@ class SubChain(Blockchain):
             node_identity=node_identity,
             trusted_public_keys=(config or {}).get("trusted_public_keys"),
         )
-        self.domain_type = domain_type
+        self.domain_type: str = domain_type
         self.custom_config = config
 
         # Consensus Loading: SubChain defaults to PoA for intra-organization domain events
@@ -111,6 +119,9 @@ class SubChain(Blockchain):
         self.proof_submission_interval: float = 60.0
         self.last_proof_submission: float = time.time()
         self.last_proof_block_index: int = 0
+        self._next_auto_proof_attempt = 0.0
+        self._next_proof_acknowledgement_attempt: float = 0.0
+        self._pending_proof_acknowledgements: dict[str, dict[str, Any]] = {}
         self.completed_operations: int = 0
 
         if hasattr(self.consensus, "add_authority"):
@@ -125,26 +136,39 @@ class SubChain(Blockchain):
                 },
             )
 
+        self.world_state = WorldState()
+        self._block_processing_lock = threading.RLock()
+        self._async_sync_lock = threading.Lock()
+        self._start_ordering()
+
+    def _start_ordering(self) -> None:
+        previous_consumer = getattr(self, "consumer_thread", None)
+        if previous_consumer is not None:
+            previous_consumer.join()
+        with self.lock:
+            previous_pending = list(self.pending_events)
+
         self._shutdown_event = threading.Event()
         self._init_ordering_service()
         try:
-            self.world_state = WorldState()
             # The local genesis may already match the orderer's bootstrap tip,
             # so sync can legitimately skip rebuilding the projection.
-            for block in self.chain:
-                self.world_state.apply_block(block)
+            if previous_consumer is None:
+                for block in self.chain:
+                    self.world_state.apply_block(block)
 
             # A valid journal backlog must finish instead of restarting replay every ten seconds.
             if not self.ordering_service.wait_for_active(timeout=None):
-                raise RuntimeError(f"Ordering recovery did not become active for {name}")
+                raise RuntimeError(f"Ordering recovery did not become active for {self.name}")
 
             self.sync_chain()
+            if previous_pending:
+                recovered_ids = {id(event) for event in previous_pending}
+                with self.lock:
+                    self.pending_events[:] = [event for event in self.pending_events if id(event) not in recovered_ids]
         except Exception:
             self.ordering_service.shutdown()
             raise
-
-        self._block_processing_lock = threading.RLock()
-        self._async_sync_lock = threading.Lock()
 
         self.running = True
         self.consumer_thread = threading.Thread(
@@ -213,11 +237,11 @@ class SubChain(Blockchain):
         self._shutdown_event.set()
         self.running = False
         if self.consumer_thread:
-            self.consumer_thread.join(timeout=2.0)
+            self.consumer_thread.join()
         if hasattr(self, "ordering_service"):
             self.ordering_service.shutdown()
 
-    def _init_ordering_service(self):
+    def _init_ordering_service(self) -> None:
         """Initialize the local Ordering Service for this Sub-Chain."""
         local_node = OrderingNode(
             node_id=f"{self.name}_orderer",
@@ -228,7 +252,7 @@ class SubChain(Blockchain):
             last_heartbeat=time.time()
         )
 
-        db_url = settings.DATABASE_URL
+        storage_backend, db_url = settings.get_ledger_storage()
         base_data_dir = os.path.realpath("data")
         safe_name = re.sub(r"[^a-zA-Z0-9_\-]", "", self.name)
         db_dir = os.path.normpath(os.path.join(base_data_dir, safe_name))
@@ -238,8 +262,9 @@ class SubChain(Blockchain):
         os.makedirs(db_dir, exist_ok=True)
         os.makedirs(os.path.join(db_dir, "journal"), exist_ok=True)
 
-        if db_url.startswith("sqlite:///"):
-            db_url = f"sqlite:///{db_dir}/hierachain.db"
+        sqlite_path = os.path.join(db_dir, "hierachain.db")
+        if storage_backend == "sqlite":
+            db_url = sqlite_path
 
         default_config = {
             "storage_dir": os.path.join(db_dir, "journal"),
@@ -247,15 +272,22 @@ class SubChain(Blockchain):
             "batch_timeout": 1.0,
             "worker_threads": 2,
             "db_url": db_url,
-            "storage_backend": settings.STORAGE_BACKEND,
+            "storage_backend": storage_backend,
             "chain_name": self.name,
             "trusted_public_keys": self.trusted_public_keys,
             "block_spacing": self._block_spacing_seconds(),
         }
 
-        config = default_config.copy()
-        if hasattr(self, "custom_config") and self.custom_config:
-            config.update(self.custom_config)
+        overrides = getattr(self, "custom_config", None) or {}
+        config = {**default_config, **overrides}
+        if "db_url" in overrides and "storage_backend" not in overrides:
+            config["storage_backend"] = None
+        elif "storage_backend" in overrides and "db_url" not in overrides:
+            configured_backend = config["storage_backend"]
+            if configured_backend == "sqlite":
+                config["db_url"] = sqlite_path
+            elif configured_backend in {"postgres", "postgresql"} and storage_backend in {"sqlite", "memory"}:
+                config["db_url"] = ""
 
         self.ordering_service = OrderingService(
             nodes=[local_node],
@@ -268,6 +300,9 @@ class SubChain(Blockchain):
 
     def add_event(self, event: dict[str, Any]) -> str:
         """Add event to Sub-Chain."""
+        return self.add_event_result(event).event_id
+
+    def add_event_result(self, event: dict[str, Any]) -> EventAdmission:
         if not isinstance(event, dict):
             raise ValueError("Event must be a dictionary")
 
@@ -292,12 +327,13 @@ class SubChain(Blockchain):
         # Publish and record under the same lock so the commit consumer cannot
         # finalize an event before it is visible in pending_events.
         with self.lock:
-            event_id = self.ordering_service.receive_event(
+            result = self.ordering_service.receive_event_result(
                 event_data=event_snapshot, channel_id=self.name, submitter_org=self.name
             )
+            event_id = result.event_id
             event_snapshot["event_id"] = event_id
 
-            if not any(
+            if self.ordering_service.is_event_in_flight(event_id) and not any(
                 pending.get("event_id") == event_id
                 for pending in self.pending_events
                 if isinstance(pending, dict)
@@ -307,7 +343,7 @@ class SubChain(Blockchain):
                 if overflow > 0:
                     del self.pending_events[:overflow]
 
-        return event_id
+        return result
 
     def connect_to_main_chain(self, main_chain: Any) -> bool:
         return _connect_sub_chain_to_main(self, main_chain)
@@ -425,14 +461,20 @@ class SubChain(Blockchain):
         main_chain: Any,
         metadata_filter: Callable | None = None,
         zk_proof: bytes | None = None,
+        *,
+        allow_replacement: bool = False,
     ) -> bool:
         # The tip check, duplicate check, MainChain append, and durable
         # read-back form one per-SubChain operation. The inherited lock is an
         # RLock because proof submission re-enters normal chain operations.
         with self.lock:
             return _submit_proof_for_sub_chain(
-                self, main_chain, metadata_filter, zk_proof
+                self, main_chain, metadata_filter, zk_proof, allow_replacement=allow_replacement,
             )
+
+    def acknowledge_durable_proof(self, main_chain: Any, block: Block) -> None:
+        with self.lock:
+            _update_local_state_after_proof(self, main_chain, block, None)
 
     def should_submit_proof(self) -> bool:
         current_time = time.time()
@@ -447,11 +489,26 @@ class SubChain(Blockchain):
         return time_since_last >= self.proof_submission_interval and has_unsubmitted_block
 
     def auto_submit_proof_if_needed(self) -> bool:
-        if not self.auto_proof_submission:
-            return False
-        if self.should_submit_proof() and self.main_chain_connection:
-            return self.submit_proof_to_main(self.main_chain_connection)
-        return False
+        with self.lock:
+            _reconcile_proof_acknowledgements(self, force=False)
+            if (
+                not self.auto_proof_submission
+                or self.main_chain_connection is None
+                or not self.should_submit_proof()
+            ):
+                return False
+            now = time.monotonic()
+            if now < self._next_auto_proof_attempt or not has_unanchored_events(self, self.last_proof_block_index):
+                return False
+            submitted = False
+            try:
+                submitted = self.submit_proof_to_main(self.main_chain_connection)
+                return submitted
+            except ProofAnchorConflict as exc:
+                logger.warning("Could not automatically anchor %s: %s", self.name, exc)
+                return False
+            finally:
+                self._next_auto_proof_attempt = 0.0 if submitted else time.monotonic() + 5.0
 
     def get_entity_history(self, entity_id: str) -> list[dict[str, Any]]:
         entity_events = self.get_events_by_entity(entity_id)
@@ -485,7 +542,7 @@ class SubChain(Blockchain):
     def _force_ordering_block_creation(self, timeout: float) -> None:
         _force_block_creation(self.ordering_service, timeout)
 
-    def sync_chain(self):
+    def sync_chain(self) -> None:
         _sync_chain_for_sub_chain(self)
 
     def __str__(self) -> str:

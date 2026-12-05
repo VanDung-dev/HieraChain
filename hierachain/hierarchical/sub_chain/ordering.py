@@ -6,6 +6,8 @@ import logging
 from queue import Empty
 from typing import Any
 
+from hierachain.consensus.ordering.storage import _verify_chain_links
+from hierachain.core.block import Block
 from hierachain.core.blockchain import Blockchain
 
 logger = logging.getLogger(__name__)
@@ -55,8 +57,14 @@ def _check_divergence_and_rehydrate(
     return True
 
 
-def _apply_rehydrated_blocks(sub_chain: Any, all_blocks: list) -> None:
-    """Refresh the entire local chain from the reloaded block list."""
+def _apply_rehydrated_blocks(sub_chain: Any, all_blocks: list[Block]) -> None:
+    """Refresh local state from blocks verified by the ordering storage handler."""
+    if all_blocks and (
+        all_blocks[0].previous_hash != "0"
+        or any(type(block.index) is not int or block.index != index for index, block in enumerate(all_blocks))
+    ):
+        raise ValueError(f"Chain {sub_chain.name} has an invalid block sequence during rehydration")
+    _verify_chain_links(all_blocks)
     with sub_chain.lock:
         sub_chain.chain.clear()
         sub_chain.world_state.clear()
@@ -64,12 +72,6 @@ def _apply_rehydrated_blocks(sub_chain: Any, all_blocks: list) -> None:
             sub_chain.chain.append(block)
             sub_chain.world_state.apply_block(block)
         Blockchain._rebuild_event_indexes(sub_chain)
-
-    if not sub_chain.is_chain_valid():
-        raise ValueError(
-            f"Chain {sub_chain.name} failed integrity validation after rehydration"
-        )
-
 
 def _rehydrate_chain_from_ordering_service(
     sub_chain: Any, _latest_block_os: Any

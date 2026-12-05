@@ -8,6 +8,7 @@ from hierachain.hierarchical.hierarchy_manager.contracts import HierarchyHost
 
 if TYPE_CHECKING:
     from hierachain.domains.chains.domain_chain import DomainChain
+    from hierachain.hierarchical.sub_chain import SubChain
 
 logger = logging.getLogger(__name__)
 
@@ -16,64 +17,80 @@ class ChainOperationsMixin(HierarchyHost):
     def create_sub_chain(
         self, name: str, domain_type: str, metadata: dict[str, Any] | None = None
     ) -> bool:
-        existing = self.sub_chains.get(name)
-        if existing is not None and (
-            callable(getattr(existing, "prepare_transaction", None))
-            or getattr(existing, "domain_type", None) != domain_type
-        ):
-            return False
-
         from hierachain.domains.chains.domain_chain import DomainChain
 
-        sub_chain = DomainChain(
-            name,
-            domain_type,
-            metadata=metadata,
-            config={
-                "trusted_public_keys": getattr(
-                    self.main_chain, "trusted_public_keys", None
-                )
-            },
-            node_identity=getattr(self.main_chain, "node_identity", None),
-        )
+        with self._registry_lock:
+            existing = self.sub_chains.get(name)
+            if existing is not None and (
+                callable(getattr(existing, "prepare_transaction", None))
+                or getattr(existing, "domain_type", None) != domain_type
+            ):
+                return False
 
-        try:
             if existing is None:
-                self.add_sub_chain(name, sub_chain)
+                chain = DomainChain(
+                    name,
+                    domain_type,
+                    metadata=metadata,
+                    config={"trusted_public_keys": getattr(self.main_chain, "trusted_public_keys", None)},
+                    node_identity=getattr(self.main_chain, "node_identity", None),
+                )
+                try:
+                    self.add_sub_chain(name, chain)
+                except Exception:
+                    chain.shutdown()
+                    raise
             else:
-                self._replace_sub_chain_placeholder(name, existing, sub_chain)
-        except Exception:
-            sub_chain.shutdown()
-            raise
+                self._replace_sub_chain_placeholder(name, existing, metadata)
 
+        if existing is not None:
+            try:
+                self.transaction_manager.retry_pending()
+            except Exception:
+                logger.exception("DomainChain %s was promoted, but pending 2PC retries failed", name)
         return True
 
-    def _replace_sub_chain_placeholder(self, name: str, placeholder: Any, chain: DomainChain) -> None:
-        """Replace a restored generic chain with its concrete DomainChain participant."""
-        # Keep the placeholder running until its replacement is connected. Rewriting
-        # existing chain metadata here could delete SQLite block rows via REPLACE.
-        if not chain.connect_to_main_chain(self.main_chain):
-            raise RuntimeError(f"Failed to connect sub-chain to main chain: {name}")
+    def _replace_sub_chain_placeholder(
+        self, name: str, placeholder: SubChain, metadata: dict[str, Any] | None,
+    ) -> None:
+        from hierachain.domains.chains.domain_chain import DomainChain
 
-        self.sub_chains[name] = chain
-        if self.cross_level_sync:
-            self.cross_level_sync.connect_subchain(name, chain)
+        storage = placeholder.ordering_service.storage_handler.storage
+        if getattr(storage, "database_path", None) == ":memory:":
+            raise RuntimeError(f"Promoting {name} requires durable ordering storage")
+        config = {**(placeholder.custom_config or {}), "trusted_public_keys": placeholder.trusted_public_keys}
+        chain: DomainChain | None = None
+        placeholder.shutdown()
 
         try:
-            placeholder.shutdown()
+            chain = DomainChain(
+                name, placeholder.domain_type, metadata=metadata,
+                config=config, node_identity=placeholder.node_identity,
+            )
+            chain.auto_proof_submission = placeholder.auto_proof_submission
+            chain.proof_submission_interval = placeholder.proof_submission_interval
+            chain.last_proof_submission = placeholder.last_proof_submission
+            chain.last_proof_block_index = placeholder.last_proof_block_index
+            if not chain.domain_projection_healthy or not chain.connect_to_main_chain(self.main_chain):
+                raise RuntimeError(f"Failed to initialize DomainChain: {name}")
+            if self.cross_level_sync:
+                self.cross_level_sync.connect_subchain(name, chain)
+            if self.storage is not None and self.storage.store_chain(chain) is not True:
+                raise RuntimeError(f"Failed to persist DomainChain metadata: {name}")
         except Exception:
-            logger.exception("Could not shut down replaced sub-chain placeholder %s", name)
+            try:
+                if chain is not None:
+                    chain.shutdown()
+            finally:
+                self._restore_cross_level_registration(name, placeholder)
+                placeholder._start_ordering()
+            raise
+        self.sub_chains[name] = chain
 
-        self.transaction_manager.retry_pending()
-
-    def add_sub_chain(self, chain_name, sub_chain, *, persist: bool = True):
+    def add_sub_chain(self, chain_name, sub_chain, *, persist: bool = True) -> None:
         with self._registry_lock:
             if chain_name in self.sub_chains:
                 raise ValueError(f"Sub-chain {chain_name} already exists")
-
-            if hasattr(sub_chain, "auto_proof_submission"):
-                sub_chain.auto_proof_submission = self.auto_proof_submission
-                sub_chain.proof_submission_interval = self.proof_submission_interval
 
             main_chain = self.main_chain
             registered_before = chain_name in main_chain.registered_sub_chains
@@ -128,6 +145,9 @@ class ChainOperationsMixin(HierarchyHost):
                             f"Failed to persist sub-chain metadata: {chain_name}"
                         )
                 self.sub_chains[chain_name] = sub_chain
+                if hasattr(sub_chain, "auto_proof_submission"):
+                    sub_chain.proof_submission_interval = self.proof_submission_interval
+                    sub_chain.auto_proof_submission = self.auto_proof_submission
             except Exception:
                 if self.sub_chains.get(chain_name) is sub_chain:
                     del self.sub_chains[chain_name]

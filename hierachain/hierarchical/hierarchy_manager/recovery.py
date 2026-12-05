@@ -10,12 +10,12 @@ from __future__ import annotations
 import math
 from contextlib import ExitStack
 from copy import deepcopy
-from typing import TYPE_CHECKING, Any, cast
+from typing import Any, cast
 
-if TYPE_CHECKING:
-    from hierachain.hierarchical.hierarchy_manager.base import HierarchyManager
+from hierachain.hierarchical.hierarchy_manager.contracts import HierarchyHost
 
-def _restore_main_chain(self: HierarchyManager) -> None:
+
+def _restore_main_chain(self: HierarchyHost) -> None:
     """Restore and verify the signed MainChain history before accepting proofs."""
     from hierachain.consensus.ordering.storage import (
         _block_from_dict,
@@ -133,7 +133,7 @@ def _restore_main_chain(self: HierarchyManager) -> None:
     }
 
 
-def _restore_sub_chains(self: HierarchyManager) -> None:
+def _restore_sub_chains(self: HierarchyHost) -> None:
     """Recreate every persisted sub-chain before serving API requests."""
     if self.storage is None:
         return

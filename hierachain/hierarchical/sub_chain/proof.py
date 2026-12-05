@@ -9,6 +9,8 @@ from collections.abc import Callable
 from typing import Any, cast
 
 from hierachain.config.settings import settings
+from hierachain.core.event_contract import bound_internal_event_id
+from hierachain.core.proof_contract import is_proof_acknowledgement, proof_acknowledgement_id
 from hierachain.core.utils import sanitize_metadata_for_main_chain
 from hierachain.security.zk_prover import ZKProver
 
@@ -145,10 +147,11 @@ def _submit_proof_for_sub_chain(
     main_chain: Any,
     metadata_filter: Callable | None,
     zk_proof: bytes | None = None,
+    *,
+    allow_replacement: bool = False,
 ) -> bool:
     """Submit a cryptographic proof to the Main Chain."""
     from hierachain.cluster.cross_level_sync import (
-        _find_anchor_block,
         _persist_proof_anchor,
     )
 
@@ -211,23 +214,12 @@ def _submit_proof_for_sub_chain(
         return False
 
     state_root = metadata["latest_merkle_root"]
-    already_queued = any(
-        event.get("event") == "proof_submission"
-        and event.get("details", {}).get("sub_chain_name") == sub_chain.name
-        and event.get("details", {}).get("proof_hash") == latest_block.hash
-        and event.get("metadata", {}).get("latest_merkle_root") == state_root
-        for event in main_chain.pending_events
-    )
-    if not already_queued and _find_anchor_block(
-        main_chain, sub_chain.name, state_root, latest_block.hash
-    ) is None:
-        if not main_chain.add_proof(
-            sub_chain_name=sub_chain.name,
-            proof_hash=latest_block.hash,
-            metadata=metadata,
-            zk_proof=zk_proof,
-        ):
-            return False
+    options = {"allow_replacement": True} if allow_replacement else {}
+    if not main_chain.add_proof(
+        sub_chain_name=sub_chain.name, proof_hash=latest_block.hash,
+        metadata=metadata, zk_proof=zk_proof, **options,
+    ):
+        return False
 
     try:
         durable = _persist_proof_anchor(
@@ -238,8 +230,7 @@ def _submit_proof_for_sub_chain(
         return False
     if not durable:
         return False
-    if sub_chain.last_proof_block_index < latest_block.index:
-        _update_local_state_after_proof(sub_chain, main_chain, latest_block, zk_proof)
+    _update_local_state_after_proof(sub_chain, main_chain, latest_block, zk_proof)
     return True
 
 
@@ -250,23 +241,80 @@ def _update_local_state_after_proof(
     zk_proof: bytes | None
 ) -> None:
     """Update local state after successful proof submission."""
-    proof_event = {
+    receipt = getattr(main_chain, "latest_proofs", {}).get(sub_chain.name, {})
+    matches = receipt.get("proof_hash") == latest_block.hash
+    if latest_block.index > sub_chain.last_proof_block_index:
+        sub_chain.last_proof_submission = receipt.get("timestamp", time.time()) if matches else time.time()
+        sub_chain.last_proof_block_index = latest_block.index
+    _queue_proof_acknowledgement(
+        sub_chain, main_chain, latest_block,
+        receipt.get("zk_proof_included", zk_proof is not None) if matches else zk_proof is not None,
+    )
+    _reconcile_proof_acknowledgements(sub_chain)
+
+
+def _queue_proof_acknowledgement(
+    sub_chain: Any, main_chain: Any, block: Any, zk_proof_included: bool,
+) -> None:
+    event_id = proof_acknowledgement_id(sub_chain.name, block.index, block.hash)
+    sub_chain._pending_proof_acknowledgements.setdefault(event_id, {
         "entity_id": sub_chain.name,
         "event": "proof_submitted",
-        "event_id": f"proof-submitted:{sub_chain.name}:{latest_block.index}:{latest_block.hash}",
-        "timestamp": latest_block.timestamp,
+        "event_id": event_id,
         "details": {
-            "main_chain_name": getattr(main_chain, "name", str(main_chain)),
-            "proof_hash": latest_block.hash,
-            "block_index": latest_block.index,
-            "submitted_at": latest_block.timestamp,
-            "zk_proof_included": zk_proof is not None,
+            "main_chain_name": main_chain.name,
+            "proof_hash": block.hash,
+            "block_index": block.index,
+            "submitted_at": block.timestamp,
+            "zk_proof_included": zk_proof_included,
         },
-    }
+    })
 
-    sub_chain.add_event(proof_event)
-    sub_chain.last_proof_submission = time.time()
-    sub_chain.last_proof_block_index = latest_block.index
+
+def _reconcile_proof_acknowledgements(sub_chain: Any, *, force: bool = True) -> None:
+    pending = sub_chain._pending_proof_acknowledgements
+    if not pending or (not force and time.monotonic() < sub_chain._next_proof_acknowledgement_attempt):
+        return
+    retry = False
+    for original_id, proof_event in list(pending.items()):
+        try:
+            status = sub_chain.ordering_service.get_event_status(original_id, require_durable_rejection=True)
+            if status is not None and status["status"] == "ordered":
+                del pending[original_id]
+                continue
+            event_id = original_id
+            if status is not None and status["status"] == "rejected":
+                details = proof_event["details"]
+                event_id = proof_acknowledgement_id(
+                    sub_chain.name, details["block_index"], details["proof_hash"], replacement=True,
+                )
+            sub_chain.add_event({**proof_event, "event_id": event_id, "timestamp": time.time()})
+        except Exception:
+            logger.exception("Could not acknowledge durable MainChain proof %s on %s", original_id, sub_chain.name)
+            retry = True
+            continue
+        del pending[original_id]
+    sub_chain._next_proof_acknowledgement_attempt = time.monotonic() + 5.0 if retry else 0.0
+
+
+def _restore_proof_acknowledgements(sub_chain: Any, main_chain: Any) -> None:
+    get_proofs = getattr(main_chain, "get_proofs_by_sub_chain", None)
+    if not callable(get_proofs) or not hasattr(sub_chain, "_pending_proof_acknowledgements"):
+        return
+    completed = {
+        (event["details"]["block_index"], event["details"]["proof_hash"])
+        for block in sub_chain.chain
+        for event in block.to_event_list()
+        if is_proof_acknowledgement(event) and event.get("entity_id") == sub_chain.name
+    }
+    for proof in get_proofs(sub_chain.name):
+        index = proof["metadata"].get("latest_block_index")
+        proof_hash = proof["details"].get("proof_hash")
+        if (
+            type(index) is int and 0 <= index < len(sub_chain.chain)
+            and sub_chain.chain[index].hash == proof_hash and (index, proof_hash) not in completed
+        ):
+            _queue_proof_acknowledgement(sub_chain, main_chain, sub_chain.chain[index], proof.get("zk_proof") is not None)
 
 
 def _connect_sub_chain_to_main(sub_chain: Any, main_chain: Any) -> bool:
@@ -313,6 +361,7 @@ def _connect_sub_chain_to_main(sub_chain: Any, main_chain: Any) -> bool:
 
         if not _restore_proof_schedule(sub_chain, main_chain):
             return False
+        _restore_proof_acknowledgements(sub_chain, main_chain)
 
         registration_time = (
             registration.get("connected_at") if isinstance(registration, dict) else None
@@ -329,7 +378,7 @@ def _connect_sub_chain_to_main(sub_chain: Any, main_chain: Any) -> bool:
             connection_event = {
                 "entity_id": name,
                 "event": "main_chain_connection",
-                "event_id": f"main-connection:{name}:{main_name}",
+                "event_id": bound_internal_event_id(f"main-connection:{name}:{main_name}"),
                 "timestamp": registration_time,
                 "details": {
                     "main_chain_name": main_name,
@@ -359,10 +408,12 @@ def _restore_proof_schedule(sub_chain: Any, main_chain: Any) -> bool:
     latest = getattr(main_chain, "latest_proofs", {}).get(sub_chain.name)
     timestamp = latest.get("timestamp") if isinstance(latest, dict) else None
     block_index = latest.get("latest_block_index") if isinstance(latest, dict) else None
+    proof_hash = latest.get("proof_hash") if isinstance(latest, dict) else None
     finite_timestamp = _is_finite_number(timestamp)
     get_latest_block = getattr(sub_chain, "get_latest_block", None)
     latest_block = get_latest_block() if callable(get_latest_block) else None
     tip_index = getattr(latest_block, "index", None)
+    blocks = getattr(sub_chain, "chain", ())
     if (
         not isinstance(timestamp, (int, float))
         or isinstance(timestamp, bool)
@@ -375,6 +426,9 @@ def _restore_proof_schedule(sub_chain: Any, main_chain: Any) -> bool:
         or not isinstance(tip_index, int)
         or isinstance(tip_index, bool)
         or block_index > tip_index
+        or block_index >= len(blocks)
+        or not isinstance(proof_hash, str)
+        or proof_hash != getattr(blocks[block_index], "hash", None)
     ):
         # Missing or malformed proof metadata must make the child immediately
         # eligible for a fresh anchor instead of resetting the interval clock.

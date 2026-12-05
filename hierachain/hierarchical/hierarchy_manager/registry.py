@@ -17,16 +17,16 @@ from hierachain.hierarchical.channel import Channel
 from hierachain.hierarchical.channel.channel import _load_private_collections
 from hierachain.hierarchical.channel.policy import ChannelPolicy
 from hierachain.hierarchical.channel.types import ChannelStatus
+from hierachain.hierarchical.hierarchy_manager.contracts import HierarchyHost, RegistryResult
 from hierachain.hierarchical.hierarchy_manager.organization import _build_channel_orgs
 from hierachain.hierarchical.multi_org import MultiOrgNetwork, Organization
 
 if TYPE_CHECKING:
-    from hierachain.hierarchical.hierarchy_manager.base import HierarchyManager
     from hierachain.hierarchical.private_data import PrivateCollection
 
 logger = logging.getLogger(__name__)
 
-def _hierarchy_registry_snapshot(self: HierarchyManager) -> dict[str, Any]:
+def _hierarchy_registry_snapshot(self: HierarchyHost) -> dict[str, Any]:
     for channel in self.channels.values():
         for org_id, channel_org in channel.organizations.items():
             organization = self.organizations.get(org_id)
@@ -73,7 +73,7 @@ def _hierarchy_registry_snapshot(self: HierarchyManager) -> dict[str, Any]:
     }
 
 
-def _persist_hierarchy_registry(self: HierarchyManager) -> bool:
+def _persist_hierarchy_registry(self: HierarchyHost) -> bool:
     with self._registry_lock:
         if self.storage is None:
             return True
@@ -110,7 +110,7 @@ def _persist_hierarchy_registry(self: HierarchyManager) -> bool:
             return False
 
 
-def _restore_hierarchy_registry(self: HierarchyManager) -> None:
+def _restore_hierarchy_registry(self: HierarchyHost) -> None:
     load = getattr(self.storage, "load_hierarchy_registry", None)
     if not callable(load):
         return
@@ -133,7 +133,7 @@ def _restore_hierarchy_registry(self: HierarchyManager) -> None:
     raise RuntimeError("Failed to migrate hierarchy registry")
 
 
-def _apply_hierarchy_registry(self: HierarchyManager, state: dict[str, Any]) -> None:
+def _apply_hierarchy_registry(self: HierarchyHost, state: dict[str, Any]) -> None:
     """Refresh access metadata; existing ledgers consume their own durable suffix."""
     if (
         not isinstance(state, dict)
@@ -266,7 +266,9 @@ def _apply_hierarchy_registry(self: HierarchyManager, state: dict[str, Any]) -> 
     self._registry_state = deepcopy(state)
 
 
-def _mutate_registry(self: HierarchyManager, change: Callable[[], Any], failure_message: str) -> Any:
+def _mutate_registry(
+    self: HierarchyHost, change: Callable[[], RegistryResult], failure_message: str,
+) -> RegistryResult:
     with self._registry_lock:
         for _ in range(3):
             self._restore_hierarchy_registry()
