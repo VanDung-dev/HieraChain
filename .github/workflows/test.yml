@@ -247,8 +247,7 @@ jobs:
 
       - name: Run type checking
         run: >-
-          uv run --frozen --extra dev ty check
-          hierachain/
+          uv run --frozen --extra dev python -m scripts.check_types
           > type-check-results.txt 2>&1
 
       - name: Upload type check results
