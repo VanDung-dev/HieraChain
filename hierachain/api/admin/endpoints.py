@@ -5,9 +5,12 @@ API admin endpoints for System Management
 import os
 import threading
 import time
+import uuid
+from collections.abc import Callable
 from typing import Any
 
 from fastapi import APIRouter, Depends, HTTPException, Request, status
+from starlette.concurrency import run_in_threadpool
 
 from hierachain.api.admin.schemas import (
     NodeStatusResponse,
@@ -20,7 +23,8 @@ from hierachain.api.ledger.access import require_chain_write
 from hierachain.api.ledger.depds import get_hierarchy_manager
 from hierachain.config.settings import get_settings
 from hierachain.config.version import get_version
-from hierachain.consensus.ordering.types import OrderingBackpressureError
+from hierachain.consensus.ordering.types import OrderingBackpressureError, OrderingUnavailableError
+from hierachain.core.event_contract import EventConflictError, secure_event_id, validate_storable_event
 from hierachain.hierarchical.hierarchy_manager import HierarchyManager
 from hierachain.security.key_provider import CryptoError, LocalKeyProvider
 from hierachain.security.secure_logging import SecureLogger
@@ -38,7 +42,7 @@ _VERIFY_WINDOW_SECONDS = 60.0
 _NONCE_TTL_SECONDS = 600.0
 _verify_attempts: dict[str, list[float]] = {}
 _verify_attempts_lock = threading.Lock()
-_seen_nonces: dict[str, float] = {}
+_seen_nonces: dict[str, tuple[float, str]] = {}
 _nonce_lock = threading.Lock()
 _trusted_senders: tuple[str, float, frozenset[str]] | None = None
 _trusted_senders_lock = threading.Lock()
@@ -70,27 +74,29 @@ def _get_api_state_store() -> Any:
         return _api_state_store
 
 
-def _consume_nonce(nonce: str) -> None:
-    store = _get_api_state_store()
+def _consume_nonce(nonce: str) -> Callable[[], None]:
+    try:
+        store = _get_api_state_store()
+        reservation = store.reserve_nonce(nonce, time.time(), _NONCE_TTL_SECONDS) if store is not None else None
+    except Exception as exc:
+        logger.error("Replay protection store is unavailable", error=str(exc))
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="Replay protection store is unavailable.",
+        ) from exc
+
     if store is not None:
-        try:
-            accepted = store.consume_nonce(nonce, time.time(), _NONCE_TTL_SECONDS)
-        except Exception as exc:
-            logger.error("Replay protection store is unavailable", error=str(exc))
-            raise HTTPException(
-                status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
-                detail="Replay protection store is unavailable.",
-            ) from exc
-        if not accepted:
+        if reservation is None:
             raise HTTPException(
                 status_code=status.HTTP_409_CONFLICT,
                 detail="Event nonce has already been used.",
             )
-        return
+        return lambda: store.release_nonce(nonce, reservation)
 
     now = time.monotonic()
+    reservation = uuid.uuid4().hex
     with _nonce_lock:
-        expired = [key for key, seen_at in _seen_nonces.items() if now - seen_at > _NONCE_TTL_SECONDS]
+        expired = [key for key, (seen_at, _) in _seen_nonces.items() if now - seen_at > _NONCE_TTL_SECONDS]
         for key in expired:
             del _seen_nonces[key]
         if nonce in _seen_nonces:
@@ -98,7 +104,36 @@ def _consume_nonce(nonce: str) -> None:
                 status_code=status.HTTP_409_CONFLICT,
                 detail="Event nonce has already been used.",
             )
-        _seen_nonces[nonce] = now
+        _seen_nonces[nonce] = (now, reservation)
+
+    def release() -> None:
+        with _nonce_lock:
+            if _seen_nonces.get(nonce) == (now, reservation):
+                del _seen_nonces[nonce]
+
+    return release
+
+
+def _release_unjournaled_nonce(release: Callable[[], None]) -> None:
+    try:
+        release()
+    except Exception as exc:
+        logger.error("Could not release the nonce for an event that was not journaled", error=str(exc))
+
+
+def _admit_secure_event(
+    add_event: Callable[[dict[str, Any]], str], event_data: dict[str, Any], nonce: str,
+) -> str:
+    release = _consume_nonce(nonce)
+    try:
+        return add_event(event_data)
+    except OrderingBackpressureError as exc:
+        if not exc.journaled:
+            _release_unjournaled_nonce(release)
+        raise
+    except OrderingUnavailableError:
+        _release_unjournaled_nonce(release)
+        raise
 
 
 def _load_trusted_sender_keys() -> frozenset[str] | None:
@@ -328,19 +363,19 @@ async def add_secure_event(
                 detail="Event signer is not a trusted member of this network.",
             )
 
-        _consume_nonce(request.nonce)
-
         # Retain the signed content so ordering and journal replay can verify it again.
         event_data["signature_content"] = {
             key: value for key, value in event_data.items()
             if key not in {"sender", "signature"}
         }
         event_data["event"] = request.event_type
+        event_data["event_id"] = secure_event_id(request.sender, request.nonce)
         if request.timestamp is None:
             event_data["timestamp"] = time.time()
+        validate_storable_event(event_data)
 
         # 2. Journal and queue the verified event for asynchronous ordering.
-        event_hash = chain.add_event(event_data)
+        event_hash = await run_in_threadpool(_admit_secure_event, chain.add_event, event_data, request.nonce)
 
         logger.audit(
             action="submit_secure",
@@ -359,6 +394,10 @@ async def add_secure_event(
         raise HTTPException(status_code=503, detail={
             "message": str(exc), "event_id": exc.event_id, "journaled": exc.journaled,
         }) from exc
+    except OrderingUnavailableError as exc:
+        raise HTTPException(status_code=503, detail=str(exc)) from exc
+    except EventConflictError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
     except ValueError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
     except Exception as e:

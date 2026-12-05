@@ -6,20 +6,23 @@ Add business events to a sub-chain with optional off-chain
 
 import re
 import time
-from typing import Any
+from typing import Annotated, Any
 
-from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException
+from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Query
+from starlette.concurrency import run_in_threadpool
 
-from hierachain.api.ledger.access import require_chain_write
+from hierachain.api.ledger.access import authenticated_user_id, require_chain_read, require_chain_write
 from hierachain.api.ledger.depds import get_hierarchy_manager
-from hierachain.api.ledger.schemas import EventRequest, EventResponse
+from hierachain.api.ledger.schemas import ChannelEventStatusResponse, EventRequest, EventResponse, EventStatusResponse
 from hierachain.api.storage.endpoint_helpers import process_event_details
 from hierachain.api.websocket.manager import ws_manager
 from hierachain.config.settings import get_settings
-from hierachain.consensus.ordering.types import OrderingBackpressureError
+from hierachain.consensus.ordering.types import OrderingBackpressureError, OrderingStatus, OrderingUnavailableError
+from hierachain.core.event_contract import EventConflictError, new_event_id, validate_event_id
+from hierachain.hierarchical.channel.types import ChannelEventResult
 from hierachain.hierarchical.hierarchy_manager import HierarchyManager
 from hierachain.security.secure_logging import SecureLogger
-from hierachain.security.verify.api_key_verifier import require_event_access
+from hierachain.security.verify.api_key_verifier import require_chain_access, require_event_access
 from hierachain.security.verify.signature_verifier import SignatureVerifier, normalize_ledger_event_fields
 
 router = APIRouter(tags=["HieraChain"])
@@ -168,16 +171,22 @@ async def add_event(
     event = _build_event_data(event_request, inline_details, cid_info, submitted_by)
 
     try:
-        event_id = sub_chain.add_event(event)
+        result = await run_in_threadpool(sub_chain.add_event_result, event)
     except OrderingBackpressureError as exc:
         raise HTTPException(status_code=503, detail={
             "message": str(exc), "event_id": exc.event_id, "journaled": exc.journaled,
         }) from exc
+    except OrderingUnavailableError as exc:
+        raise HTTPException(status_code=503, detail=str(exc)) from exc
+    except EventConflictError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
     except ValueError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
 
     _log_event_success(chain_name, event["entity_id"], cid_info)
-    await ws_manager.broadcast_event(chain_name, {**event, "event_id": event_id})
+    event_id = result.event_id
+    if result.newly_journaled:
+        await ws_manager.broadcast_event(chain_name, {**event, "event_id": event_id})
 
     return EventResponse(
         success=True,
@@ -186,6 +195,34 @@ async def add_event(
         ),
         event_id=event_id
     )
+
+
+@router.get(
+    "/chains/{chain_name}/events/status",
+    response_model=EventStatusResponse,
+    dependencies=[Depends(require_chain_read)],
+)
+def get_chain_event_status(
+    chain_name: str,
+    event_id: Annotated[str, Query(min_length=1)],
+    manager: HierarchyManager = Depends(get_hierarchy_manager),
+) -> EventStatusResponse:
+    try:
+        validate_event_id(event_id)
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+    chain = manager.get_sub_chain(chain_name)
+    if chain is None:
+        raise HTTPException(status_code=404, detail=f"Sub-chain '{chain_name}' not found")
+
+    ordering_service = chain.ordering_service
+    result = ordering_service.get_event_status(event_id, require_durable_rejection=True)
+    if result is None:
+        if ordering_service.status not in (OrderingStatus.ACTIVE, OrderingStatus.LOCKDOWN):
+            raise HTTPException(status_code=503, detail="Event status is temporarily unavailable")
+        raise HTTPException(status_code=404, detail="Event not found")
+
+    return EventStatusResponse(chain_name=chain_name, event_id=event_id, status=result["status"])
 
 
 @router.post(
@@ -200,7 +237,7 @@ async def add_channel_event(
     auth_context: dict[str, Any] = Depends(require_event_access),
     manager: HierarchyManager = Depends(get_hierarchy_manager),
 ) -> EventResponse:
-    channel = manager.get_channel(channel_id)
+    channel = await run_in_threadpool(manager.get_channel, channel_id)
     if channel is None:
         raise HTTPException(status_code=404, detail=f"Channel '{channel_id}' not found")
 
@@ -219,13 +256,21 @@ async def add_channel_event(
         background_tasks=background_tasks,
     )
     event = _build_event_data(event_request, inline_details, cid_info, user_id)
+    event_id = event_request.event_id if event_request.event_id is not None else new_event_id()
+    event["event_id"] = event_id
 
     try:
-        accepted = channel.submit_event(event, org_id, submitter_user_id=user_id)
+        result = await run_in_threadpool(
+            channel.submit_event_result, event, org_id, submitter_user_id=user_id,
+        )
+    except EventConflictError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
     except RuntimeError as exc:
         api_logger.error("Channel event persistence failed", channel_id=channel_id)
         raise HTTPException(status_code=503, detail="Channel event could not be persisted") from exc
-    if not accepted:
+    if result is ChannelEventResult.DENIED:
         raise HTTPException(
             status_code=403,
             detail="User is not authorized to submit events to this channel",
@@ -239,8 +284,34 @@ async def add_channel_event(
         org_id=org_id,
         entity_id=event["entity_id"],
     )
-    await ws_manager.broadcast_channel_event(channel_id, event)
+    if result is ChannelEventResult.ACCEPTED:
+        await ws_manager.broadcast_channel_event(channel_id, event)
     return EventResponse(
         success=True,
-        message=f"Event added to channel '{channel_id}'",
+        message=f"Event queued for channel '{channel_id}'",
+        event_id=event_id,
     )
+
+
+@router.get("/channels/{channel_id}/events/status", response_model=ChannelEventStatusResponse)
+def get_channel_event_status(
+    channel_id: str,
+    event_id: Annotated[str, Query(min_length=1)],
+    auth_context: dict[str, Any] = Depends(require_chain_access),
+    manager: HierarchyManager = Depends(get_hierarchy_manager),
+) -> ChannelEventStatusResponse:
+    channel = manager.get_channel(channel_id)
+    if channel is None:
+        raise HTTPException(status_code=404, detail=f"Channel '{channel_id}' not found")
+    try:
+        validate_event_id(event_id)
+        status = channel.get_event_status(event_id, authenticated_user_id(auth_context))
+    except PermissionError as exc:
+        raise HTTPException(status_code=403, detail=str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+    except RuntimeError as exc:
+        raise HTTPException(status_code=503, detail="Event status is temporarily unavailable") from exc
+    if status is None:
+        raise HTTPException(status_code=404, detail="Event not found")
+    return ChannelEventStatusResponse(channel_id=channel_id, event_id=event_id, status=status)

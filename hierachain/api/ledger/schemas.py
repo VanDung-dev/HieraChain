@@ -12,7 +12,7 @@ IPFS Integration:
 - Backward compatible with existing on-chain data
 """
 
-from typing import Any
+from typing import Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
@@ -200,6 +200,18 @@ class EventResponse(BaseModel):
     event_id: str | None = Field(None, description="Generated event ID")
 
 
+class EventStatusResponse(BaseModel):
+    chain_name: str
+    event_id: str
+    status: Literal["pending", "processing", "certified", "ordered", "rejected"]
+
+
+class ChannelEventStatusResponse(BaseModel):
+    channel_id: str
+    event_id: str
+    status: Literal["pending", "ordered"]
+
+
 class ChainInfoResponse(BaseModel):
     """Response schema for chain information"""
     model_config = ConfigDict(
@@ -226,7 +238,10 @@ class ProofSubmissionResponse(BaseModel):
             "example": {
                 "success": True,
                 "message": "Proof from 'ProductionChain' added to Main Chain",
-                "proof_id": "main_chain_5_2"
+                "proof_id": "PROOF-5",
+                "proof_hash": "4f4bb59f98bfce90b00534973d9186742cafc746a39e12ef15ed52dff03d67d6",
+                "main_chain_block_index": 5,
+                "sub_chain_block_index": 2,
             }
         }
     )
@@ -234,6 +249,9 @@ class ProofSubmissionResponse(BaseModel):
     success: bool = Field(..., description="Whether the operation was successful")
     message: str = Field(..., description="Response message")
     proof_id: str | None = Field(None, description="Generated proof ID")
+    proof_hash: str | None = None
+    main_chain_block_index: int | None = None
+    sub_chain_block_index: int | None = None
 
 
 class EntityTraceResponse(BaseModel):
