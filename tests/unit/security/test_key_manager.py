@@ -18,7 +18,7 @@ from hierachain.security import KeyManager, initialize_default_keys
 from hierachain.security.key_manager import HashedKeyStorage
 
 
-def test_key_manager_initialization():
+def test_key_manager_initialization() -> None:
     """Test KeyManager initialization"""
 
     def init_key_manager():
@@ -34,7 +34,7 @@ def test_key_manager_initialization():
     assert km.cache_ttl == 300
 
 
-def test_is_valid_with_valid_key():
+def test_is_valid_with_valid_key() -> None:
     """Test is_valid method with a valid key"""
     # Mock storage backend with get method (like Redis)
     mock_storage = Mock()
@@ -52,7 +52,7 @@ def test_is_valid_with_valid_key():
     mock_storage.get.assert_any_call(f"api_key:{_key_digest(valid_key)}")
 
 
-def test_is_valid_with_invalid_key():
+def test_is_valid_with_invalid_key() -> None:
     """Test is_valid method with an invalid key"""
     km = KeyManager()
 
@@ -68,7 +68,7 @@ def test_is_valid_with_invalid_key():
     assert all(result is False for result in results)
 
 
-def test_is_valid_with_expired_key():
+def test_is_valid_with_expired_key() -> None:
     """Test is_valid method with an expired key"""
     # Mock storage backend with get method (like Redis)
     mock_storage = Mock()
@@ -83,7 +83,7 @@ def test_is_valid_with_expired_key():
     assert result is False
 
 
-def test_is_revoked_with_revoked_key():
+def test_is_revoked_with_revoked_key() -> None:
     """Test is_revoked method with a revoked key"""
     km = KeyManager()
     revoked_key = "revoked_key_123456789012345"
@@ -93,7 +93,7 @@ def test_is_revoked_with_revoked_key():
     assert result is True
 
 
-def test_is_revoked_with_non_revoked_key():
+def test_is_revoked_with_non_revoked_key() -> None:
     """Test is_revoked method with a non-revoked key"""
     km = KeyManager()
     non_revoked_key = "non_revoked_key_123456789012345"
@@ -125,7 +125,7 @@ def test_revocation_digest_cannot_authenticate_and_survives_restart(tmp_path: Pa
     assert key.encode() not in path.read_bytes()
 
 
-def test_has_permission_with_valid_permission():
+def test_has_permission_with_valid_permission() -> None:
     """Test has_permission method with valid permission"""
     # Mock storage backend with get method (like Redis)
     mock_storage = Mock()
@@ -143,7 +143,7 @@ def test_has_permission_with_valid_permission():
     assert all(results)
 
 
-def test_has_permission_with_wildcard_permission():
+def test_has_permission_with_wildcard_permission() -> None:
     """Test has_permission method with wildcard 'all' permission"""
     # Mock storage backend with get method (like Redis)
     mock_storage = Mock()
@@ -162,7 +162,7 @@ def test_has_permission_with_wildcard_permission():
     assert all(results)
 
 
-def test_has_permission_without_permission():
+def test_has_permission_without_permission() -> None:
     """Test has_permission method without required permission"""
     # Mock storage backend with get method (like Redis)
     mock_storage = Mock()
@@ -174,7 +174,7 @@ def test_has_permission_without_permission():
     assert result is False
 
 
-def test_get_user_with_valid_key():
+def test_get_user_with_valid_key() -> None:
     """Test get_user method with a valid key"""
     # Mock storage backend with get method (like Redis)
     mock_storage = Mock()
@@ -186,7 +186,7 @@ def test_get_user_with_valid_key():
     assert result == 'specific_user'
 
 
-def test_get_user_with_invalid_key():
+def test_get_user_with_invalid_key() -> None:
     """Test get_user method with an invalid key"""
     km = KeyManager()
     invalid_key = "invalid_key_123456789012345"
@@ -195,7 +195,7 @@ def test_get_user_with_invalid_key():
     assert result is None
 
 
-def test_get_app_details_with_valid_key():
+def test_get_app_details_with_valid_key() -> None:
     """Test get_app_details method with a valid key"""
     # Mock storage backend with get method (like Redis)
     mock_storage = Mock()
@@ -215,7 +215,7 @@ def test_get_app_details_with_valid_key():
     assert result == app_details
 
 
-def test_get_app_details_with_invalid_key():
+def test_get_app_details_with_invalid_key() -> None:
     """Test get_app_details method with an invalid key"""
     # Mock storage backend with get method (like Redis)
     mock_storage = Mock()
@@ -227,7 +227,7 @@ def test_get_app_details_with_invalid_key():
     assert result is None
 
 
-def test_cache_key():
+def test_cache_key() -> None:
     """Test cache_key method"""
     # Mock storage backend with get method (like Redis)
     mock_storage = Mock()
@@ -257,7 +257,7 @@ def test_expired_key_cache_reloads_updated_storage_data() -> None:
     assert manager.get_user(api_key) == "updated-user"
 
 
-def test_create_key():
+def test_create_key() -> None:
     """Test create_key method"""
     km = KeyManager()
     user_id = "new_user"
@@ -280,7 +280,7 @@ def test_create_key():
     assert stored_data['app_details'] == app_details
 
 
-def test_revoke_key():
+def test_revoke_key() -> None:
     """Test revoke_key method"""
     km = KeyManager()
     test_key = "revoke_key_123456789012345"
@@ -304,7 +304,7 @@ def test_revoke_key():
     assert _key_digest(test_key) not in km.key_cache
 
 
-def test_initialize_default_keys():
+def test_initialize_default_keys() -> None:
     """Test initialize_default_keys function"""
     result = initialize_default_keys()
 
@@ -328,7 +328,7 @@ def test_initialize_default_keys_rejects_legacy_production_alias(
         initialize_default_keys()
 
 
-def test_is_valid_with_edge_cases():
+def test_is_valid_with_edge_cases() -> None:
     """Test is_valid method with edge cases"""
     km = KeyManager()
 
@@ -354,7 +354,7 @@ def test_is_valid_with_edge_cases():
     assert km.is_valid(long_key) is True
 
 
-def test_has_permission_with_special_characters():
+def test_has_permission_with_special_characters() -> None:
     """Test has_permission with special characters in resource names"""
     # Mock storage backend
     mock_storage = Mock()
@@ -380,7 +380,7 @@ def test_has_permission_with_special_characters():
     assert not results[3]  # Last one should be False
 
 
-def test_create_key_with_various_inputs():
+def test_create_key_with_various_inputs() -> None:
     """Test create_key with various inputs including edge cases"""
     km = KeyManager()
 
@@ -399,7 +399,7 @@ def test_create_key_with_various_inputs():
         assert len(api_key) > 16
 
 
-def test_revoke_key_nonexistent():
+def test_revoke_key_nonexistent() -> None:
     """Test revoke_key with nonexistent key"""
     km = KeyManager()
     # Should not throw exception
@@ -407,10 +407,10 @@ def test_revoke_key_nonexistent():
     assert km.is_revoked("nonexistent_key") is True
 
 
-def test_key_creation_performance(benchmark):
+def test_key_creation_performance(benchmark) -> None:
     """Test performance of key creation operations"""
     km = KeyManager()
-    def test_multiple_keys():
+    def test_multiple_keys() -> None:
         start_time = time.perf_counter()
 
         # Create 100keys to test performance
@@ -428,11 +428,11 @@ def test_key_creation_performance(benchmark):
     benchmark(test_multiple_keys)
 
 
-def test_key_validation_performance(benchmark):
+def test_key_validation_performance(benchmark) -> None:
     """Test performance of key validation operations"""
     km = KeyManager()
 
-    def create_keys():
+    def create_keys() -> None:
         # Create testkeys
         created_keys = []
         for i in range(100):
@@ -453,7 +453,7 @@ def test_key_validation_performance(benchmark):
     benchmark(create_keys)
 
 
-def test_permission_check_performance(benchmark):
+def test_permission_check_performance(benchmark) -> None:
     """Test performance of permission checking operations"""
     # Mock storage backend with get method (like Redis)
     mock_storage = Mock()
@@ -465,7 +465,7 @@ def test_permission_check_performance(benchmark):
     km = KeyManager(storage_backend=mock_storage)
     test_key = "perf_test_key_123456789012345"
     
-    def test_multiple_permissions():
+    def test_multiple_permissions() -> None:
         start_time =time.perf_counter()
 
         # Check permissions 1000 times
@@ -482,7 +482,7 @@ def test_permission_check_performance(benchmark):
     benchmark(test_multiple_permissions)
 
 
-def test_security_injection_attacks():
+def test_security_injection_attacks() -> None:
     """Test resistance to injection attacks"""
     km = KeyManager()
     
@@ -513,7 +513,7 @@ def test_security_injection_attacks():
         assert "'" not in injection_key or "\"" not in injection_key
 
 
-def test_security_xss_attacks():
+def test_security_xss_attacks() -> None:
     """Testresistance to XSS attacks in app details"""
     km = KeyManager()
     
@@ -543,7 +543,7 @@ def test_security_xss_attacks():
         assert details is not None
 
 
-def test_security_directory_traversal():
+def test_security_directory_traversal() -> None:
     """Test resistance to directory traversal attacks"""
     km = KeyManager()
     

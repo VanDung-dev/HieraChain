@@ -12,7 +12,7 @@ from hierachain.consensus.ordering.types import PendingEvent
 class BlockBuilder:
     """Builds blocks from ordered events"""
     
-    def __init__(self, config: dict[str, Any]):
+    def __init__(self, config: dict[str, Any]) -> None:
         self.config = config
         self.block_size = config.get("block_size", 100)
         self.batch_timeout = config.get("batch_timeout", 0.5)

@@ -51,8 +51,8 @@ class KeyStorage:
     Handles API key storage operations.
     Supports both Redis-like (with set/get methods) and dict-like storage backends.
     """
-    def __init__(self, key_manager: "KeyManager"):
-        self.km = key_manager
+    def __init__(self, key_manager: "KeyManager") -> None:
+        self.km: 'KeyManager' = key_manager
 
     def get(self, api_key: str) -> dict | None:
         """
@@ -83,7 +83,7 @@ class KeyStorage:
             logger.error("Error retrieving key from storage", error=str(e))
             return None
 
-    def set(self, api_key: str, data: dict):
+    def set(self, api_key: str, data: dict) -> None:
         """
         Store key data in storage.
 

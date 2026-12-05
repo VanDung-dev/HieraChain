@@ -7,11 +7,11 @@ from typing import Any, NoReturn
 
 
 def dumps_json(
-    value: Any,
+    value: object,
     *,
     sort_keys: bool = False,
     indent: int | None = None,
-    default: Callable[[Any], Any] | None = None,
+    default: Callable[[object], object] | None = None,
 ) -> str:
     """Encode JSON values without silently converting non-finite numbers."""
     return json.dumps(
@@ -36,6 +36,6 @@ def loads_json(value: str | bytes | bytearray) -> Any:
     return json.loads(value, parse_constant=_reject_constant, parse_float=_parse_float)
 
 
-def dumps_canonical_json(value: Any, *, default: Callable[[Any], Any] | None = None) -> bytes:
+def dumps_canonical_json(value: object, *, default: Callable[[object], object] | None = None) -> bytes:
     """Encode sorted, compact JSON for hashes and signatures."""
     return dumps_json(value, sort_keys=True, default=default).encode("utf-8")

@@ -42,7 +42,7 @@ class ResourceStressTestResult:
     # Resource monitoring metrics
     metrics_history: List[ResourceMetrics] = field(default_factory=list)
     
-    def __post_init__(self):
+    def __post_init__(self) -> None:
         self.lock = threading.Lock()
         
     def add_metric(self, metric: ResourceMetrics) -> None:
@@ -99,7 +99,7 @@ class TestResourceMonitoring:
             node_id = parts[0]
             self.node_status[node_id] = NodeStatus(node_id=node_id, url=f"http://{node}")
 
-    def _assert_live_metrics(self, results):
+    def _assert_live_metrics(self, results) -> None:
         expected_nodes = set(self.stress_tester.node_status)
         assert results.total_requests > 0
         assert results.successful_requests > 0
@@ -115,7 +115,7 @@ class TestResourceMonitoring:
             for metric in results.metrics_history
         ), "Docker resource counters must contain finite, non-default measurements"
         
-    def test_cpu_usage_monitoring(self):
+    def test_cpu_usage_monitoring(self) -> None:
         """Test CPU usage monitoring."""
         # Run test for 30 seconds
         results = self.stress_tester.run_resource_stress_test(30)
@@ -127,7 +127,7 @@ class TestResourceMonitoring:
         
         logger.info("Average CPU usage: %.1f%%", avg_cpu)
         
-    def test_memory_usage_monitoring(self):
+    def test_memory_usage_monitoring(self) -> None:
         """Test memory usage monitoring."""
         # Run test for 30 seconds
         results = self.stress_tester.run_resource_stress_test(30)
@@ -139,7 +139,7 @@ class TestResourceMonitoring:
         
         logger.info("Average Memory usage: %.1fMB", avg_memory)
         
-    def test_disk_usage_monitoring(self):
+    def test_disk_usage_monitoring(self) -> None:
         """Test disk usage monitoring."""
         # Run test for 30 seconds
         results = self.stress_tester.run_resource_stress_test(30)
@@ -151,7 +151,7 @@ class TestResourceMonitoring:
         
         logger.info("Average block I/O: %.3fMB/s", avg_disk)
         
-    def test_network_io_monitoring(self):
+    def test_network_io_monitoring(self) -> None:
         """Test network IO monitoring."""
         # Run test for 30 seconds
         results = self.stress_tester.run_resource_stress_test(30)
@@ -163,7 +163,7 @@ class TestResourceMonitoring:
         
         logger.info("Average Network IO: %.1fMB/s", avg_network)
         
-    def test_combined_resource_monitoring(self):
+    def test_combined_resource_monitoring(self) -> None:
         """Test combined resource monitoring."""
         # Run test for 45 seconds
         results = self.stress_tester.run_resource_stress_test(45)

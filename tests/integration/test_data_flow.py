@@ -75,7 +75,7 @@ def _wait_for_latest_block(chain, max_retries=20, delay=0.1):
     return latest_block
 
 
-def test_end_to_end_flow():
+def test_end_to_end_flow() -> None:
     chain_name = "test_flow_chain"
     data_dir = f"data/{chain_name}"
     schema = EVENT_SCHEMA

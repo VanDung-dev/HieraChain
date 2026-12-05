@@ -10,7 +10,7 @@ from typing import Any
 class TransactionManager:
     """Manages two-phase-commit (2PC) transaction lifecycle."""
 
-    def __init__(self):
+    def __init__(self) -> None:
         self._pending: dict[str, dict[str, Any]] = {}
         self._committed: set[str] = set()
 

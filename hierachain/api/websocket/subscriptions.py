@@ -13,7 +13,7 @@ class SubscriptionManager:
     Handles channel subscriptions (per-chain, per-event-type).
     """
     
-    def __init__(self):
+    def __init__(self) -> None:
         # Chain subscribers: chain_name -> set of connection_ids
         self.chain_subscribers: dict[str, set[str]] = {}
         
@@ -23,35 +23,35 @@ class SubscriptionManager:
         # All subscribers (for broadcast)
         self.all_subscribers: set[str] = set()
     
-    def add_to_all(self, connection_id: str):
+    def add_to_all(self, connection_id: str) -> None:
         """Add connection to broadcast all."""
         self.all_subscribers.add(connection_id)
     
-    def remove_from_all(self, connection_id: str):
+    def remove_from_all(self, connection_id: str) -> None:
         """Remove connection from broadcast all."""
         self.all_subscribers.discard(connection_id)
     
-    def subscribe_to_chain(self, connection_id: str, chain_name: str):
+    def subscribe_to_chain(self, connection_id: str, chain_name: str) -> None:
         """Subscribe connection to a chain."""
         if chain_name and chain_name != "all":
             if chain_name not in self.chain_subscribers:
                 self.chain_subscribers[chain_name] = set()
             self.chain_subscribers[chain_name].add(connection_id)
     
-    def unsubscribe_from_chain(self, connection_id: str, chain_name: str):
+    def unsubscribe_from_chain(self, connection_id: str, chain_name: str) -> None:
         """Unsubscribe connection from a chain."""
         if chain_name and chain_name != "all":
             if chain_name in self.chain_subscribers:
                 self.chain_subscribers[chain_name].discard(connection_id)
     
-    def subscribe_to_event_type(self, connection_id: str, chain_name: str, event_type: str):
+    def subscribe_to_event_type(self, connection_id: str, chain_name: str, event_type: str) -> None:
         """Subscribe connection to an event type."""
         key = (chain_name, event_type)
         if key not in self.event_type_subscribers:
             self.event_type_subscribers[key] = set()
         self.event_type_subscribers[key].add(connection_id)
     
-    def unsubscribe_from_all_event_types(self, connection_id: str, chain_name: str, event_types: set):
+    def unsubscribe_from_all_event_types(self, connection_id: str, chain_name: str, event_types: set) -> None:
         """Unsubscribe connection from all event types."""
         for event_type in event_types:
             key = (chain_name, event_type)
@@ -89,14 +89,14 @@ class SubscriptionManager:
             "event_types_count": len(self.event_type_subscribers)
         }
     
-    def clear(self):
+    def clear(self) -> None:
         """Clear all subscriptions."""
         self.chain_subscribers.clear()
         self.event_type_subscribers.clear()
         self.all_subscribers.clear()
 
 
-def reset_subscription(sub: WebSocketSubscription):
+def reset_subscription(sub: WebSocketSubscription) -> None:
     """Reset subscription to default values."""
     sub.chain_name = "all"
     sub.event_types.clear()

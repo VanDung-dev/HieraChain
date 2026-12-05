@@ -87,7 +87,7 @@ BYPASS_TECHNIQUES = [
 class AuthBypassProbe(BaseProbe):
     """Probe for authentication bypass vulnerabilities."""
     
-    async def run(self):
+    async def run(self) -> None:
         """Run all bypass attempts."""
         async with httpx.AsyncClient(
             base_url=self.base_url,
@@ -102,7 +102,7 @@ class AuthBypassProbe(BaseProbe):
                 for technique in BYPASS_TECHNIQUES:
                     await self._try_bypass(client, method, endpoint, technique)
     
-    async def _check_auth_status(self, client: httpx.AsyncClient):
+    async def _check_auth_status(self, client: httpx.AsyncClient) -> None:
         """Check if authentication is currently enabled."""
         result = ProbeResult(
             name="auth_status_check",
@@ -140,7 +140,7 @@ class AuthBypassProbe(BaseProbe):
         method: str, 
         endpoint: str, 
         technique: dict
-    ):
+    ) -> None:
         """Try a single bypass technique."""
         result = ProbeResult(
             name=f"bypass_{technique['name']}",
@@ -200,7 +200,7 @@ class AuthBypassProbe(BaseProbe):
 class QueryStringAuthProbe(BaseProbe):
     """Test if API key can be passed via query string."""
     
-    async def run(self):
+    async def run(self) -> None:
         """Test query string authentication."""
         async with httpx.AsyncClient(
             base_url=self.base_url,
@@ -237,7 +237,7 @@ class QueryStringAuthProbe(BaseProbe):
 if __name__ == "__main__":
     args = parse_args("Test authentication bypass techniques")
     
-    async def run_all():
+    async def run_all() -> None:
         # Run main bypass probe
         probe = AuthBypassProbe(
             base_url=args.base_url,

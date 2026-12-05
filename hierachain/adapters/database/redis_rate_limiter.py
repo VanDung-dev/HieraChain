@@ -18,7 +18,7 @@ class RedisRateLimiter:
             host=host, port=port, db=db,
             socket_connect_timeout=2, socket_timeout=2, decode_responses=True,
         )
-        self.limit = requests_per_minute
+        self.limit: int = requests_per_minute
 
     @staticmethod
     def _key(ip: str) -> str:

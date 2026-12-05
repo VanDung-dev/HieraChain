@@ -139,9 +139,9 @@ class RealStressClient:
         self,
         nodes: list[str] | None = None,
         timeout: float = 15.0,
-    ):
+    ) -> None:
         self.nodes = nodes or DEFAULT_NODES
-        self.timeout = timeout
+        self.timeout: float = timeout
         self.node_status: dict[str, NodeStatus] = {}
         self.lock = threading.Lock()
         self.results = StressTestResult()

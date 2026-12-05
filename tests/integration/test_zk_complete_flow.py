@@ -84,7 +84,7 @@ def zk_context():
 # SCENARIO 1: NORMAL OPERATIONS (Happy Path)
 # =========================================================================
 
-def test_full_lifecycle_success(zk_context):
+def test_full_lifecycle_success(zk_context) -> None:
     """
     Verify the complete lifecycle of a block with ZK proof:
     Create Previous Block -> Generate Proof -> Create Consensus Event -> Validate.
@@ -179,7 +179,7 @@ def test_full_lifecycle_success(zk_context):
 # SCENARIO 2: SECURITY VIOLATIONS (Attacks)
 # =========================================================================
 
-def test_security_fake_proof_attack(zk_context):
+def test_security_fake_proof_attack(zk_context) -> None:
     """
     Attack Scenario: Malicious authority tries to submit a block with 
     a valid-looking proof that doesn't actually match the state transition.
@@ -233,7 +233,7 @@ def test_security_fake_proof_attack(zk_context):
     assert is_valid is False, "Block with mismatched proof should be rejected"
 
 
-def test_security_proof_tampering(zk_context):
+def test_security_proof_tampering(zk_context) -> None:
     """
     Attack Scenario: Man-in-the-Middle modifies the proof bytes.
     """
@@ -274,7 +274,7 @@ def test_security_proof_tampering(zk_context):
     assert is_valid is False
 
 
-def test_security_replay_attack(zk_context):
+def test_security_replay_attack(zk_context) -> None:
     """
     Attack Scenario: Attacker reuses a valid proof from Block 100 for Block 200.
     """
@@ -315,7 +315,7 @@ def test_security_replay_attack(zk_context):
 # SCENARIO 3: SYSTEM RESILIENCE (Configuration & Errors)
 # =========================================================================
 
-def test_resilience_missing_keys_in_production(zk_context):
+def test_resilience_missing_keys_in_production(zk_context) -> None:
     """
     System Fault: Admin configures Production mode but forgets keys.
     System should fail safely (reject blocks) rather than crashing or accepting invalid.
@@ -354,7 +354,7 @@ def test_resilience_missing_keys_in_production(zk_context):
     assert is_valid is False
 
 
-def test_resilience_invalid_input_data(zk_context):
+def test_resilience_invalid_input_data(zk_context) -> None:
     """
     System Fault: Malformed data references (e.g. invalid state root length).
     Verifiers should reject immediately without crypto check.
@@ -381,7 +381,7 @@ def test_resilience_invalid_input_data(zk_context):
     assert is_valid is False
 
 
-def test_zk_exception_handling(zk_context):
+def test_zk_exception_handling(zk_context) -> None:
     """
     Verify that ZKProvingError and ZKVerificationError are raised correctly
     when critical errors occur (e.g. invalid modes).

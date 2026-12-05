@@ -9,12 +9,12 @@ from .base_probe import BaseProbe, parse_args, run_probe, ProbeResult
 
 
 class SSRFProbe(BaseProbe):
-    async def run(self):
+    async def run(self) -> None:
         print(f"[*] Starting SSRF Probe against {self.base_url}...", file=sys.stderr)
         async with httpx.AsyncClient(timeout=self.timeout) as client:
             await self.check_ssrf_contract(client)
 
-    async def check_ssrf_contract(self, client):
+    async def check_ssrf_contract(self, client) -> None:
         """Check SSRF in business organization fields."""
         endpoint = "/api/business/organizations"
 

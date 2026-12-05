@@ -49,7 +49,7 @@ class HieraChainAsyncClient:
             status = await client.get_node_status()
     """
 
-    def __init__(self, config: HieraChainClientConfig | None = None):
+    def __init__(self, config: HieraChainClientConfig | None = None) -> None:
         self.config = config or HieraChainClientConfig()
         self._circuit = CircuitBreaker(
             failure_threshold=self.config.circuit_failure_threshold,

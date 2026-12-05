@@ -53,7 +53,7 @@ def get_test_config(temp_dir):
     }
 
 
-def test_init_with_defaults():
+def test_init_with_defaults() -> None:
     """Test initialization with default parameters"""
     temp_dir = create_test_temp_dir()
     service = None
@@ -62,7 +62,8 @@ def test_init_with_defaults():
 
     def counted_replay(journal: TransactionJournal) -> Generator[dict[str, Any], None, None]:
         nonlocal replay_count
-        replay_count += 1
+        if journal.active_log_file.name.endswith("_journal.arrow"):
+            replay_count += 1
         yield from original_replay(journal)
 
     try:
@@ -85,7 +86,7 @@ def test_init_with_defaults():
                 shutil.rmtree(temp_dir, ignore_errors=True)
 
 
-def test_init_with_params():
+def test_init_with_params() -> None:
     """Test initialization with custom parameters"""
     temp_dir = create_test_temp_dir()
     service = None
@@ -108,7 +109,7 @@ def test_init_with_params():
                 shutil.rmtree(temp_dir, ignore_errors=True)
 
 
-def test_event_pool_uses_configured_limit():
+def test_event_pool_uses_configured_limit() -> None:
     """Test that the event pool applies the configured hard limit."""
     temp_dir = create_test_temp_dir()
     service = None
@@ -122,7 +123,7 @@ def test_event_pool_uses_configured_limit():
             shutil.rmtree(temp_dir, ignore_errors=True)
 
 
-def test_receive_event_rejects_unavailable_service():
+def test_receive_event_rejects_unavailable_service() -> None:
     """Test that events are rejected when recovery cannot activate the service."""
     temp_dir = create_test_temp_dir()
     service = None
@@ -147,7 +148,7 @@ def test_receive_event_rejects_unavailable_service():
             shutil.rmtree(temp_dir, ignore_errors=True)
 
 
-def test_receive_valid_event():
+def test_receive_valid_event() -> None:
     """Test receiving a valid event"""
     temp_dir = create_test_temp_dir()
     service = None
@@ -244,7 +245,7 @@ def test_block_creation() -> None:
         _cleanup_ordering_service(service, temp_dir)
 
 
-def test_timeout_block_creation():
+def test_timeout_block_creation() -> None:
     """Test timeout-based block creation functionality"""
     temp_dir = create_test_temp_dir()
     service = None
@@ -288,7 +289,7 @@ def test_timeout_block_creation():
                 shutil.rmtree(temp_dir, ignore_errors=True)
 
 
-def test_service_status():
+def test_service_status() -> None:
     """Test service status functionality"""
     temp_dir = create_test_temp_dir()
     service = None
@@ -312,7 +313,7 @@ def test_service_status():
                 shutil.rmtree(temp_dir, ignore_errors=True)
 
 
-def test_custom_validation_rule():
+def test_custom_validation_rule() -> None:
     """Test custom validation rule functionality"""
     temp_dir = create_test_temp_dir()
     service = None
@@ -381,13 +382,13 @@ def test_concurrent_event_processing() -> None:
         time.sleep(0.5)
 
         # Check that all events were processed
-        certified_count = 0
+        ordered_count = 0
         for event_id in event_ids:
             status = service.get_event_status(event_id)
-            if status and status["status"] == "certified":
-                certified_count += 1
+            if status and status["status"] == "ordered":
+                ordered_count += 1
 
-        assert certified_count == 100
+        assert ordered_count == 100
     finally:
         if service:
             service.shutdown()
@@ -445,7 +446,7 @@ def test_unhealthy_node() -> None:
                 shutil.rmtree(temp_dir, ignore_errors=True)
 
 
-def test_service_start_stop():
+def test_service_start_stop() -> None:
     """Test service start and stop functionality"""
     temp_dir = create_test_temp_dir()
     service = None
@@ -480,7 +481,7 @@ def test_service_start_stop():
                 shutil.rmtree(temp_dir, ignore_errors=True)
 
 
-def test_system_error_handling():
+def test_system_error_handling() -> None:
     """Test handling of system errors during event processing"""
     temp_dir = create_test_temp_dir()
     service = None
@@ -491,11 +492,16 @@ def test_system_error_handling():
         # Wait for service to become active before submitting events
         service.wait_for_active(timeout=5.0)
 
-        # Add a validation rule that raises an exception
-        def faulty_rule(event_data):
-            if event_data.get("event") == "faulty_event":
-                raise Exception("Faulty rule exception")
-            return True
+        attempts = 0
+
+        def faulty_rule(event_data: dict) -> bool:
+            nonlocal attempts
+            if event_data.get("event") != "faulty_event":
+                return True
+            attempts += 1
+            if attempts == 1:
+                raise OSError("Validation dependency temporarily unavailable")
+            return False
 
         service.add_validation_rule(faulty_rule)
 
@@ -523,19 +529,21 @@ def test_system_error_handling():
         timeout = 10.0
         start_time = time.time()
         while time.time() - start_time < timeout:
-            status = service.get_event_status(normal_event_id)
-            if status and status.get("status") == "certified":
+            status = service.get_event_status(faulty_event_id)
+            if service.status == OrderingStatus.ACTIVE and status and status.get("status") == "rejected":
                 break
             time.sleep(0.2)
 
         # Check that normal event was processed
         normal_status = service.get_event_status(normal_event_id)
-        assert normal_status["status"] == "certified"
+        assert normal_status["status"] in {"certified", "ordered"}
 
         # Check that faulty event was rejected
         faulty_status = service.get_event_status(faulty_event_id)
         assert faulty_status is not None
         assert faulty_status["status"] == "rejected"
+        assert attempts == 2
+        assert service.status == OrderingStatus.ACTIVE
     finally:
         if service:
             service.shutdown()
@@ -547,7 +555,7 @@ def test_system_error_handling():
                 shutil.rmtree(temp_dir, ignore_errors=True)
 
 
-def test_large_volume_performance():
+def test_large_volume_performance() -> None:
     """Test performance with large volume of events"""
     # Create service once and reuse for all benchmark iterations
     temp_dir = create_test_temp_dir()
@@ -606,7 +614,7 @@ def test_large_volume_performance():
                 shutil.rmtree(temp_dir, ignore_errors=True)
 
 
-def test_malformed_event_data():
+def test_malformed_event_data() -> None:
     """Test handling of malformed event data"""
     temp_dir = create_test_temp_dir()
     service = None
@@ -659,7 +667,7 @@ def test_malformed_event_data():
                 shutil.rmtree(temp_dir, ignore_errors=True)
 
 
-def test_concurrent_edge_cases():
+def test_concurrent_edge_cases() -> None:
     """Test concurrent processing edge cases"""
     temp_dir = create_test_temp_dir()
     service = None
@@ -722,7 +730,7 @@ def test_concurrent_edge_cases():
                 shutil.rmtree(temp_dir, ignore_errors=True)
 
 
-def test_leader_election_scenarios():
+def test_leader_election_scenarios() -> None:
     """Test leader election scenarios"""
     temp_dir = create_test_temp_dir()
     service = None
@@ -767,7 +775,7 @@ def test_leader_election_scenarios():
                 shutil.rmtree(temp_dir, ignore_errors=True)
 
 
-def test_cleanup_on_service_stop():
+def test_cleanup_on_service_stop() -> None:
     """Test proper cleanup when service is stopped"""
     temp_dir = create_test_temp_dir()
     service = None
@@ -812,7 +820,7 @@ def test_cleanup_on_service_stop():
                 shutil.rmtree(temp_dir, ignore_errors=True)
 
 
-def test_network_failure_scenarios():
+def test_network_failure_scenarios() -> None:
     """Test handling of network failure scenarios"""
     temp_dir = create_test_temp_dir()
     service = None
@@ -857,7 +865,7 @@ def test_network_failure_scenarios():
                 shutil.rmtree(temp_dir, ignore_errors=True)
 
 
-def test_network_partition_handling():
+def test_network_partition_handling() -> None:
     """Test handling of network partition scenarios"""
     temp_dir = create_test_temp_dir()
     service = None
@@ -919,7 +927,7 @@ def test_network_partition_handling():
                 shutil.rmtree(temp_dir, ignore_errors=True)
 
 
-def test_leader_failover():
+def test_leader_failover() -> None:
     """Test leader failover when leader node goes down"""
     temp_dir = create_test_temp_dir()
     service = None
@@ -975,7 +983,7 @@ def test_leader_failover():
                 shutil.rmtree(temp_dir, ignore_errors=True)
 
 
-def test_complex_event_data():
+def test_complex_event_data() -> None:
     """Test handling of complex event data structures"""
     temp_dir = create_test_temp_dir()
     service = None
@@ -1018,12 +1026,14 @@ def test_complex_event_data():
         }
 
         event_id = service.receive_event(complex_event, "test-channel", "test-org")
-        time.sleep(1.5)  # Give more time for complex event processing
+        block = service.get_next_block(timeout=5)
+        assert block is not None
+        assert block.to_event_list()[0]["payload"] == complex_event["payload"]
 
         # Check that complex event was processed correctly
         status = service.get_event_status(event_id)
         assert status is not None
-        assert status["status"] == "certified"
+        assert status["status"] == "ordered"
     finally:
         if service:
             service.shutdown()
@@ -1035,7 +1045,7 @@ def test_complex_event_data():
                 shutil.rmtree(temp_dir, ignore_errors=True)
 
 
-def test_binary_data_handling():
+def test_binary_data_handling() -> None:
     """Test handling of binary data in events"""
     temp_dir = create_test_temp_dir()
     service = None
@@ -1059,16 +1069,13 @@ def test_binary_data_handling():
         }
 
         event_id = service.receive_event(event, "test-channel", "test-org")
-        time.sleep(1.5)
+        block = service.get_next_block(timeout=5)
+        assert block is not None
+        assert block.to_event_list()[0]["binary_payload"] == binary_data.hex()
 
         status = service.get_event_status(event_id)
         assert status is not None
-        assert status["status"] == "certified"
-
-        # Check that we can retrieve the event
-        block = service.get_next_block()
-        if block:
-            assert len(block.events) >= 1
+        assert status["status"] == "ordered"
     finally:
         if service:
             service.shutdown()
@@ -1080,7 +1087,7 @@ def test_binary_data_handling():
                 shutil.rmtree(temp_dir, ignore_errors=True)
 
 
-def test_large_payload_handling():
+def test_large_payload_handling() -> None:
     """Test handling of large payload events"""
     temp_dir = create_test_temp_dir()
     service = None
@@ -1152,7 +1159,7 @@ def test_large_payload_handling():
                 shutil.rmtree(temp_dir, ignore_errors=True)
 
 
-def test_very_small_block_size():
+def test_very_small_block_size() -> None:
     """Test ordering service with very small block size"""
     temp_dir = create_test_temp_dir()
     service = None
@@ -1190,7 +1197,7 @@ def test_very_small_block_size():
                 shutil.rmtree(temp_dir, ignore_errors=True)
 
 
-def test_very_large_block_size():
+def test_very_large_block_size() -> None:
     """Test ordering service with very large block size"""
     temp_dir = create_test_temp_dir()
     service = None
@@ -1249,7 +1256,7 @@ def test_very_large_block_size():
                 shutil.rmtree(temp_dir, ignore_errors=True)
 
 
-def test_service_recovery_after_crash():
+def test_service_recovery_after_crash() -> None:
     """Test service recovery after simulated crash"""
     temp_dir = create_test_temp_dir()
     service = None
@@ -1311,7 +1318,7 @@ def test_service_recovery_after_crash():
                 shutil.rmtree(temp_dir, ignore_errors=True)
 
 
-def test_access_control_validation():
+def test_access_control_validation() -> None:
     """Test access control validation if implemented"""
     temp_dir = create_test_temp_dir()
     service = None

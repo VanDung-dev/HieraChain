@@ -25,7 +25,7 @@ def _wait_and_log_blocks(service, phase_label):
     return blocks
 
 
-def test_determinism():
+def test_determinism() -> None:
     data_dir = "data/test_determinism"
     if os.path.exists(data_dir):
         shutil.rmtree(data_dir)

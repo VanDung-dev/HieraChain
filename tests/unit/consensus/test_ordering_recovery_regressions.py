@@ -4,6 +4,7 @@ import asyncio
 import struct
 import threading
 from pathlib import Path
+from queue import Queue
 from types import SimpleNamespace
 from typing import Any
 
@@ -12,6 +13,7 @@ import pytest
 import hierachain.consensus.ordering.lifecycle as lifecycle_module
 import hierachain.consensus.ordering.service as service_module
 import hierachain.error_mitigation.journal as journal_module
+from hierachain.consensus.ordering.block_builder import BlockBuilder
 from hierachain.consensus.ordering.processor import OrderingProcessor
 from hierachain.consensus.ordering.recovery import OrderingRecovery
 from hierachain.consensus.ordering.types import OrderingStatus
@@ -63,7 +65,7 @@ def _event(event_id: str) -> dict[str, Any]:
     }
 
 
-def test_journal_does_not_acknowledge_a_failed_disk_write(tmp_path, monkeypatch):
+def test_journal_does_not_acknowledge_a_failed_disk_write(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     """An event must not be accepted when its journal write fails."""
     monkeypatch.chdir(tmp_path)
     journal = journal_module.TransactionJournal(storage_dir="journal")
@@ -125,25 +127,28 @@ def test_journal_handles_short_or_stalled_writes(
         journal.close()
 
 
-def test_replay_error_does_not_activate_ordering_service():
+def test_replay_error_does_not_activate_ordering_service() -> None:
     class Journal:
         def replay(self):
             return iter([{"event_id": "evt-1", "channel_id": "channel-1"}])
 
     class Storage:
-        def get_event_by_id(self, _event_id):
+        def get_event_by_id(self, _event_id) -> None:
             raise OSError("storage unavailable during recovery")
 
     class BlockManager:
-        async def check_timeout_block_creation(self):
+        async def check_timeout_block_creation(self) -> None:
             return None
 
     service = SimpleNamespace(
         _commit_lock=threading.RLock(),
         should_stop=threading.Event(),
+        event_pool=Queue(),
+        pending_events={},
+        block_builder=BlockBuilder({}),
         journal=Journal(),
         blocks_created=0,
-        storage_handler=SimpleNamespace(storage=Storage()),
+        storage_handler=SimpleNamespace(storage=Storage(), processed_events={}),
         status=OrderingStatus.MAINTENANCE,
     )
     recovery_worker = SimpleNamespace(block_manager=BlockManager())
@@ -217,19 +222,22 @@ def test_corrupt_complete_frame_keeps_ordering_in_maintenance(
     journal.active_log_file.write_bytes(struct.pack("<I", 4) + b"nope")
 
     class Storage:
-        def get_event_by_id(self, _event_id):
+        def get_event_by_id(self, _event_id) -> None:
             return None
 
     class BlockManager:
-        async def check_timeout_block_creation(self):
+        async def check_timeout_block_creation(self) -> None:
             return None
 
     service = SimpleNamespace(
         _commit_lock=threading.RLock(),
         should_stop=threading.Event(),
+        event_pool=Queue(),
+        pending_events={},
+        block_builder=BlockBuilder({}),
         journal=journal,
         blocks_created=0,
-        storage_handler=SimpleNamespace(storage=Storage()),
+        storage_handler=SimpleNamespace(storage=Storage(), processed_events={}),
         status=OrderingStatus.ACTIVE,
     )
     recovery = OrderingRecovery(service, SimpleNamespace(block_manager=BlockManager()))

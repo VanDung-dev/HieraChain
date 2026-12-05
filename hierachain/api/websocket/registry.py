@@ -29,15 +29,15 @@ class WebSocketSubscription:
 class WebSocketConnection:
     """Represents a single WebSocket connection"""
     
-    def __init__(self, connection_id: str, websocket, subscription: WebSocketSubscription):
-        self.connection_id = connection_id
+    def __init__(self, connection_id: str, websocket, subscription: WebSocketSubscription) -> None:
+        self.connection_id: str = connection_id
         self.websocket = websocket
-        self.subscription = subscription
+        self.subscription: WebSocketSubscription = subscription
         self._closed = False
         self.authorize_chain: Callable[[str], bool] | None = None
         self.authorize_resource: Callable[[str, bool], bool] | None = None
         
-    async def send(self, message: dict):
+    async def send(self, message: dict) -> None:
         """Send message to client"""
         if self._closed:
             return
@@ -48,11 +48,11 @@ class WebSocketConnection:
             logger.error(f"Error sending to {self.connection_id}: {e}")
             self._closed = True
             
-    async def send_json(self, data: Any):
+    async def send_json(self, data: Any) -> None:
         """Send JSON data to client"""
         await self.send({"data": data, "timestamp": datetime.now().isoformat()})
         
-    def close(self):
+    def close(self) -> None:
         """Mark connection as closed"""
         self._closed = True
         
@@ -68,7 +68,7 @@ class ConnectionRegistry:
     Handles connection lifecycle and tracking.
     """
     
-    def __init__(self, max_connections_getter=None):
+    def __init__(self, max_connections_getter=None) -> None:
         # Use getter function for dynamic max_connections
         self._max_connections_getter = max_connections_getter or (lambda: 1000)
         self.active_connections: dict[str, WebSocketConnection] = {}
@@ -104,7 +104,7 @@ class ConnectionRegistry:
         """Get all connections."""
         return self.active_connections
     
-    async def close_all(self):
+    async def close_all(self) -> None:
         """Close all connections."""
         async with self._lock:
             for conn in list(self.active_connections.values()):

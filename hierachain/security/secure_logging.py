@@ -106,7 +106,7 @@ class SecureLogger:
     def __init__(self, name: str, level: int = logging.INFO) -> None:
         self.logger = logging.getLogger(name)
         self.logger.setLevel(level)
-        self.name = name
+        self.name: str = name
     
     def _format_structured(
         self,
@@ -128,7 +128,7 @@ class SecureLogger:
         
         return dumps_json(log_entry)
     
-    def info(self, message: str, *args: Any, **kwargs: Any):
+    def info(self, message: str, *args: Any, **kwargs: Any) -> None:
         """Log info with sanitized data."""
         if args:
             try:
@@ -137,7 +137,7 @@ class SecureLogger:
                 pass
         self.logger.log(logging.INFO, self._format_structured("INFO", message, **kwargs))
     
-    def warning(self, message: str, *args: Any, **kwargs: Any):
+    def warning(self, message: str, *args: Any, **kwargs: Any) -> None:
         """Log warning with sanitized data."""
         if args:
             try:
@@ -146,7 +146,7 @@ class SecureLogger:
                 pass
         self.logger.log(logging.WARNING, self._format_structured("WARNING", message, **kwargs))
     
-    def error(self, message: str, *args: Any, **kwargs: Any):
+    def error(self, message: str, *args: Any, **kwargs: Any) -> None:
         """Log error with sanitized data."""
         if args:
             try:
@@ -155,7 +155,7 @@ class SecureLogger:
                 pass
         self.logger.log(logging.ERROR, self._format_structured("ERROR", message, **kwargs))
     
-    def debug(self, message: str, *args: Any, **kwargs: Any):
+    def debug(self, message: str, *args: Any, **kwargs: Any) -> None:
         """Log debug with sanitized data."""
         if args:
             try:
@@ -164,7 +164,7 @@ class SecureLogger:
                 pass
         self.logger.log(logging.DEBUG, self._format_structured("DEBUG", message, **kwargs))
     
-    def critical(self, message: str, *args: Any, **kwargs: Any):
+    def critical(self, message: str, *args: Any, **kwargs: Any) -> None:
         """Log critical with sanitized data."""
         if args:
             try:

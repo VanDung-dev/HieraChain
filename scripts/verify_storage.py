@@ -17,7 +17,7 @@ sys.path.append(os.getcwd())
 logging.basicConfig(level=logging.INFO, format='%(asctime)s - %(message)s')
 logger = logging.getLogger("VerifyPersistence")
 
-def run_verification():
+def run_verification() -> None:
     logger.info("--- Starting Storage Persistence Verification ---")
     
     # 1. Clean previous DB

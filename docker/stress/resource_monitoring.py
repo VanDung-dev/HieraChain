@@ -40,7 +40,7 @@ class ResourceMetrics:
     network_io: float = 0.0  # MB/s
     timestamp: float = field(default_factory=time.time)
     
-    def __post_init__(self):
+    def __post_init__(self) -> None:
         self.lock = threading.Lock()
 
 @dataclass
@@ -55,7 +55,7 @@ class ResourceMonitoringResult:
     # Resource monitoring metrics
     metrics_history: List[ResourceMetrics] = field(default_factory=list)
     
-    def __post_init__(self):
+    def __post_init__(self) -> None:
         self.lock = threading.Lock()
 
     def add_metric(self, metric: ResourceMetrics) -> None:
@@ -112,9 +112,9 @@ class ResourceMonitoringResult:
         print("=" * 60)
 
 class ResourceMonitor:
-    def __init__(self, nodes: Optional[List[str]] = None, result: Optional[ResourceMonitoringResult] = None, interval: float = 5.0):
+    def __init__(self, nodes: Optional[List[str]] = None, result: Optional[ResourceMonitoringResult] = None, interval: float = 5.0) -> None:
         self.nodes = nodes or DEFAULT_NODES
-        self.interval = interval
+        self.interval: float = interval
         self.result = result or ResourceMonitoringResult()
         self.metrics: Dict[str, ResourceMetrics] = {}
         self.running = False
@@ -381,7 +381,7 @@ class ResourceStressTester:
         self.result.print_summary()
 
 
-def test_resource_stress():
+def test_resource_stress() -> None:
     """Run resource stress tests with monitoring."""
     # Test configurations
     test_configs = [

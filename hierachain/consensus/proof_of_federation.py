@@ -27,7 +27,7 @@ class ProofOfFederation(BaseConsensus):
     __slots__ = ('_signing_key', 'validator_metadata', 'validators', '_membership_epochs', '_last_seen_height')
 
     def __init__(self, name: str = "ProofOfFederation",
-                 signing_key_hex: str | None = None):
+                 signing_key_hex: str | None = None) -> None:
         """
         Initialize Proof of Federation.
     

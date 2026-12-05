@@ -44,7 +44,7 @@ def _signed_next_block(
     return block
 
 
-def test_blockchain_creation():
+def test_blockchain_creation() -> None:
     """Test basic blockchain creation and genesis block"""
     chain = Blockchain(name="TestChain")
 
@@ -54,7 +54,7 @@ def test_blockchain_creation():
     assert chain.chain[0].index == 0
 
 
-def test_event_adding():
+def test_event_adding() -> None:
     """Test adding events to pending list"""
     chain = Blockchain(name="EventTestChain")
 
@@ -72,7 +72,7 @@ def test_event_adding():
     assert chain.pending_events[0]["event"] == "test_operation"
 
 
-def test_block_creation():
+def test_block_creation() -> None:
     """Test creating blocks from pending events"""
     chain = Blockchain(name="BlockCreationChain")
 
@@ -102,7 +102,7 @@ def test_block_creation():
     assert block.previous_hash == chain.get_latest_block().hash
 
 
-def test_block_adding_and_validation():
+def test_block_adding_and_validation() -> None:
     """Test adding blocks to chain and chain validation"""
     chain = Blockchain(name="BlockAddTestChain")
 
@@ -202,7 +202,7 @@ def test_add_block_rejects_signed_block_without_matching_key(
     assert chain.chain[0] is genesis
 
 
-def test_entity_event_retrieval():
+def test_entity_event_retrieval() -> None:
     """Test retrieving events by entity ID"""
     chain = Blockchain(name="EntityRetrievalChain")
 
@@ -239,7 +239,7 @@ def test_entity_event_retrieval():
     assert len(entity_b_events) == 1
 
 
-def test_chain_statistics():
+def test_chain_statistics() -> None:
     """Test chain statistics functionality"""
     chain = Blockchain(name="StatsTestChain")
 
@@ -263,7 +263,7 @@ def test_chain_statistics():
     assert stats["chain_valid"] is True
 
 
-def test_blockchain_fork_and_reorganization():
+def test_blockchain_fork_and_reorganization() -> None:
     """Test blockchain fork and chain reorganization"""
     # Create main chain
     main_chain = Blockchain(name="MainChain")
@@ -299,7 +299,7 @@ def test_blockchain_fork_and_reorganization():
     assert fork_chain.is_chain_valid() is True
 
 
-def test_blockchain_with_malicious_blocks():
+def test_blockchain_with_malicious_blocks() -> None:
     """Test blockchain behavior with malicious blocks"""
     chain = Blockchain(name="MaliciousTestChain")
 
@@ -335,7 +335,7 @@ def test_blockchain_with_malicious_blocks():
 
 
 # Performance/load testing
-def test_blockchain_performance_with_large_number_of_events(benchmark):
+def test_blockchain_performance_with_large_number_of_events(benchmark) -> None:
     """Test blockchain performance with large number of events"""
 
     def create_and_process_events():
@@ -376,7 +376,7 @@ def test_blockchain_performance_with_large_number_of_events(benchmark):
 
 # Property-based testing
 @pytest.mark.parametrize("num_events", [0, 1, 10, 100])
-def test_blockchain_event_processing_property(num_events):
+def test_blockchain_event_processing_property(num_events: int) -> None:
     """Property-based test for blockchain event processing"""
     chain = Blockchain(name=f"PropertyTestChain-{num_events}")
 
@@ -442,7 +442,7 @@ def _generate_random_details():
     return details
 
 
-def test_blockchain_with_fuzzed_events():
+def test_blockchain_with_fuzzed_events() -> None:
     """Fuzz testing with randomized event data"""
     chain = Blockchain(name="FuzzTestChain")
 
@@ -483,7 +483,7 @@ def test_blockchain_with_fuzzed_events():
 
 
 # Integration testing between modules
-def test_blockchain_block_cache_integration():
+def test_blockchain_block_cache_integration() -> None:
     """Integration test between blockchain and block modules"""
     chain = Blockchain(name="IntegrationTestChain")
 

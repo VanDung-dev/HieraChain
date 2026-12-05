@@ -12,7 +12,7 @@ import time
 from hierachain.core import Block, Blockchain
 
 
-def test_block_with_multiple_events():
+def test_block_with_multiple_events() -> None:
     chain = Blockchain(name="UnitTestChain")
 
     # Add multiple events to pending list
@@ -37,7 +37,7 @@ def test_block_with_multiple_events():
     assert len(chain.chain) >= 2
 
 
-def test_block_creation_and_hashing():
+def test_block_creation_and_hashing() -> None:
     """Test basic block creation and hashing functionality"""
     events = [
         {
@@ -62,7 +62,7 @@ def test_block_creation_and_hashing():
     assert len(block.hash) == 64  # SHA-256 hash length
 
 
-def test_block_hash_consistency():
+def test_block_hash_consistency() -> None:
     """Test that block hash is consistent when recalculated"""
     events = [
         {
@@ -85,7 +85,7 @@ def test_block_hash_consistency():
     assert original_hash == recalculated_hash
 
 
-def test_block_event_operations():
+def test_block_event_operations() -> None:
     """Test adding events to block and querying by entity or type"""
     events = [
         {
@@ -129,7 +129,7 @@ def test_block_event_operations():
     assert len(check_events) == 1
 
 
-def test_block_structure_validation():
+def test_block_structure_validation() -> None:
     """Test block structure validation"""
     # Valid block
     valid_events = [
@@ -164,7 +164,7 @@ def test_block_structure_validation():
         pass
 
 
-def test_block_with_zero_events():
+def test_block_with_zero_events() -> None:
     """Test block creation with zero events"""
     block = Block(
         index=1,
@@ -184,7 +184,7 @@ def test_block_with_zero_events():
 
 
 
-def test_block_performance_with_large_number_of_events(benchmark):
+def test_block_performance_with_large_number_of_events(benchmark) -> None:
     """Test block performance with large number of events"""
     def execute():
         # Create a large number of events
@@ -220,7 +220,7 @@ def test_block_performance_with_large_number_of_events(benchmark):
     benchmark(execute)
 
 
-def test_block_invalid_hash():
+def test_block_invalid_hash() -> None:
     """Test block with invalid hash scenarios"""
     events = [
         {
@@ -253,7 +253,7 @@ def test_block_invalid_hash():
 
 
 # Fuzz testing
-def test_block_with_fuzzed_data():
+def test_block_with_fuzzed_data() -> None:
     """Fuzz testing with randomized inputs"""
     # Generate random events with various data types
     events = []

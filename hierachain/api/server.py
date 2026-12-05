@@ -20,7 +20,7 @@ from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import Any, cast
 
-from fastapi import Depends, FastAPI, HTTPException
+from fastapi import APIRouter, Depends, FastAPI, HTTPException, Request
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 from starlette.requests import HTTPConnection
@@ -206,7 +206,7 @@ async def lifespan(_app: FastAPI):
                 await asyncio.to_thread(close_hierarchy_manager)
 
 
-def _check_cors_config(settings) -> None:
+def _check_cors_config(settings: Settings) -> None:
     if settings.env != "production":
         return
 
@@ -227,9 +227,9 @@ def _check_cors_config(settings) -> None:
         )
 
 
-def register_exception_handlers(fast_app: FastAPI, settings) -> None:
+def register_exception_handlers(fast_app: FastAPI, settings: Settings) -> None:
     @fast_app.exception_handler(Exception)
-    async def global_exception_handler(_request, exc):
+    async def global_exception_handler(_request: Request, exc: Exception) -> JSONResponse:
         logger.error(f"Unhandled exception: {exc!s}")
         is_debug = (
             settings.LOG_LEVEL == "DEBUG" and
@@ -245,7 +245,7 @@ def register_exception_handlers(fast_app: FastAPI, settings) -> None:
         )
 
     @fast_app.exception_handler(HTTPException)
-    async def http_exception_handler(_request, exc):
+    async def http_exception_handler(_request: Request, exc: HTTPException) -> JSONResponse:
         return JSONResponse(
             status_code=exc.status_code,
             headers=exc.headers,
@@ -257,7 +257,7 @@ def register_exception_handlers(fast_app: FastAPI, settings) -> None:
         )
 
     @fast_app.exception_handler(RecursionError)
-    async def recursion_error_handler(_request, _exc):
+    async def recursion_error_handler(_request: Request, _exc: RecursionError) -> JSONResponse:
         logger.warning("RecursionError detected - possible JSON bomb attempt")
         return JSONResponse(
             status_code=422,
@@ -269,7 +269,7 @@ def register_exception_handlers(fast_app: FastAPI, settings) -> None:
         )
 
 
-def _register_api_router(fast_app: FastAPI, router, version: str):
+def _register_api_router(fast_app: FastAPI, router: APIRouter, version: str) -> None:
     try:
         fast_app.include_router(router)
         logger.debug(f"API {version} router included successfully")
@@ -277,7 +277,7 @@ def _register_api_router(fast_app: FastAPI, router, version: str):
         logger.warning(f"API {version} router not available")
 
 
-def _register_websocket_router(fast_app: FastAPI):
+def _register_websocket_router(fast_app: FastAPI) -> None:
     try:
         from hierachain.api.websocket.endpoints import router as ws_router
         fast_app.include_router(ws_router)
@@ -286,7 +286,7 @@ def _register_websocket_router(fast_app: FastAPI):
         logger.error("WebSocket router registration FAILED: %s\n%s", exc, traceback.format_exc())
 
 
-def _register_root_endpoint(fast_app: FastAPI):
+def _register_root_endpoint(fast_app: FastAPI) -> None:
     @fast_app.get("/")
     async def root():
         return {
@@ -316,7 +316,7 @@ def _register_metrics_endpoint(fast_app: FastAPI) -> None:
         )
 
 
-def register_routers(fast_app: FastAPI):
+def register_routers(fast_app: FastAPI) -> None:
     _register_api_router(fast_app, ledger_router, "ledger")
     _register_api_router(fast_app, business_router, "business")
     _register_api_router(fast_app, admin_router, "admin")
@@ -324,7 +324,7 @@ def register_routers(fast_app: FastAPI):
     _register_root_endpoint(fast_app)
 
 
-def _add_cors_middleware(fast_app: Any, cors_config: dict[str, Any]) -> None:
+def _add_cors_middleware(fast_app: FastAPI, cors_config: dict[str, Any]) -> None:
     """Configure CORS middleware on application instance."""
     fast_app.add_middleware(
         CORSMiddleware,
@@ -413,7 +413,7 @@ def __getattr__(name: str) -> Any:
     raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
 
 
-def run_server():
+def run_server() -> None:
     import uvloop
     uvloop.install()
 
@@ -427,6 +427,7 @@ def run_server():
         host=api_config["host"],
         port=cast(int, api_config["port"]),
         reload=is_debug,
+        workers=1,
         log_level="info" if not is_debug else "debug",
         log_config=LOGGING_CONFIG,
         server_header=False,

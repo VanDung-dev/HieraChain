@@ -40,7 +40,7 @@ def _build_valid_event_block(chain):
     return block
 
 
-def test_unfinalized_block_rejection():
+def test_unfinalized_block_rejection() -> None:
     """
     Test that a block without proper consensus finalization (signature)
     is rejected by is_valid_new_block.

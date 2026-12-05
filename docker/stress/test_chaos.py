@@ -144,7 +144,7 @@ class TestRandomNodeKill:
                     ok += 1
         return ok
 
-    def test_random_kill_and_recovery(self):
+    def test_random_kill_and_recovery(self) -> None:
         """Kill random node, verify cluster survives and recovers."""
         healthy = [nid for nid, s in self.client.node_status.items() if s.is_healthy]
         assert len(healthy) >= 3
@@ -183,7 +183,7 @@ class TestNetworkPartition:
         healthy = [nid for nid, status in self.client.node_status.items() if status.is_healthy]
         _ensure_chaos_chain(self.client, healthy)
 
-    def test_network_partition_then_heal(self):
+    def test_network_partition_then_heal(self) -> None:
         """Cut network of 1 node, run events, restore network."""
         healthy = [nid for nid, s in self.client.node_status.items() if s.is_healthy]
         assert len(healthy) >= 3
@@ -236,7 +236,7 @@ class TestCPUThrottle:
         target = healthy[1]
         _ensure_chaos_chain(self.client, [target])
 
-    def test_cpu_throttle_impact(self):
+    def test_cpu_throttle_impact(self) -> None:
         """Limit CPU to 0.1, measure throughput degradation."""
         healthy = [nid for nid, s in self.client.node_status.items() if s.is_healthy]
         assert len(healthy) >= 2
@@ -290,7 +290,7 @@ class TestMultipleFailure:
             pytest.skip("Need all 4 nodes")
         _ensure_chaos_chain(self.client, list(self.client.node_status))
 
-    def test_kill_and_partition_simultaneously(self):
+    def test_kill_and_partition_simultaneously(self) -> None:
         """Kill 1 node + network partition 1 node simultaneously."""
         healthy = sorted(
             [nid for nid, s in self.client.node_status.items() if s.is_healthy]

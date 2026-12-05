@@ -12,13 +12,13 @@ from .base_probe import BaseProbe, parse_args, run_probe, ProbeResult
 
 
 class BusinessLogicProbe(BaseProbe):
-    async def run(self):
+    async def run(self) -> None:
         print(f"[*] Starting Business Logic Probe against {self.base_url}...", file=sys.stderr)
         async with httpx.AsyncClient(timeout=self.timeout) as client:
             await self.check_channel_collection_workflow(client)
             # Add more workflows as features are implemented
 
-    async def check_channel_collection_workflow(self, client):
+    async def check_channel_collection_workflow(self, client) -> None:
         """
         Workflow:
         1. Create Channel (Org A <-> Org B)

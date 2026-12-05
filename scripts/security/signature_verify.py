@@ -63,7 +63,7 @@ def _init_stats() -> dict[str, int]:
     }
 
 
-def _verify_block_signature(block: Block, block_verifier: BlockVerifier, stats: dict):
+def _verify_block_signature(block: Block, block_verifier: BlockVerifier, stats: dict) -> None:
     if hasattr(block, "signature") and block.signature:
         res = block_verifier.verify_block_signature(block)
         if res.is_valid:
@@ -79,7 +79,7 @@ def _verify_block_signature(block: Block, block_verifier: BlockVerifier, stats: 
 
 def _verify_event_signatures(
     block: Block, sig_verifier: SignatureVerifier, stats: dict
-):
+) -> None:
     events_list = (
         block.events.to_pylist()
         if hasattr(block.events, "to_pylist")
@@ -118,7 +118,7 @@ def _process_block_index(
     block_verifier: BlockVerifier,
     sig_verifier: SignatureVerifier,
     stats: dict,
-):
+) -> None:
     block_dict = backend.get_block_by_index(index)
     if not block_dict:
         logger.error(f"Missing block at index {index}")
@@ -132,7 +132,7 @@ def _process_block_index(
         logger.error(f"Error processing block {index}: {e}")
 
 
-def _log_stats(stats: dict):
+def _log_stats(stats: dict) -> None:
     logger.info("-" * 40)
     logger.info("AUDIT COMPLETE")
     logger.info("-" * 40)
@@ -147,7 +147,7 @@ def _log_stats(stats: dict):
     logger.info(f"  - No Key/Sig:      {stats['events_no_sig']}")
 
 
-def run_signature_audit(connection_string: str = None, limit: int = 0):
+def run_signature_audit(connection_string: str | None = None, limit: int = 0) -> None:
     """Run the signature audit."""
     logger.info("Starting Cryptographic Signature Audit...")
     backend = _connect_backend(connection_string)

@@ -20,7 +20,7 @@ from typing import Any, cast
 from hierachain.core.block import Block
 from hierachain.core.event_query import select_event_page
 from hierachain.core.utils import validate_event_structure
-from hierachain.security.identity_loader import NodeIdentity, require_block_identity
+from hierachain.security.identity_loader import NodeIdentity, block_signer, require_block_identity
 from hierachain.security.verify.block_verifier import get_block_verifier, sign_block
 from hierachain.serialization import dumps_canonical_json
 
@@ -60,7 +60,7 @@ class Blockchain:
         self.node_identity, self.trusted_public_keys = require_block_identity(
             node_identity, trusted_public_keys
         )
-        self.name = name
+        self.name: str = name
         self.lock = threading.RLock()
         self.chain: list[Block] = []
         self.pending_events: list[dict[str, Any]] = []
@@ -98,9 +98,8 @@ class Blockchain:
 
     def _sign_block(self, block: Block) -> None:
         """Sign a block created by this chain with its fixed node identity."""
-        sign_block(
-            block, self.node_identity.node_id, self.node_identity.signing_keypair
-        )
+        key_id, keypair = block_signer(self.node_identity)
+        sign_block(block, key_id, keypair)
 
     def _index_block_events(self, block: Block) -> None:
         """Update counters and indexing for all events in the given block."""
@@ -460,7 +459,7 @@ class BlockchainQueryEngine:
     """Helper class to query events from Blockchain."""
 
     def __init__(self, blockchain: Blockchain) -> None:
-        self.blockchain = blockchain
+        self.blockchain: Blockchain = blockchain
 
     def get_events_by_entity(self, entity_id: str) -> list[dict[str, Any]]:
         """Get all events for a specific entity across the entire chain."""

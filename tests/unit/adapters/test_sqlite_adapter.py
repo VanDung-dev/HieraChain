@@ -14,7 +14,7 @@ from hierachain.core.block import Block
 
 
 @pytest.fixture
-def test_db_path(tmp_path):
+def test_db_path(tmp_path: Path):
     path = tmp_path / "test_hierachain.db"
     yield str(path)
     base = str(path)
@@ -32,7 +32,7 @@ def adapter(test_db_path):
     return SQLiteAdapter(test_db_path)
 
 
-def test_initialization(adapter):
+def test_initialization(adapter) -> None:
     """Test that adapter initializes correctly."""
     assert adapter.database_path is not None
     assert adapter.database_path.endswith(".db")
@@ -40,7 +40,7 @@ def test_initialization(adapter):
         assert connection.execute("PRAGMA synchronous").fetchone()[0] == 2
 
 
-def test_store_and_load_chain(adapter):
+def test_store_and_load_chain(adapter) -> None:
     """Test storing and loading a chain.
     
     Note: store_chain stores chain metadata but not blocks in current implementation.
@@ -59,7 +59,7 @@ def test_store_and_load_chain(adapter):
     assert loaded_data["chain_type"] == "sub"
 
 
-def test_store_and_load_blocks(adapter):
+def test_store_and_load_blocks(adapter) -> None:
     """Test storing and loading blocks with events."""
     chain_name = "BlockTestChain"
     
@@ -75,7 +75,7 @@ def test_store_and_load_blocks(adapter):
     assert stats is not None
 
 
-def test_get_entity_events(adapter):
+def test_get_entity_events(adapter) -> None:
     """Test retrieving events by entity ID."""
     chain_name = "EntityTestChain"
     
@@ -89,7 +89,7 @@ def test_get_entity_events(adapter):
     assert isinstance(events, list)
 
 
-def test_get_events_by_filter_uses_existing_event_columns(adapter):
+def test_get_events_by_filter_uses_existing_event_columns(adapter) -> None:
     chain_name = "event-filter-chain"
     block = Block(
         index=1,
@@ -120,7 +120,7 @@ def test_get_events_by_filter_uses_existing_event_columns(adapter):
     assert by_type[0]["event"] == "updated"
 
 
-def test_get_events_by_filter_surfaces_query_errors(adapter):
+def test_get_events_by_filter_surfaces_query_errors(adapter) -> None:
     with adapter._get_connection() as connection:
         connection.execute("DROP TABLE events")
         connection.commit()
@@ -129,7 +129,7 @@ def test_get_events_by_filter_surfaces_query_errors(adapter):
         adapter.get_entity_events("entity-filter", "missing-table-chain")
 
 
-def test_proof_storage(adapter):
+def test_proof_storage(adapter) -> None:
     """Test storing and retrieving proofs."""
     main_chain = "Main"
     sub_chain = "Sub"
@@ -158,11 +158,20 @@ def test_proof_storage(adapter):
     # This may return True or False depending on implementation
 
 
-def test_cleanup(adapter):
-    """Test cleanup of old data."""
-    # Test cleanup returns a boolean
-    result = adapter.cleanup_old_data(30)
-    assert isinstance(result, bool)
+def test_cleanup_preserves_signed_ledger_history(adapter: SQLiteAdapter) -> None:
+    chain = Blockchain("retain-ledger")
+    genesis = chain.chain[0]
+    assert adapter.save_block({
+        **genesis.to_dict(),
+        "chain_name": chain.name,
+        "metadata": {"creator_id": genesis.creator_id, "signature": genesis.signature},
+    })
+    assert adapter.cleanup_old_data(0) is False
+    stored = adapter.get_blocks_from_index(0, chain.name)
+    assert len(stored) == 1
+    restored = _block_from_dict(stored[0], chain.trusted_public_keys)
+    assert restored.hash == genesis.hash
+    assert restored.to_event_list() == genesis.to_event_list()
 
 
 def test_memory_database_is_shared_between_operation_connections() -> None:

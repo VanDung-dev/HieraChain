@@ -49,8 +49,8 @@ class LocalKeyProvider(KeyProvider):
     Used for development and backward compatibility.
     """
     
-    def __init__(self, keypair: KeyPair):
-        self._keypair = keypair
+    def __init__(self, keypair: KeyPair) -> None:
+        self._keypair: KeyPair = keypair
         
     @property
     def public_key_hex(self) -> str:
@@ -106,7 +106,7 @@ class FileVaultProvider(KeyProvider):
     a password/master key provided at runtime.
     """
     
-    def __init__(self, vault_path: str, password: str):
+    def __init__(self, vault_path: str, password: str) -> None:
         """
         Initialize the vault provider.
         
@@ -114,8 +114,8 @@ class FileVaultProvider(KeyProvider):
             vault_path: Path to the .vault file.
             password: Password to unlock the vault.
         """
-        self.vault_path = vault_path
-        self._password = password
+        self.vault_path: str = vault_path
+        self._password: str = password
         self._public_key: str | None = None
         
         # Verify easy access by loading public key immediately
@@ -131,7 +131,7 @@ class FileVaultProvider(KeyProvider):
         )
         return base64.urlsafe_b64encode(kdf.derive(self._password.encode()))
 
-    def _load_public_key(self):
+    def _load_public_key(self) -> None:
         """Load public key from vault to verify password and cache it."""
         if not os.path.exists(self.vault_path):
             raise CryptoError(f"Vault not found: {self.vault_path}")

@@ -13,7 +13,7 @@ from hierachain.consensus import ProofOfAuthority
 from hierachain.core import Block
 
 
-def test_poa_authority_management():
+def test_poa_authority_management() -> None:
     """Test adding and removing authorities in PoA consensus"""
     poa = ProofOfAuthority(name="TestPoA")
 
@@ -41,7 +41,7 @@ def test_poa_authority_management():
     assert poa.remove_authority("non_existent") is False
 
 
-def test_poa_block_validation():
+def test_poa_block_validation() -> None:
     """Test PoA block validation"""
     poa = ProofOfAuthority(name="TestPoA", block_interval=10.0)
     authority_id = "test_authority"
@@ -97,7 +97,7 @@ def test_poa_block_validation():
     assert poa.validate_block(fast_block, block) is False
 
 
-def test_poa_event_validation():
+def test_poa_event_validation() -> None:
     """Test PoA event validation"""
     poa = ProofOfAuthority(name="TestPoA")
 
@@ -137,7 +137,7 @@ def test_poa_event_validation():
     assert poa.validate_event_for_consensus(valid_custom_event) is True
 
 
-def test_network_unstable_conditions():
+def test_network_unstable_conditions() -> None:
     """Test behavior under unstable network conditions"""
     poa = ProofOfAuthority(name="UnstableNetworkPoA")
     poa.config["block_interval"] = 1.0  # Reduce interval for faster testing
@@ -194,7 +194,7 @@ def test_network_unstable_conditions():
     assert poa.validate_block(block3, block2) is False
 
 
-def test_spoofed_authority_attack():
+def test_spoofed_authority_attack() -> None:
     """Test resistance against spoofed authority attacks"""
     poa = ProofOfAuthority(name="SecurityPoA")
 
@@ -264,7 +264,7 @@ def test_spoofed_authority_attack():
     assert poa.validate_block(malicious_block, genesis_block) is False
 
 
-def test_performance_with_many_authorities(benchmark):
+def test_performance_with_many_authorities(benchmark) -> None:
     """Test performance with a large number of authorities"""
     def execute():
         poa = ProofOfAuthority(name="PerformancePoA")
@@ -401,7 +401,7 @@ def _calculate_authority_usage(blocks: list[Block]) -> dict[str, int]:
     return authority_usage
 
 
-def test_realistic_environment_simulation(benchmark):
+def test_realistic_environment_simulation(benchmark) -> None:
     """Test with more realistic environment simulation"""
 
     def execute():
@@ -416,7 +416,7 @@ def test_realistic_environment_simulation(benchmark):
     benchmark(execute)
 
 
-def test_security_and_fault_tolerance():
+def test_security_and_fault_tolerance() -> None:
     """Test security features and fault tolerance"""
     poa = ProofOfAuthority(name="SecureFaultTolerantPoA")
 
@@ -500,7 +500,7 @@ def test_security_and_fault_tolerance():
     assert poa.validate_block(recovery_block, genesis_block) is True
 
 
-def test_performance_with_large_data(benchmark):
+def test_performance_with_large_data(benchmark) -> None:
     """Test performance with large amounts of data in blocks"""
     def execute():
         poa = ProofOfAuthority(name="LargeDataPoA")

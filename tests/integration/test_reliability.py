@@ -13,7 +13,7 @@ from hierachain.hierarchical import SubChain
 
 pytestmark = pytest.mark.usefixtures("isolated_chain_storage")
 
-def test_recovery_and_rehydration():
+def test_recovery_and_rehydration() -> None:
     chain_name = "test_reliability_chain"
     chain1 = chain2 = None
 

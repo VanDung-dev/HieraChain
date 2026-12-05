@@ -8,7 +8,7 @@ from typing import Any
 
 class RevocationPolicy:
     def __init__(self, revoked_keys: MutableSet[str], store: Any | None = None) -> None:
-        self.revoked_keys = revoked_keys
+        self.revoked_keys: MutableSet[str] = revoked_keys
         self.store = store
 
     def is_revoked(self, api_key: str) -> bool:

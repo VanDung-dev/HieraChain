@@ -9,6 +9,9 @@ from unittest.mock import Mock
 
 import pytest
 
+from hierachain.config.settings import settings
+from hierachain.config.storage import DEFAULT_POSTGRES_URL
+from hierachain.core.block import Block
 from hierachain.hierarchical.hierarchy_manager.base import HierarchyManager
 from hierachain.hierarchical.sub_chain import base as sub_chain_base
 from hierachain.security.identity_loader import load_node_identity
@@ -34,7 +37,7 @@ def isolated_manager_journals(
 
 class _MetadataStorage:
     def __init__(self, chains: list[dict[str, str]]) -> None:
-        self.chains = chains
+        self.chains: list[dict[str, str]] = chains
         self.stored: list[object] = []
 
     def store_chain(self, chain: object) -> bool:
@@ -86,9 +89,9 @@ def test_close_idle_manager_does_not_create_coordinator(
 
 class _CreatedSubChain:
     def __init__(self, name: str, domain_type: str, calls: list[str]) -> None:
-        self.name = name
-        self.domain_type = domain_type
-        self.calls = calls
+        self.name: str = name
+        self.domain_type: str = domain_type
+        self.calls: list[str] = calls
 
     def connect_to_main_chain(self, _main_chain: object) -> bool:
         self.calls.append("connect")
@@ -124,7 +127,8 @@ def test_failed_bootstrap_closes_storage_journal_and_started_chains(
     with pytest.raises(RuntimeError, match="broken persisted chain"):
         HierarchyManager()
     storage.close.assert_called_once()
-    coordinator.journal.close.assert_called_once()
+    coordinator.close.assert_called_once()
+    coordinator.enable_recovery.assert_not_called()
     assert chain.shutdown.call_count == (1 if stage == "_restore_hierarchy_registry" else 0)
 
 
@@ -156,8 +160,8 @@ def test_manager_restores_persisted_subchains(monkeypatch: pytest.MonkeyPatch) -
             self, name: str, domain_type: str, **kwargs: object
         ) -> None:
             node_identity = kwargs.get("node_identity")
-            self.name = name
-            self.domain_type = domain_type
+            self.name: str = name
+            self.domain_type: str = domain_type
             self.node_identity = node_identity
 
         def connect_to_main_chain(self, _main_chain: object) -> bool:
@@ -248,6 +252,10 @@ def test_restored_signed_registration_rebuilds_mainchain_registry(
 def test_subchain_reconnect_preserves_registration_and_connection_event() -> None:
     from hierachain.hierarchical.sub_chain.proof import _connect_sub_chain_to_main
 
+    blocks = [Block(index=0, events=[], previous_hash="0")]
+    for index in range(1, 4):
+        blocks.append(Block(index=index, events=[], previous_hash=blocks[-1].hash))
+    tip = blocks[-1]
     main = SimpleNamespace(
         name="main",
         registered_sub_chains={"payments"},
@@ -258,7 +266,7 @@ def test_subchain_reconnect_preserves_registration_and_connection_event() -> Non
                 "connected_at": 7.0,
             }
         },
-        latest_proofs={"payments": {"timestamp": 6.0, "latest_block_index": 3}},
+        latest_proofs={"payments": {"timestamp": 6.0, "latest_block_index": 3, "proof_hash": tip.hash}},
         register_sub_chain=Mock(side_effect=AssertionError("duplicate registration")),
     )
     pending: list[dict[str, object]] = []
@@ -266,11 +274,11 @@ def test_subchain_reconnect_preserves_registration_and_connection_event() -> Non
         name="payments",
         domain_type="finance",
         main_chain_connection=None,
-        chain=[],
+        chain=blocks,
         pending_events=pending,
         ordering_service=SimpleNamespace(pending_events={}, journal=None),
         add_event=lambda event: pending.append(dict(event)),
-        get_latest_block=lambda: SimpleNamespace(index=3),
+        get_latest_block=lambda: tip,
     )
 
     assert _connect_sub_chain_to_main(child, main)
@@ -582,8 +590,8 @@ def test_manager_restores_persisted_domain_chains_without_downgrade(
         def __init__(
             self, name: str, domain_type: str, **kwargs: object
         ) -> None:
-            self.name = name
-            self.domain_type = domain_type
+            self.name: str = name
+            self.domain_type: str = domain_type
             self.node_identity = kwargs.get("node_identity")
             self.config = kwargs.get("config")
 
@@ -620,6 +628,8 @@ def test_configured_postgres_failure_does_not_fall_back_to_sqlite(
     )
     monkeypatch.setattr(postgres_module, "PostgresAdapter", lambda **_kwargs: postgres)
     monkeypatch.setenv("HRC_STORAGE_BACKEND", "postgres")
+    monkeypatch.setenv("DATABASE_URL", DEFAULT_POSTGRES_URL)
+    monkeypatch.setattr(settings, "DATABASE_URL", DEFAULT_POSTGRES_URL)
 
     with pytest.raises(RuntimeError, match="Configured PostgreSQL storage is unavailable"):
         HierarchyManager._create_storage()
@@ -656,8 +666,8 @@ def test_postgres_adapter_lists_subchain_inventory_with_dict_rows(
 class _OrderingServiceStub:
     def __init__(self, *, active: bool, fail_read: bool = False) -> None:
         self.storage_handler = SimpleNamespace(save_block=lambda *_args: True)
-        self.active = active
-        self.fail_read = fail_read
+        self.active: bool = active
+        self.fail_read: bool = fail_read
         self.stopped = False
 
     def take_bootstrap_blocks(self) -> None:
@@ -673,7 +683,7 @@ class _OrderingServiceStub:
         self.stopped = True
 
 
-def _failing_connection():
+def _failing_connection() -> None:
     raise OSError("postgres unavailable")
 
 

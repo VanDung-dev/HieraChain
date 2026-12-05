@@ -262,7 +262,7 @@ def _check_error_disclosure(
         result: ProbeResult,
     response: httpx.Response,
     phase: str
-):
+) -> None:
     """Check for sensitive error message disclosure."""
     if response.status_code >= 500:
         body = response.text[:500] if response.text else ""
@@ -296,7 +296,7 @@ def _analyze_stored_injection(
     retrieve_response: httpx.Response,
     category: str,
     payload: str
-):
+) -> None:
     """Analyze responses for stored injection vulnerabilities."""
     retrieve_body = retrieve_response.text[:2000] if retrieve_response.text else ""
     store_body = store_response.text[:1000] if store_response.text else ""
@@ -327,11 +327,11 @@ def _analyze_stored_injection(
 class StoredInjectionProbe(BaseProbe):
     """Probe for stored/second-order injection vulnerabilities."""
     
-    def __init__(self, base_url: str, api_key: str = None, timeout: float = 10.0):
+    def __init__(self, base_url: str, api_key: str | None = None, timeout: float = 10.0) -> None:
         super().__init__(base_url, api_key, timeout)
         self.payload_idx = 0
     
-    async def run(self):
+    async def run(self) -> None:
         """Run all stored injection tests."""
         async with httpx.AsyncClient(
             base_url=self.base_url,
@@ -352,7 +352,7 @@ class StoredInjectionProbe(BaseProbe):
         endpoint_config: dict[str, Any],
         category: str,
         payload: str
-    ):
+    ) -> None:
         """Test a single stored injection scenario."""
         store_config = endpoint_config["store"]
         retrieve_config = endpoint_config["retrieve"]

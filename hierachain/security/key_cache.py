@@ -16,8 +16,8 @@ class KeyCacheManager:
     Manages caching of API keys and their permissions.
     Delegates cache lookups, checking expiration, and updates.
     """
-    def __init__(self, key_manager: "KeyManager"):
-        self.km = key_manager
+    def __init__(self, key_manager: "KeyManager") -> None:
+        self.km: 'KeyManager' = key_manager
 
     def get_key(self, api_key: str) -> dict | None:
         """
@@ -48,7 +48,7 @@ class KeyCacheManager:
             return time.time() - cached_at >= ttl
         return False
 
-    def set_key(self, api_key: str, key_data: dict, ttl: int | None = None):
+    def set_key(self, api_key: str, key_data: dict, ttl: int | None = None) -> None:
         """
         Cache API key data.
 
@@ -64,7 +64,7 @@ class KeyCacheManager:
             'ttl': ttl
         }, ttl=ttl)
 
-    def delete_key(self, api_key: str):
+    def delete_key(self, api_key: str) -> None:
         """
         Remove API key from cache.
 
@@ -91,7 +91,7 @@ class KeyCacheManager:
         cache_key = f"{_key_digest(api_key)}:{resource}"
         return self.km.permission_cache.get(cache_key)
 
-    def set_permission(self, api_key: str, resource: str, result: bool):
+    def set_permission(self, api_key: str, resource: str, result: bool) -> None:
         """
         Cache permission check result.
 
@@ -103,7 +103,7 @@ class KeyCacheManager:
         cache_key = f"{_key_digest(api_key)}:{resource}"
         self.km.permission_cache.set(cache_key, result, ttl=self.km.cache_ttl)
 
-    def clear_permissions(self, api_key: str):
+    def clear_permissions(self, api_key: str) -> None:
         """
         Clear all cached permissions for an API key.
 

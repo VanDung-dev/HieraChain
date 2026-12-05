@@ -166,7 +166,7 @@ class PrivateCollection:
             organizations: Organizations participating in this collection
             config: Collection configuration including block-to-purge and endorsements
         """
-        self.name = name
+        self.name: str = name
         self.organizations = organizations  # Dict[org_id, Organization]
         self.config = config
         self.status = CollectionStatus.ACTIVE

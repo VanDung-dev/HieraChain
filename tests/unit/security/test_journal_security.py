@@ -16,7 +16,7 @@ from hierachain.error_mitigation import TransactionJournal
 from hierachain.hierarchical import SubChain
 
 
-def test_journal_rejects_unsupported_locking_before_creating_files(monkeypatch, tmp_path: Path) -> None:
+def test_journal_rejects_unsupported_locking_before_creating_files(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
     from hierachain.error_mitigation import journal as journal_module
 
     monkeypatch.chdir(tmp_path)
@@ -26,7 +26,7 @@ def test_journal_rejects_unsupported_locking_before_creating_files(monkeypatch, 
     assert not (tmp_path / "data").exists()
 
 
-def test_writer_lease_is_distinct_from_an_active_lock_extension(monkeypatch, tmp_path: Path) -> None:
+def test_writer_lease_is_distinct_from_an_active_lock_extension(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
     monkeypatch.chdir(tmp_path)
     journal = TransactionJournal(storage_dir="journal", active_log_name="events.lock")
     try:
@@ -40,7 +40,7 @@ def test_writer_lease_is_distinct_from_an_active_lock_extension(monkeypatch, tmp
         journal.close()
 
 
-def test_journal_writer_lease_blocks_other_process_and_releases_on_close(monkeypatch, tmp_path: Path) -> None:
+def test_journal_writer_lease_blocks_other_process_and_releases_on_close(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
     monkeypatch.chdir(tmp_path)
     journal = TransactionJournal(storage_dir="journal", active_log_name="events.arrow")
     repository = Path(__file__).resolve().parents[3]
@@ -73,7 +73,7 @@ finally:
 
 
 @pytest.mark.parametrize("read_method", ["replay", "read_since"])
-def test_legacy_parquet_archive_symlink_is_rejected(monkeypatch, tmp_path, read_method: str) -> None:
+def test_legacy_parquet_archive_symlink_is_rejected(monkeypatch: pytest.MonkeyPatch, tmp_path: Path, read_method: str) -> None:
     monkeypatch.chdir(tmp_path)
     journal = TransactionJournal(storage_dir="journal", active_log_name="events.arrow")
     outside = tmp_path / "outside.parquet"
@@ -89,7 +89,7 @@ def test_legacy_parquet_archive_symlink_is_rejected(monkeypatch, tmp_path, read_
         journal.close()
 
 
-def test_directory_entries_are_fsynced_on_creation_and_rotation(monkeypatch, tmp_path) -> None:
+def test_directory_entries_are_fsynced_on_creation_and_rotation(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
     monkeypatch.chdir(tmp_path)
     fsynced = []
     real_fsync = os.fsync
@@ -112,7 +112,7 @@ def test_directory_entries_are_fsynced_on_creation_and_rotation(monkeypatch, tmp
         journal.close()
 
 
-def test_filename_validation_strict():
+def test_filename_validation_strict() -> None:
     """
     Verify strict filename allowlist regex.
     Allowed: alphanumeric, underscore, hyphen, single dot extension.
@@ -137,7 +137,7 @@ def test_filename_validation_strict():
             TransactionJournal._validate_filename(name)
 
 
-def test_storage_dir_traversal_check():
+def test_storage_dir_traversal_check() -> None:
     """
     Verify that storage_dir cannot contain '..' components.
     """
@@ -145,7 +145,7 @@ def test_storage_dir_traversal_check():
         TransactionJournal(storage_dir="data/../etc", active_log_name="test.log")
 
 
-def test_log_file_escape_prevention(monkeypatch, tmp_path):
+def test_log_file_escape_prevention(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
     """
     Verify logic that ensures log file is inside storage path.
     """
@@ -173,7 +173,7 @@ def test_log_file_escape_prevention(monkeypatch, tmp_path):
         TransactionJournal(storage_dir=str(outside_dir), active_log_name="ok.log")
 
 
-def test_append_only_journal_round_trip(monkeypatch, tmp_path):
+def test_append_only_journal_round_trip(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
     """Events survive append-only writes and replay in insertion order."""
     monkeypatch.chdir(tmp_path)
     journal = TransactionJournal(storage_dir="journal", active_log_name="events.arrow")

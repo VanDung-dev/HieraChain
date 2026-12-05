@@ -156,14 +156,14 @@ class EntityTracer:
     - Maintain entity relationship mapping
     """
 
-    def __init__(self, hierarchy_manager: HierarchyManager):
+    def __init__(self, hierarchy_manager: HierarchyManager) -> None:
         """
         Initialize the Entity Tracer.
 
         Args:
             hierarchy_manager: HierarchyManager instance to trace entities across
         """
-        self.hierarchy_manager = hierarchy_manager
+        self.hierarchy_manager: HierarchyManager = hierarchy_manager
 
     def trace_entity(
         self,

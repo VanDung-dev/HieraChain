@@ -55,13 +55,13 @@ class BaseConsensus(ABC):
         "timestamp"
     }
 
-    def __init__(self, name: str):
+    def __init__(self, name: str) -> None:
         """
         Initialize the consensus mechanism.
         Args:
             name: Name of the consensus mechanism
         """
-        self.name = name
+        self.name: str = name
         self.config: dict[str, Any] = {}
 
     def get_validator_count(self) -> int:

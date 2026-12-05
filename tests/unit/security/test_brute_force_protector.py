@@ -36,7 +36,7 @@ def strict_protector():
 
 # --- Test: Basic Failure Tracking ---
 
-def test_no_lockout_below_threshold(default_protector):
+def test_no_lockout_below_threshold(default_protector) -> None:
     """Failures below threshold should not cause lockout."""
     for _ in range(4):  # Default max is 5
         result = default_protector.record_failure("1.2.3.4", "hrc_test")
@@ -45,7 +45,7 @@ def test_no_lockout_below_threshold(default_protector):
     assert not default_protector.is_locked_out("1.2.3.4")
 
 
-def test_lockout_at_threshold(strict_protector):
+def test_lockout_at_threshold(strict_protector) -> None:
     """Reaching the threshold should trigger lockout."""
     for i in range(2):
         result = strict_protector.record_failure("1.2.3.4", "hrc_test")
@@ -57,7 +57,7 @@ def test_lockout_at_threshold(strict_protector):
     assert strict_protector.is_locked_out("1.2.3.4")
 
 
-def test_failure_count_tracking(strict_protector):
+def test_failure_count_tracking(strict_protector) -> None:
     """Test failure count is tracked correctly."""
     assert strict_protector.get_failure_count("1.2.3.4") == 0
 
@@ -70,7 +70,7 @@ def test_failure_count_tracking(strict_protector):
 
 # --- Test: Lockout Expiry ---
 
-def test_lockout_expires(strict_protector):
+def test_lockout_expires(strict_protector) -> None:
     """Lockout should expire after lockout_duration."""
     # Trigger lockout (threshold = 3, lockout = 2s)
     for _ in range(3):
@@ -86,14 +86,14 @@ def test_lockout_expires(strict_protector):
     assert strict_protector.get_remaining_lockout("1.2.3.4") == 0.0
 
 
-def test_remaining_lockout_not_locked(default_protector):
+def test_remaining_lockout_not_locked(default_protector) -> None:
     """Remaining lockout should be 0 when not locked out."""
     assert default_protector.get_remaining_lockout("1.2.3.4") == 0.0
 
 
 # --- Test: Tracking Window ---
 
-def test_tracking_window_expiry():
+def test_tracking_window_expiry() -> None:
     """Failures outside tracking window should not count."""
     protector = BruteForceProtector({
         "max_failures": 3,
@@ -118,7 +118,7 @@ def test_tracking_window_expiry():
 
 # --- Test: Multi-IP Independence ---
 
-def test_independent_ip_tracking(strict_protector):
+def test_independent_ip_tracking(strict_protector) -> None:
     """Different IPs should be tracked independently."""
     # Lock out IP 1
     for _ in range(3):
@@ -134,7 +134,7 @@ def test_independent_ip_tracking(strict_protector):
 
 # --- Test: Manual Reset ---
 
-def test_manual_reset(strict_protector):
+def test_manual_reset(strict_protector) -> None:
     """Manual reset should clear lockout and failures."""
     for _ in range(3):
         strict_protector.record_failure("1.2.3.4", "key1")
@@ -147,14 +147,14 @@ def test_manual_reset(strict_protector):
     assert strict_protector.get_failure_count("1.2.3.4") == 0
 
 
-def test_reset_nonexistent_ip(default_protector):
+def test_reset_nonexistent_ip(default_protector) -> None:
     """Reset on a non-tracked IP should not raise errors."""
     default_protector.reset("9.9.9.9")  # Should not raise
 
 
 # --- Test: Security Logging ---
 
-def test_brute_force_detection_logged(strict_protector):
+def test_brute_force_detection_logged(strict_protector) -> None:
     """Security event should be logged when brute-force is detected."""
     with patch.object(
         BruteForceProtector,
@@ -168,7 +168,7 @@ def test_brute_force_detection_logged(strict_protector):
 
 # --- Test: Failures Reset After Lockout ---
 
-def test_failures_reset_after_lockout(strict_protector):
+def test_failures_reset_after_lockout(strict_protector) -> None:
     """Failure count should be reset to 0 after lockout is triggered."""
     for _ in range(3):
         strict_protector.record_failure("1.2.3.4", "key1")
@@ -180,7 +180,7 @@ def test_failures_reset_after_lockout(strict_protector):
 
 # --- Test: Integration with APIKeyVerifier ---
 
-def test_api_key_verifier_returns_429_when_locked_out():
+def test_api_key_verifier_returns_429_when_locked_out() -> None:
     """APIKeyVerifier should return 429 when IP is locked out."""
     config = {
         "enabled": True,
@@ -220,7 +220,7 @@ def test_api_key_verifier_returns_429_when_locked_out():
     assert "Too many failed" in exc_info.value.detail
 
 
-def test_api_key_verifier_records_failure_on_invalid_key():
+def test_api_key_verifier_records_failure_on_invalid_key() -> None:
     """APIKeyVerifier should record failure on invalid API key."""
     config = {
         "enabled": True,
@@ -255,7 +255,7 @@ def test_api_key_verifier_records_failure_on_invalid_key():
 
 # --- Test: Default Configuration ---
 
-def test_default_configuration():
+def test_default_configuration() -> None:
     """Test BruteForceProtector with default configuration."""
     protector = BruteForceProtector()
 
@@ -264,7 +264,7 @@ def test_default_configuration():
     assert protector.tracking_window == 300
 
 
-def test_custom_configuration():
+def test_custom_configuration() -> None:
     """Test BruteForceProtector with custom configuration."""
     protector = BruteForceProtector({
         "max_failures": 10,

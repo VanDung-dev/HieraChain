@@ -19,7 +19,7 @@ def _get_traversal_payloads():
     ]
 
 
-def _analyze_traversal_response(result: ProbeResult, response: httpx.Response, payload: str):
+def _analyze_traversal_response(result: ProbeResult, response: httpx.Response, payload: str) -> None:
     if response.status_code == 200:
         content = response.text.lower()
         if (
@@ -45,7 +45,7 @@ def _analyze_traversal_response(result: ProbeResult, response: httpx.Response, p
 
 
 class PathTraversalProbe(BaseProbe):
-    async def run(self):
+    async def run(self) -> None:
         print(f"[*] Starting Path Traversal Probe against {self.base_url}...", file=sys.stderr)
         async with httpx.AsyncClient(timeout=self.timeout) as client:
             await self.check_url_path_traversal(client)
@@ -59,7 +59,7 @@ class PathTraversalProbe(BaseProbe):
             or result.status_code == 500
         )
 
-    async def check_url_path_traversal(self, client):
+    async def check_url_path_traversal(self, client) -> None:
         """Check traversal in URL path segments."""
         payloads = _get_traversal_payloads()
 

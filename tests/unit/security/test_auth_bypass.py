@@ -2,6 +2,7 @@
 Unit tests for authentication bypass prevention.
 """
 
+from pathlib import Path
 from unittest.mock import MagicMock, patch
 
 import pytest
@@ -29,7 +30,7 @@ def mock_corrupt_identity():
 
 
 @pytest.fixture
-def valid_identity_file(tmp_path):
+def valid_identity_file(tmp_path: Path):
     """Create a valid identity file for testing."""
     identity_dir = tmp_path / "config"
     identity_dir.mkdir()
@@ -46,7 +47,7 @@ def valid_identity_file(tmp_path):
     return str(identity_file)
 
 
-def test_ephemeral_key_not_allowed_when_identity_missing(mock_missing_identity):
+def test_ephemeral_key_not_allowed_when_identity_missing(mock_missing_identity) -> None:
     """Verify that system rejects access when identity file is missing."""
     from hierachain.api.admin import endpoints
     
@@ -57,7 +58,7 @@ def test_ephemeral_key_not_allowed_when_identity_missing(mock_missing_identity):
     assert "identity" in exc_info.value.detail.lower() or "configured" in exc_info.value.detail.lower()
 
 
-def test_corrupt_identity_file_rejected(mock_corrupt_identity):
+def test_corrupt_identity_file_rejected(mock_corrupt_identity) -> None:
     """Test that corrupt identity files are rejected with 401."""
     from hierachain.api.admin import endpoints
     
@@ -67,7 +68,7 @@ def test_corrupt_identity_file_rejected(mock_corrupt_identity):
     assert exc_info.value.status_code == 401
 
 
-def test_valid_identity_loads_successfully(valid_identity_file):
+def test_valid_identity_loads_successfully(valid_identity_file) -> None:
     """Test that valid identity files are loaded correctly."""
     with patch("hierachain.api.admin.endpoints.get_settings") as mock_settings:
         mock_s = MagicMock()
@@ -81,7 +82,7 @@ def test_valid_identity_loads_successfully(valid_identity_file):
         assert provider.public_key_hex is not None
 
 
-def test_identity_path_not_exists_raises_error(tmp_path):
+def test_identity_path_not_exists_raises_error(tmp_path: Path) -> None:
     """Test that non-existent identity path properly raises error."""
     fake_path = tmp_path / "nonexistent" / "identity.json"
     

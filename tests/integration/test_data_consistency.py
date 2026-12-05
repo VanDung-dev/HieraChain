@@ -36,7 +36,7 @@ def create_test_block() -> Block:
     ]
     return Block(index=1, events=events, previous_hash="0"*64)
 
-def test_block_arrow_interop():
+def test_block_arrow_interop() -> None:
     """Test that Block correctly converts Arrow data to python dicts."""
     block = create_test_block()
     
@@ -48,7 +48,7 @@ def test_block_arrow_interop():
     assert isinstance(events_list[0], dict)
     assert events_list[0]['entity_id'] == "test_entity_1"
 
-def test_json_serialization():
+def test_json_serialization() -> None:
     """Test that to_event_list() output is JSON serializable (fixes API crash)."""
     block = create_test_block()
     

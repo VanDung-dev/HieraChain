@@ -55,7 +55,7 @@ class Organization:
             org_id: Unique organization identifier
             msp_config: MSP configuration for the organization
         """
-        self.org_id = org_id
+        self.org_id: str = org_id
         self.msp = HierarchicalMSP(
             org_id=org_id,
             ca_cert=msp_config["ca_cert"],
@@ -84,11 +84,11 @@ class Organization:
 class MultiOrgNetwork:
     """Multi-organization network manager"""
 
-    def __init__(self):
+    def __init__(self) -> None:
         self.organizations: dict[str, Organization] = {}
         self.lock = threading.Lock()
 
-    def add_organization(self, organization: Organization):
+    def add_organization(self, organization: Organization) -> None:
         """Add organization to the network"""
         with self.lock:
             self.organizations[organization.org_id] = organization

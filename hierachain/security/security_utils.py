@@ -29,7 +29,7 @@ class KeyPair:
     """
     Represents an Ed25519 key pair for signing and verification.
     """
-    def __init__(self, private_key: SigningKey | None = None):
+    def __init__(self, private_key: SigningKey | None = None) -> None:
         if private_key:
             self._signing_key = private_key
         else:

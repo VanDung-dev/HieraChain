@@ -18,6 +18,7 @@ from hierachain.core.utils import (
 from hierachain.hierarchical.main_chain.proofs import (
     _get_proofs_by_sub_chain_from_main_chain,
     _is_valid_hash_format,
+    _persist_main_chain_blocks,
     _record_proof_on_main_chain,
     _verify_proof_in_main_chain,
     _verify_zk_proof_helper,
@@ -57,6 +58,7 @@ class MainChain(Blockchain):
         'sub_chain_metadata',
         'zk_verifier',
         '_verified_proof_tip',
+        '_pending_finalization',
     )
 
     def __init__(
@@ -65,7 +67,7 @@ class MainChain(Blockchain):
         consensus_type: str | None = None,
         node_identity: NodeIdentity | None = None,
         trusted_public_keys: dict[str, bytes] | None = None,
-    ):
+    ) -> None:
         """
         Initialize the Main Chain.
 
@@ -95,6 +97,7 @@ class MainChain(Blockchain):
         self.proof_index: dict[str, list[int]] = {}  # sub_chain_name -> block_indices
         self.proof_storage: Any = None
         self._verified_proof_tip: tuple[Any, int, str] | None = None
+        self._pending_finalization: tuple[Block, list[dict[str, Any]]] | None = None
 
         # ZK Proof Verifier (initialized if ZK proofs are enabled)
         self.zk_verifier: ZKVerifier | None = None
@@ -206,7 +209,9 @@ class MainChain(Blockchain):
         sub_chain_name: str,
         proof_hash: str,
         metadata: dict[str, Any] | None,
-        zk_proof: bytes | None = None
+        zk_proof: bytes | None = None,
+        *,
+        allow_replacement: bool = False,
     ) -> bool:
         """
         Add a proof from a Sub-Chain to the Main Chain.
@@ -268,7 +273,8 @@ class MainChain(Blockchain):
 
         # Record proof and update state
         return _record_proof_on_main_chain(
-            self, sub_chain_name, proof_hash, sanitized_metadata, zk_verified, zk_proof
+            self, sub_chain_name, proof_hash, sanitized_metadata, zk_verified, zk_proof,
+            allow_replacement=allow_replacement,
         )
 
     def _verify_zk_proof(
@@ -329,22 +335,27 @@ class MainChain(Blockchain):
             The newly created and added block, or None if no pending events
         """
         with self.lock:
-            if not self.pending_events:
-                return None
+            if self._pending_finalization is None:
+                if not self.pending_events:
+                    return None
+                events = self.pending_events.copy()
+                finalized_block = self._finalize_with_consensus(self.create_block(events))
+                if not finalized_block or not self.is_valid_new_block(finalized_block):
+                    return None
+            else:
+                finalized_block, events = self._pending_finalization
 
-            # Create block with pending events
-            events = self.pending_events.copy()
-            new_block = self.create_block(events)
+            if self.proof_storage is not None:
+                self._pending_finalization = (finalized_block, events)
+                if not _persist_main_chain_blocks(self, finalized_block):
+                    return None
 
-            # Finalize block using PoA consensus
-            finalized_block = self._finalize_with_consensus(new_block)
-
-            # Add finalized block to chain
-            if finalized_block and self.add_block(finalized_block):
-                self.pending_events = self.pending_events[len(events):]
-                return finalized_block
-
-            return None
+            self._index_block_events(finalized_block)
+            self.chain.append(finalized_block)
+            committed = {id(event) for event in events}
+            self.pending_events[:] = [event for event in self.pending_events if id(event) not in committed]
+            self._pending_finalization = None
+            return finalized_block
 
     def get_main_chain_stats(self) -> dict[str, Any]:
         """
@@ -362,28 +373,15 @@ class MainChain(Blockchain):
         Returns:
             Information about the finalized block, or None if no pending events
         """
-        with self.lock:
-            if not self.pending_events:
-                return None
-
-            # Create block with pending events
-            events = self.pending_events.copy()
-            new_block = self.create_block(events)
-
-            # Finalize block using PoA consensus
-            finalized_block = self._finalize_with_consensus(new_block)
-
-            # Add finalized block to chain
-            if finalized_block and self.add_block(finalized_block):
-                self.pending_events = self.pending_events[len(events):]
-                return {
-                    "block_index": finalized_block.index,
-                    "block_hash": finalized_block.hash,
-                    "events_count": len(finalized_block.events),
-                    "finalized_at": time.time()
-                }
-
+        finalized_block = self.finalize_block()
+        if finalized_block is None:
             return None
+        return {
+            "block_index": finalized_block.index,
+            "block_hash": finalized_block.hash,
+            "events_count": len(finalized_block.events),
+            "finalized_at": time.time()
+        }
 
     def _finalize_with_consensus(self, block: Block) -> Block:
         """Finalize and sign the immutable block after consensus adds its event."""

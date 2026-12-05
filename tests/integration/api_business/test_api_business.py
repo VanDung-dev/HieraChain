@@ -21,7 +21,7 @@ def auth_headers():
     return {"x-api-key": "test_integration_key"}
 
 
-def test_api_business_health_check(client, auth_headers):
+def test_api_business_health_check(client: TestClient, auth_headers) -> None:
     """Test API business health check endpoint"""
     response = client.get("/api/business/health", headers=auth_headers)
     assert response.status_code == 200
@@ -30,7 +30,7 @@ def test_api_business_health_check(client, auth_headers):
     assert data["version"] == "business"
 
 
-def test_create_channel_requires_management_scope(client, auth_headers):
+def test_create_channel_requires_management_scope(client: TestClient, auth_headers) -> None:
     """A regular API key cannot provision channels."""
     channel_data = {
         "channel_id": "integration_test_channel",
@@ -46,7 +46,7 @@ def test_create_channel_requires_management_scope(client, auth_headers):
     assert response.status_code in (401, 403)
 
 
-def test_register_organization_requires_management_scope(client, auth_headers):
+def test_register_organization_requires_management_scope(client: TestClient, auth_headers) -> None:
     """A regular API key cannot provision organizations."""
     org_data = {
         "org_id": "manufacturer_org",

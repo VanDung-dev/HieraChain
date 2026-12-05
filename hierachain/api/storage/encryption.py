@@ -40,7 +40,7 @@ class AESEncryption:
     - Support for additional authenticated data (AAD)
     """
 
-    def __init__(self, encryption_key: bytes | None = None):
+    def __init__(self, encryption_key: bytes | None = None) -> None:
         """
         Initialize AES encryption handler.
 

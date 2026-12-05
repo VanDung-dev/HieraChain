@@ -22,9 +22,9 @@ class ConnectionHealthHandler:
         self,
         ping_interval: int = 30,
         ping_timeout: int = 10,
-    ):
-        self.ping_interval = ping_interval
-        self.ping_timeout = ping_timeout
+    ) -> None:
+        self.ping_interval: int = ping_interval
+        self.ping_timeout: int = ping_timeout
     
     async def ping_connection(self, websocket, connection_id: str) -> bool:
         """
@@ -60,7 +60,7 @@ class ConnectionHealthHandler:
     async def _disconnect_dead_connections(
         dead_connections: list,
         disconnect_callback: Callable[[str], Awaitable[None]]
-    ):
+    ) -> None:
         """Disconnect all dead connections."""
         for connection_id in dead_connections:
             try:
@@ -99,8 +99,8 @@ class ConnectionHealthHandler:
 class PingLoopRunner:
     """Helper class to run the ping loop in background."""
     
-    def __init__(self, health_handler: ConnectionHealthHandler):
-        self._health_handler = health_handler
+    def __init__(self, health_handler: ConnectionHealthHandler) -> None:
+        self._health_handler: ConnectionHealthHandler = health_handler
         self._running = False
         self._task: asyncio.Task | None = None
     
@@ -108,7 +108,7 @@ class PingLoopRunner:
         self,
         active_connections_getter: Callable[[], dict],
         disconnect_callback: Callable[[str], Awaitable[None]]
-    ):
+    ) -> None:
         """Start the ping loop."""
         self._running = True
         self._task = asyncio.create_task(
@@ -120,7 +120,7 @@ class PingLoopRunner:
         """Get the current ping task."""
         return self._task
     
-    async def stop(self):
+    async def stop(self) -> None:
         """Stop the ping loop."""
         self._running = False
         if self._task:
@@ -134,7 +134,7 @@ class PingLoopRunner:
         self,
         active_connections_getter: Callable[[], dict],
         disconnect_callback: Callable[[str], Awaitable[None]]
-    ):
+    ) -> None:
         """Background task to ping connections and detect dead connections."""
         while self._running:
             try:

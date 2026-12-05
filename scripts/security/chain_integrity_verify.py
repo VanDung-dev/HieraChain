@@ -65,7 +65,7 @@ def load_chain_from_db(backend: SqlStorageBackend) -> List[Block]:
             
     return chain
 
-def verify_integrity(connection_string: str = None):
+def verify_integrity(connection_string: str | None = None) -> None:
     """Run the integrity verification."""
     logger.info("Starting Chain Integrity Verification...")
     

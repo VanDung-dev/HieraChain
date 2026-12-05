@@ -18,7 +18,7 @@ from hierachain.core.merkle_tree import MerkleTree
 # 1. PyArrow Data Torture & Deeply Nested Types
 # ============================================================================
 
-def test_arrow_data_torture_and_nested_types():
+def test_arrow_data_torture_and_nested_types() -> None:
     """Test PyArrow conversion with weird, deep, and malformed payload values."""
     weird_events = [
         # Normal event
@@ -71,7 +71,7 @@ def test_arrow_data_torture_and_nested_types():
 # 2. RateLimiter Ghost Headers, Unicode & XSS in X-Forwarded-For
 # ============================================================================
 
-def test_ratelimiter_ghost_headers_and_fuzzing_ips():
+def test_ratelimiter_ghost_headers_and_fuzzing_ips() -> None:
     """Verify RateLimiter handles dirty and spoofed X-Forwarded-For headers gracefully."""
     limiter = RateLimiter(requests_per_minute=5)
 
@@ -91,7 +91,7 @@ def test_ratelimiter_ghost_headers_and_fuzzing_ips():
 # 4. Merkle Tree Deformed & Asymmetric Leaves
 # ============================================================================
 
-def test_merkle_tree_deformed_leaves():
+def test_merkle_tree_deformed_leaves() -> None:
     """Verify MerkleTree handles empty lists, single items, and odd counts."""
     # 0 leaves
     tree_empty = MerkleTree([])

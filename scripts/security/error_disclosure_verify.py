@@ -32,7 +32,7 @@ def _check_stack_trace(result: ProbeResult, body: str) -> bool:
     return False
 
 
-def _check_internal_paths(result: ProbeResult, body: str):
+def _check_internal_paths(result: ProbeResult, body: str) -> None:
     path_patterns = [
         r"/usr/local/lib/python",
         r"/home/\w+/",
@@ -52,7 +52,7 @@ def _check_error_content_type(
     response: httpx.Response,
     body: str,
     found_trace: bool,
-):
+) -> None:
     if response.status_code < 400:
         return
     if response.headers.get("content-type") != "application/json":
@@ -70,7 +70,7 @@ def _check_error_content_type(
 
 def _analyze_error_response(
         result: ProbeResult, response: httpx.Response
-):
+) -> None:
     """Analyze response body for sensitive patterns."""
     body = response.text
     found_trace = _check_stack_trace(result, body)
@@ -81,7 +81,7 @@ def _analyze_error_response(
 
 
 class ErrorDisclosureProbe(BaseProbe):
-    async def run(self):
+    async def run(self) -> None:
         print(f"[*] Starting Error Disclosure Probe against {self.base_url}...", file=sys.stderr)
         
         async with httpx.AsyncClient(timeout=self.timeout) as client:
@@ -90,7 +90,7 @@ class ErrorDisclosureProbe(BaseProbe):
             await self.check_500_method_not_allowed(client)
             # Add more specific error triggers if needed (e.g., malformed JSON)
 
-    async def check_404_handling(self, client):
+    async def check_404_handling(self, client) -> None:
         """Check how the server handles non-existent resources."""
         endpoint = "/api/ledger/non_existent_resource_xyz_123"
         result = ProbeResult("404 Error Handling", endpoint)
@@ -112,7 +112,7 @@ class ErrorDisclosureProbe(BaseProbe):
         
         self.results.append(result)
 
-    async def check_422_validation(self, client):
+    async def check_422_validation(self, client) -> None:
         """Check 422 validation errors for sensitive info."""
         # Endpoint that expects specific data (e.g., POST /channels)
         endpoint = "/api/business/channels"
@@ -137,7 +137,7 @@ class ErrorDisclosureProbe(BaseProbe):
         
         self.results.append(result)
 
-    async def check_500_method_not_allowed(self, client):
+    async def check_500_method_not_allowed(self, client) -> None:
         """Trigger potential ledger errors (like 405) to check handling."""
         endpoint = "/api/business/channels" # Supports POST, GET
         result = ProbeResult("Method Not Allowed Handling", endpoint)

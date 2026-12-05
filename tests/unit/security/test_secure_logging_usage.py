@@ -51,7 +51,7 @@ class TestSecureLoggerAdoption:
     """Verify that security-sensitive modules use SecureLogger."""
 
     @pytest.mark.parametrize("module_path", SECURITY_MODULES)
-    def test_module_uses_secure_logger(self, module_path):
+    def test_module_uses_secure_logger(self, module_path) -> None:
         """Module should contain SecureLogger instantiation, not
         logging.getLogger for its main logger."""
         abs_path = os.path.join(_PROJECT_ROOT, module_path)
@@ -65,7 +65,7 @@ class TestSecureLoggerAdoption:
     @pytest.mark.parametrize("module_path", SECURITY_MODULES)
     def test_module_does_not_use_raw_getlogger_for_main_logger(
         self, module_path
-    ):
+    ) -> None:
         """The main logger variable should NOT be logging.getLogger."""
         assignments = _get_top_level_assignments(module_path)
         for line in assignments:
@@ -84,7 +84,7 @@ class TestSecureLoggerAdoption:
 class TestSecureLoggerSanitization:
     """Verify that SecureLogger sanitizes dangerous characters."""
 
-    def test_newline_in_log_message_sanitized(self):
+    def test_newline_in_log_message_sanitized(self) -> None:
         """Newlines in log messages should be escaped."""
         secure = SecureLogger("test.sanitize")
         with patch.object(
@@ -96,7 +96,7 @@ class TestSecureLoggerSanitization:
             # The structured JSON output should not contain raw newlines
             assert "\n" not in call_arg
 
-    def test_ansi_escape_in_log_sanitized(self):
+    def test_ansi_escape_in_log_sanitized(self) -> None:
         """ANSI escape codes should be stripped."""
         secure = SecureLogger("test.ansi")
         with patch.object(
@@ -115,7 +115,7 @@ class TestSecureLoggerSanitization:
 class TestSecurityEventLogging:
     """Verify security_event() produces structured output."""
 
-    def test_security_event_outputs_structured_json(self):
+    def test_security_event_outputs_structured_json(self) -> None:
         secure = SecureLogger("test.events")
         with patch.object(
             secure.logger, "log"
@@ -131,7 +131,7 @@ class TestSecurityEventLogging:
             assert "test_event" in call_arg
             assert "security_event" in call_arg
 
-    def test_audit_outputs_structured_json(self):
+    def test_audit_outputs_structured_json(self) -> None:
         secure = SecureLogger("test.audit")
         with patch.object(
             secure.logger, "log"

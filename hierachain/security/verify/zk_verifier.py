@@ -154,7 +154,7 @@ class ZKVerifier:
         is_valid = verifier.verify(proof_bytes, public_inputs)
     """
     
-    def __init__(self, mode: str | None = None):
+    def __init__(self, mode: str | None = None) -> None:
         """
         Initialize ZK Verifier.
         

@@ -14,7 +14,7 @@ from hierachain.security.key_provider import LocalKeyProvider
 
 client = TestClient(app)
 
-def test_verify_identity():
+def test_verify_identity() -> None:
     """Test POST /api/admin/verify-identity endpoint"""
     print("\nTEST: POST /api/admin/verify-identity")
     
@@ -71,7 +71,7 @@ def test_verify_identity():
             os.unlink(temp_identity_path)
 
 
-def test_verify_identity_no_identity():
+def test_verify_identity_no_identity() -> None:
     """Test POST /api/admin/verify-identity without identity returns 401"""
     print("\nTEST: POST /api/admin/verify-identity (no identity)")
     

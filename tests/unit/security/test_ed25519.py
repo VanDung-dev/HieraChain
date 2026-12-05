@@ -5,7 +5,7 @@ Unit tests for Ed25519 security utilities.
 from hierachain.security import KeyPair, verify_signature
 
 
-def test_keypair_generation():
+def test_keypair_generation() -> None:
     """Test that a key pair can be generated."""
     kp = KeyPair()
     assert kp.private_key is not None
@@ -13,7 +13,7 @@ def test_keypair_generation():
     assert len(kp.public_key) == 64  # Hex length of 32 bytes
 
 
-def test_signing_verification():
+def test_signing_verification() -> None:
     """Test signing and verifying a message."""
     kp = KeyPair()
     message = b"hello world"
@@ -28,7 +28,7 @@ def test_signing_verification():
     assert not verify_signature(kp.public_key, b"other message", signature)
 
 
-def test_import_export():
+def test_import_export() -> None:
     """Test exporting and importing a private key."""
     kp = KeyPair()
     priv_hex = kp.private_key

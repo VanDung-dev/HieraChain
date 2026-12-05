@@ -18,7 +18,7 @@ from hierachain.api.storage.encryption import AESEncryption, EncryptionError
 from hierachain.api.storage.ipfs_client import IPFSClient, IPFSError
 
 
-def test_encryption():
+def test_encryption() -> None:
     """Test AES-256-GCM encryption/decryption."""
     print("=" * 60)
     print("Testing AES-256-GCM Encryption")
@@ -107,9 +107,9 @@ def test_encryption():
 
 def _fake_kubo(store: dict[str, bytes], pins: set[str], counter: list[int]):
     class Response:
-        def __init__(self, content: bytes = b"", ok: bool = True):
-            self.content = content
-            self.is_success = ok
+        def __init__(self, content: bytes = b"", ok: bool = True) -> None:
+            self.content: bytes = content
+            self.is_success: bool = ok
 
         def raise_for_status(self) -> None:
             if not self.is_success:
@@ -171,7 +171,7 @@ def _fake_kubo(store: dict[str, bytes], pins: set[str], counter: list[int]):
     return FakeClient()
 
 
-def test_ipfs_client():
+def test_ipfs_client() -> None:
     """Test IPFS client with an in-memory Kubo API stub."""
     print("\n" + "=" * 60)
     print("Testing IPFS Client")
@@ -256,7 +256,7 @@ def test_ipfs_client():
         print("=" * 60)
 
 
-def main():
+def main() -> None:
     """Run all tests."""
     print("\n" + "=" * 60)
     print("HieraChain IPFS Storage Module Test Suite")

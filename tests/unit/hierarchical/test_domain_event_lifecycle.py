@@ -410,8 +410,8 @@ def test_status_update_schema_matches_between_plain_and_domain_chains() -> None:
 
     class _PlainSubChain(SubChain):
         def __init__(self) -> None:
-            self.name = "plain"
-            self.domain_type = "generic"
+            self.name: str = "plain"
+            self.domain_type: str = "generic"
             self.recorded: list[dict[str, Any]] = []
 
         def add_event(self, event: dict[str, Any]) -> str:
@@ -468,6 +468,7 @@ def _participant(tx_id: str, journal: _ReplayJournal) -> tuple[DomainChain, list
     chain.ordering_service = SimpleNamespace(
         journal=journal,
         reconcile_journal_event=lambda event: event["event_id"],
+        is_journal_event_ordered=lambda _event: True,
     )
     calls: list[str] = []
 

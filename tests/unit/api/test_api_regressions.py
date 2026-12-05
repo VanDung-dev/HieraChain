@@ -36,7 +36,7 @@ def client(monkeypatch: pytest.MonkeyPatch, tmp_path: Path):
         manager.transaction_manager.journal.close()
 
 
-def test_subchain_registration_conflict_is_not_reported_as_created(client, monkeypatch) -> None:
+def test_subchain_registration_conflict_is_not_reported_as_created(client, monkeypatch: pytest.MonkeyPatch) -> None:
     http, manager = client
 
     def race(*args, **kwargs) -> None:
@@ -49,7 +49,7 @@ def test_subchain_registration_conflict_is_not_reported_as_created(client, monke
     assert manager.get_sub_chain("conflicting") is None
 
 
-def test_failed_subchain_registration_stops_started_worker(client, monkeypatch) -> None:
+def test_failed_subchain_registration_stops_started_worker(client, monkeypatch: pytest.MonkeyPatch) -> None:
     http, manager = client
     attempted = []
 

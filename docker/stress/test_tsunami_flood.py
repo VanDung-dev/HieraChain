@@ -237,7 +237,7 @@ class TestTsunamiFlood:
             "timeout_seconds": 30,
         }
 
-    def test_event_generation(self):
+    def test_event_generation(self) -> None:
         """Test event generation."""
         event = generate_random_event(512)
         assert "entity_id" in event
@@ -245,7 +245,7 @@ class TestTsunamiFlood:
         assert "details" in event
         assert len(event["details"]["payload"]) == 512
 
-    def test_small_flood(self, small_config):
+    def test_small_flood(self, small_config) -> None:
         """Small flood test."""
         test = TsunamiFloodTest(small_config)
         result = test.run_flood()
@@ -254,7 +254,7 @@ class TestTsunamiFlood:
         assert result["sent_success"] + result["sent_failed"] == result["total_events"]
         assert result["success_rate"] >= 0.8, f"Flood failed on live nodes: {test._errors()}"
 
-    def test_flood_throughput(self, small_config):
+    def test_flood_throughput(self, small_config) -> None:
         """Test throughput threshold."""
         config = small_config.copy()
         config["num_events"] = 500
@@ -272,7 +272,7 @@ class TestTsunamiFlood:
         )
 
     @pytest.mark.stress
-    def test_full_flood(self):
+    def test_full_flood(self) -> None:
         """Full flood test (marked as stress, skip in normal runs)."""
         test = TsunamiFloodTest(DEFAULT_CONFIG)
         result = test.run_flood()

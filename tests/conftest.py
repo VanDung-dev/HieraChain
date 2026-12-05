@@ -99,7 +99,9 @@ def _needs_isolated_postgres_db(node: pytest.Item) -> bool:
 
 
 @pytest.fixture(autouse=True)
-def _isolated_postgres_test_db(request: pytest.FixtureRequest, monkeypatch: pytest.MonkeyPatch):
+def _isolated_postgres_test_db(
+    request: pytest.FixtureRequest, monkeypatch: pytest.MonkeyPatch,
+) -> Iterator[None]:
     pg_base = _infra_state.get("pg_base")
     if not isinstance(pg_base, str) or not _needs_isolated_postgres_db(request.node):
         yield
@@ -158,7 +160,7 @@ def isolated_api_hierarchy(
         depds.close_hierarchy_manager()
 
 
-def _remove_data_dir_with_retry(max_retries=3, delay=0.5):
+def _remove_data_dir_with_retry(max_retries: int = 3, delay: float = 0.5) -> None:
     """Remove data directory with retry logic for Windows file locks."""
     if not os.path.exists(_DATA_DIR):
         return
@@ -177,7 +179,7 @@ def _remove_data_dir_with_retry(max_retries=3, delay=0.5):
 
 
 @pytest.fixture(autouse=True, scope="session")
-def clean_journal_data():
+def clean_journal_data() -> Iterator[None]:
     """Remove journal data at start/end of test session to prevent state pollution."""
     _remove_data_dir_with_retry()
     yield
@@ -186,7 +188,7 @@ def clean_journal_data():
 
 
 @pytest.fixture(autouse=True, scope="session")
-def configured_block_identity(tmp_path_factory):
+def configured_block_identity(tmp_path_factory: pytest.TempPathFactory) -> Iterator[None]:
     """Give test chains a fixed signer and explicit public-key trust source."""
     keypair = KeyPair.generate()
     config_dir = tmp_path_factory.mktemp("block-identity")

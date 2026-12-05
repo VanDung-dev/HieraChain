@@ -8,7 +8,7 @@ from hierachain.hierarchical.channel.types import Organization
 
 
 class ChannelPolicy:
-    def __init__(self, policy_config: dict[str, Any]):
+    def __init__(self, policy_config: dict[str, Any]) -> None:
         self.read_policy = policy_config.get("read", "MEMBER")
         self.write_policy = policy_config.get("write", "ADMIN")
         self.endorsement_policy = policy_config.get("endorsement", "MAJORITY")

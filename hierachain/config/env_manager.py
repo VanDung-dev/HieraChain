@@ -192,7 +192,7 @@ def get_env_file_path() -> Path:
     return Path(env_file_path)
 
 
-def print_missing_config_warning():
+def print_missing_config_warning() -> None:
     """Print warning message about missing configuration."""
     # Only print warning once (using env var to work across uvicorn processes)
     if os.getenv(_WARNING_ENV_VAR):

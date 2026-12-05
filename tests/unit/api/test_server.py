@@ -113,7 +113,7 @@ def test_default_json_response_preserves_model_schema_and_large_integers(monkeyp
     assert model_schema == {"$ref": "#/components/schemas/Reading"}
 
 
-def test_global_exception_handler_dev_debug():
+def test_global_exception_handler_dev_debug() -> None:
     """Test exception handler in dev with DEBUG logging (shows details)"""
     with (
         patch.dict(os.environ, {"HRC_ENV": "dev"}),
@@ -139,7 +139,7 @@ def test_global_exception_handler_dev_debug():
         assert "Secret database connection string" in data["detail"]
 
 
-def test_global_exception_handler_production():
+def test_global_exception_handler_production() -> None:
     """Test exception handler in production (hides details)"""
     with (
         patch.object(ProductionSettings, 'LOG_LEVEL', 'DEBUG'),
@@ -168,7 +168,7 @@ def test_global_exception_handler_production():
         assert "Secret database" not in data["detail"]
 
 
-def test_global_exception_handler_dev_info():
+def test_global_exception_handler_dev_info() -> None:
     """Test exception handler in dev with INFO logging (hides details)"""
     with (
         patch.dict(os.environ, {"HRC_ENV": "dev"}),
@@ -195,7 +195,7 @@ def test_global_exception_handler_dev_info():
         assert "Secret database" not in data["detail"]
 
 
-def test_cors_middleware_dev_allow_all():
+def test_cors_middleware_dev_allow_all() -> None:
     """Test CORS in dev: wildcard origins, credentials=False"""
     with (
         patch.dict(os.environ, {"HRC_ENV": "dev"}),
@@ -223,7 +223,7 @@ def test_cors_middleware_dev_allow_all():
         assert acac is None or acac == "false"
 
 
-def test_cors_middleware_prod_allow_origins():
+def test_cors_middleware_prod_allow_origins() -> None:
     """Test CORS in production: only explicit origins allowed"""
     allowed = ['https://dashboard.hierachain.com']
     with (
@@ -263,7 +263,7 @@ def test_cors_middleware_prod_allow_origins():
         )
 
 
-def test_cors_prod_restricted_methods():
+def test_cors_prod_restricted_methods() -> None:
     """Test CORS in production: only configured methods allowed"""
     allowed_methods = ["GET", "POST", "OPTIONS"]
     with (
@@ -292,7 +292,7 @@ def test_cors_prod_restricted_methods():
         assert "GET" in methods_header
 
 
-def test_cors_prod_wildcard_warning(caplog):
+def test_cors_prod_wildcard_warning(caplog: pytest.LogCaptureFixture) -> None:
     """Test that production with CORS_ALLOW_ALL=True logs a warning"""
     with (
         patch.object(ProductionSettings, 'CORS_ALLOW_ALL', True),
@@ -317,7 +317,7 @@ def test_cors_prod_wildcard_warning(caplog):
         )
 
 
-def test_cors_prod_empty_origins_warning(caplog):
+def test_cors_prod_empty_origins_warning(caplog: pytest.LogCaptureFixture) -> None:
     """Test that production with empty CORS_ORIGINS logs a warning"""
     with (
         patch.object(ProductionSettings, 'CORS_ALLOW_ALL', False),

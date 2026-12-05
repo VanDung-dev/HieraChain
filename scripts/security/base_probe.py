@@ -17,16 +17,16 @@ from typing import Any
 class ProbeResult:
     """Container for individual probe results."""
     
-    def __init__(self, name: str, endpoint: str):
-        self.name = name
-        self.endpoint = endpoint
+    def __init__(self, name: str, endpoint: str) -> None:
+        self.name: str = name
+        self.endpoint: str = endpoint
         self.status_code: int | None = None
         self.headers: dict[str, str] = {}
         self.findings: list[dict[str, Any]] = []
         self.error: str | None = None
         self.elapsed_ms: float = 0
     
-    def add_finding(self, severity: str, message: str, details: dict | None = None):
+    def add_finding(self, severity: str, message: str, details: dict | None = None) -> None:
         """Add a security finding.
         
         Args:
@@ -55,10 +55,10 @@ class ProbeResult:
 class BaseProbe:
     """Base class for security probe scripts."""
     
-    def __init__(self, base_url: str, api_key: str | None = None, timeout: float = 10.0):
+    def __init__(self, base_url: str, api_key: str | None = None, timeout: float = 10.0) -> None:
         self.base_url = base_url.rstrip("/")
-        self.api_key = api_key
-        self.timeout = timeout
+        self.api_key: str | None = api_key
+        self.timeout: float = timeout
         self.results: list[ProbeResult] = []
         self.start_time = datetime.now()
     
@@ -72,7 +72,7 @@ class BaseProbe:
             headers["X-API-Key"] = self.api_key
         return headers
     
-    async def run(self):
+    async def run(self) -> None:
         """Run all probes. Override this in subclasses."""
         raise NotImplementedError("Subclasses must implement run()")
     
@@ -100,7 +100,7 @@ class BaseProbe:
             "results": [r.to_dict() for r in self.results]
         }
     
-    def print_report(self, output_file: str | None = None):
+    def print_report(self, output_file: str | None = None) -> None:
         """Print report to stdout or file."""
         report = self.get_report()
         json_output = json.dumps(report, indent=2, ensure_ascii=False)
@@ -138,7 +138,7 @@ def parse_args(description: str) -> argparse.Namespace:
     return parser.parse_args()
 
 
-async def run_probe(probe_class, args: argparse.Namespace):
+async def run_probe(probe_class, args: argparse.Namespace) -> None:
     """Run a probe class with parsed arguments."""
     probe = probe_class(
         base_url=args.base_url,

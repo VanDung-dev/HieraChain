@@ -50,10 +50,10 @@ class ZmqNode:
         host: str = "127.0.0.1",
         server_secret_key: bytes | None = None,
         server_public_key: bytes | None = None,
-    ):
-        self.node_id = node_id
-        self.host = host
-        self.port = port
+    ) -> None:
+        self.node_id: str = node_id
+        self.host: str = host
+        self.port: int = port
         self.address = f"tcp://{host}:{port}"
         self.peers: dict[str, dict[str, Any]] = {}  # peer_id -> {address, public_key}
         
@@ -69,7 +69,7 @@ class ZmqNode:
         self.replay_buffer: set[tuple[float, str]] = set()  # (timestamp, nonce)
         self.peer_replay_buffers: dict[str, set[tuple[float, str]]] = {}
         self._message_validator: Callable[[dict[str, Any], str], bool] | None = None
-        self.replay_tolerance = 60  # seconds
+        self.replay_tolerance: int = 60  # seconds
         
         # Sockets
         self.router: zmq.asyncio.Socket | None = None  # For receiving (bind)

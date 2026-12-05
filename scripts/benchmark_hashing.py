@@ -29,7 +29,7 @@ def simulate_old_calculate_hash(block: Block) -> str:
     block_string = json.dumps(block_data, sort_keys=True, separators=(',', ':'))
     return hashlib.sha256(block_string.encode()).hexdigest()
 
-def benchmark_hashing():
+def benchmark_hashing() -> None:
     print("Preparing benchmark data...")
     # Create 10,000 events
     events = []

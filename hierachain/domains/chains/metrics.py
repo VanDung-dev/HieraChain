@@ -11,7 +11,7 @@ def _safe_ratio(numerator: int, denominator: int) -> float:
 class OperationMetricsTracker:
     """Tracks domain operation metrics (success, quality, approvals, etc.)."""
 
-    def __init__(self):
+    def __init__(self) -> None:
         self._metrics: dict[str, int] = {
             "total_operations": 0,
             "successful_operations": 0,
@@ -34,28 +34,28 @@ class OperationMetricsTracker:
 
     # -- recording helpers ----------------------------------------------
 
-    def record_operation_started(self):
+    def record_operation_started(self) -> None:
         self._metrics["total_operations"] += 1
 
-    def record_operation_result(self, success: bool):
+    def record_operation_result(self, success: bool) -> None:
         if success:
             self._metrics["successful_operations"] += 1
         else:
             self._metrics["failed_operations"] += 1
 
-    def record_quality_result(self, result: str):
+    def record_quality_result(self, result: str) -> None:
         if result == "passed":
             self._metrics["quality_checks_passed"] += 1
         elif result == "failed":
             self._metrics["quality_checks_failed"] += 1
 
-    def record_approval_result(self, status: str):
+    def record_approval_result(self, status: str) -> None:
         if status == "approved":
             self._metrics["approvals_granted"] += 1
         elif status == "rejected":
             self._metrics["approvals_rejected"] += 1
 
-    def record_compliance_result(self, status: str):
+    def record_compliance_result(self, status: str) -> None:
         if status == "non_compliant":
             self._metrics["compliance_violations"] += 1
 

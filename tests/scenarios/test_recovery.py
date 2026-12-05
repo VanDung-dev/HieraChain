@@ -9,7 +9,7 @@ from hierachain.security import KeyManager
 
 
 @pytest.mark.recovery
-def test_api_key_revocation_recovery():
+def test_api_key_revocation_recovery() -> None:
     """
     Test recovery from compromised API key scenarios.
     Validates key revocation and replacement workflow.
@@ -50,7 +50,7 @@ def test_api_key_revocation_recovery():
     assert replacement_key != original_key
 
 @pytest.mark.recovery
-def test_api_cache_recovery():
+def test_api_cache_recovery() -> None:
     """
     Test API key cache recovery after cache failure.
     Validates cache rebuilding and performance recovery.

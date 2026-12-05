@@ -66,7 +66,7 @@ def create_ordering_service():
     return OrderingService(nodes=[node], config=config)
 
 
-def cleanup_service(service):
+def cleanup_service(service) -> None:
     """Cleanup OrderingService after test."""
     
     service.shutdown()

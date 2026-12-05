@@ -146,7 +146,7 @@ async def _send_welcome_message(websocket: WebSocket, connection_id: str, chain_
 
 async def _message_loop(
     websocket: WebSocket, connection_id: str, auth_context: dict | None = None
-):
+) -> None:
     """Main message loop - handles receiving and processing messages."""
     while True:
         try:
@@ -165,7 +165,7 @@ async def _message_loop(
 
 async def _process_single_message(
     websocket: WebSocket, connection_id: str, auth_context: dict | None = None
-):
+) -> None:
     """Process a single incoming message."""
     # Receive message from client
     data = await websocket.receive_text()
@@ -188,7 +188,7 @@ def _parse_message(data: str) -> dict | None:
         return None
 
 
-async def _send_json_error(connection_id: str, message: str):
+async def _send_json_error(connection_id: str, message: str) -> None:
     """Send error message to connection."""
     await ws_manager.send_to_connection(connection_id, {
         "type": WebSocketMessageType.ERROR,
@@ -201,7 +201,7 @@ async def handle_websocket_message(
     message: dict,
     _websocket: WebSocket,
     auth_context: dict | None = None,
-):
+) -> None:
     """
     Handle incoming WebSocket messages from clients.
     
@@ -250,7 +250,7 @@ async def handle_websocket_message(
 
 async def handle_subscribe(
     connection_id: str, message: dict, auth_context: dict | None = None
-):
+) -> None:
     """Handle subscription request"""
     if not _has_stream_permissions(auth_context):
         await ws_manager.send_to_connection(connection_id, {
@@ -281,7 +281,7 @@ async def handle_subscribe(
         })
 
 
-async def handle_unsubscribe(connection_id: str):
+async def handle_unsubscribe(connection_id: str) -> None:
     """Handle unsubscription request"""
     success = await ws_manager.unsubscribe(connection_id)
     

@@ -101,7 +101,7 @@ def _add_info_if_no_findings(
 
 def _analyze_disclosure(
         result: ProbeResult, response: httpx.Response, context: str
-):
+) -> None:
     """Analyze response for information disclosure issues."""
     body = response.text
     _check_critical_patterns(result, body, context)
@@ -115,7 +115,7 @@ def _analyze_disclosure(
 class LogLevelTestProbe(BaseProbe):
     """Probe for testing LOG_LEVEL configuration effects on error disclosure."""
     
-    async def run(self):
+    async def run(self) -> None:
         print(f"[*] Starting LOG_LEVEL Test Probe against {self.base_url}...", file=sys.stderr)
         print(f"[*] This test should be run twice:", file=sys.stderr)
         print(f"    1. With LOG_LEVEL=DEBUG", file=sys.stderr)
@@ -128,7 +128,7 @@ class LogLevelTestProbe(BaseProbe):
             await self.test_internal_server_error_simulation(client)
             await self.test_type_confusion_error(client)
             
-    async def test_404_error_disclosure(self, client):
+    async def test_404_error_disclosure(self, client) -> None:
         """Test 404 error message for information leakage."""
         result = ProbeResult("404 Error Disclosure", "/api/ledger/nonexistent_endpoint_xyz")
         
@@ -146,7 +146,7 @@ class LogLevelTestProbe(BaseProbe):
         
         self.results.append(result)
     
-    async def test_validation_error_disclosure(self, client):
+    async def test_validation_error_disclosure(self, client) -> None:
         """Test validation error messages for excessive detail."""
         result = ProbeResult("Validation Error Disclosure", "/api/business/channels")
         
@@ -179,7 +179,7 @@ class LogLevelTestProbe(BaseProbe):
         
         self.results.append(result)
     
-    async def test_malformed_json_disclosure(self, client):
+    async def test_malformed_json_disclosure(self, client) -> None:
         """Test malformed JSON error handling."""
         result = ProbeResult("Malformed JSON Disclosure", "/api/business/channels")
         
@@ -205,7 +205,7 @@ class LogLevelTestProbe(BaseProbe):
         
         self.results.append(result)
     
-    async def test_internal_server_error_simulation(self, client):
+    async def test_internal_server_error_simulation(self, client) -> None:
         """Try to trigger 500 errors to check error handling."""
         result = ProbeResult("500 Error Disclosure", "various")
         
@@ -249,7 +249,7 @@ class LogLevelTestProbe(BaseProbe):
         
         self.results.append(result)
     
-    async def test_type_confusion_error(self, client):
+    async def test_type_confusion_error(self, client) -> None:
         """Test type confusion scenarios for error messages."""
         result = ProbeResult("Type Confusion Disclosure", "/api/business/channels")
         

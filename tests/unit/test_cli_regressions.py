@@ -24,8 +24,8 @@ class _FakeStorage:
 
 class _FakeChain:
     def __init__(self, name: str, domain_type: str) -> None:
-        self.name = name
-        self.domain_type = domain_type
+        self.name: str = name
+        self.domain_type: str = domain_type
         self.chain: list[SimpleNamespace] = []
         self.shutdown = Mock()
 

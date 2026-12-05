@@ -17,7 +17,7 @@ from hierachain.network.zmq_transport import (
 from hierachain.serialization import dumps_json
 
 
-def test_journal_rejects_ancestor_and_dangling_symlinks(monkeypatch, tmp_path: Path) -> None:
+def test_journal_rejects_ancestor_and_dangling_symlinks(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
     monkeypatch.chdir(tmp_path)
     (tmp_path / "data").mkdir()
     outside = tmp_path / "outside"

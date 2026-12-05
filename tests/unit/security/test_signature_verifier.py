@@ -17,7 +17,7 @@ class TestSignatureVerifier:
     def keypair(self):
         return KeyPair.generate()
 
-    def test_verify_event_signature_ed25519(self, verifier, keypair):
+    def test_verify_event_signature_ed25519(self, verifier, keypair) -> None:
         # 1. Create a sample event
         event = {
             "entity_id": "test_user",
@@ -38,7 +38,7 @@ class TestSignatureVerifier:
         # 4. Verify
         assert verifier.verify_event_signature(signed_event, keypair.public_key) is True
 
-    def test_verify_event_signature_invalid(self, verifier, keypair):
+    def test_verify_event_signature_invalid(self, verifier, keypair) -> None:
         event = {
             "entity_id": "test_user",
             "event": "CREATE",
@@ -55,7 +55,7 @@ class TestSignatureVerifier:
         
         assert verifier.verify_event_signature(signed_event, keypair.public_key) is False
 
-    def test_verify_embedded_signature(self, verifier, keypair):
+    def test_verify_embedded_signature(self, verifier, keypair) -> None:
         event = {
             "event_id": "evt_123",
             "entity_id": "test_user",
@@ -74,7 +74,7 @@ class TestSignatureVerifier:
         # Verify using extracted key
         assert verifier.verify_embedded_signature(signed_event) is True
 
-    def test_batch_verify(self, verifier, keypair):
+    def test_batch_verify(self, verifier, keypair) -> None:
         # Create multiple events
         batch_input = []
         
@@ -103,6 +103,6 @@ class TestSignatureVerifier:
         assert results[3] is True
         assert results[4] is True
 
-    def test_missing_signature(self, verifier, keypair):
+    def test_missing_signature(self, verifier, keypair) -> None:
         event = {"foo": "bar"}
         assert verifier.verify_event_signature(event, keypair.public_key) is False

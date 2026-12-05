@@ -56,7 +56,7 @@ class IPFSClient:
         encryption_key: bytes | None = None,
         auto_pin: bool = True,
         timeout: int = 120,
-    ):
+    ) -> None:
         """
         Initialize IPFS client.
 
@@ -70,8 +70,8 @@ class IPFSClient:
             IPFSError: If IPFS client library is not available or connection fails
         """
         self._host, self._port = _parse_multiaddr(ipfs_host)
-        self._timeout = timeout
-        self._auto_pin = auto_pin
+        self._timeout: int = timeout
+        self._auto_pin: bool = auto_pin
 
         # Initialize encryption
         self._encryption = AESEncryption(encryption_key)
@@ -481,7 +481,7 @@ class IPFSClient:
             logger.error("Failed to get daemon version", error=str(e))
             raise IPFSError(f"Failed to get daemon version: {e!s}")
 
-    def close(self):
+    def close(self) -> None:
         """Close the IPFS client connection."""
         if self._client is not None:
             try:
@@ -496,7 +496,7 @@ class IPFSClient:
         """Context manager entry."""
         return self
 
-    def __exit__(self, *exc):
+    def __exit__(self, *exc) -> None:
         """Context manager exit."""
         self.close()
 

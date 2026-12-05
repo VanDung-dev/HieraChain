@@ -54,13 +54,13 @@ class Block:
         merkle_root: str | None = None,
         creator_id: str | None = None,
         signature: str | None = None
-    ):
-        self.index = index
+    ) -> None:
+        self.index: int = index
         self.timestamp = time.time() if timestamp is None else timestamp
-        self.previous_hash = previous_hash
-        self.nonce = nonce
-        self.creator_id = creator_id
-        self.signature = signature
+        self.previous_hash: str = previous_hash
+        self.nonce: int = nonce
+        self.creator_id: str | None = creator_id
+        self.signature: str | None = signature
 
         # Handle events based on input type
         if isinstance(events, pa.Table):

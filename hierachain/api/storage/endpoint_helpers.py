@@ -286,7 +286,7 @@ async def resolve_multiple_events(
     return resolved
 
 
-def close_ipfs_client():
+def close_ipfs_client() -> None:
     """Close the global IPFS client connection."""
     global _ipfs_client
     if _ipfs_client is not None:

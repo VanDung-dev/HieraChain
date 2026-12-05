@@ -127,7 +127,7 @@ class TestIPFSStress:
         not _check_ipfs(),
         reason="IPFS daemon not available",
     )
-    def test_ipfs_connectivity(self):
+    def test_ipfs_connectivity(self) -> None:
         """Verify IPFS daemon is reachable before stress tests."""
         with IPFSClient(ipfs_host=IPFS_HOST) as client:
             version = client.get_daemon_version()
@@ -138,7 +138,7 @@ class TestIPFSStress:
         not _check_ipfs(),
         reason="IPFS daemon not available",
     )
-    def test_ipfs_upload_stress(self):
+    def test_ipfs_upload_stress(self) -> None:
         """Stress test IPFS upload throughput."""
         COUNT = 50
         with IPFSClient(ipfs_host=IPFS_HOST, auto_pin=True) as client:
@@ -161,7 +161,7 @@ class TestIPFSStress:
         not (_check_ipfs() and RealStressClient().wait_for_nodes(timeout=10)),
         reason="Both IPFS and HieraChain API required",
     )
-    def test_ipfs_event_stress(self):
+    def test_ipfs_event_stress(self) -> None:
         """Submit events with IPFS CIDs under load.
 
         Pre-loads data to IPFS, then submits events referencing CIDs.
@@ -214,7 +214,7 @@ class TestIPFSStress:
         not (_check_ipfs() and RealStressClient().wait_for_nodes(timeout=10)),
         reason="Both IPFS and HieraChain API required",
     )
-    def test_ipfs_resolve_stress(self):
+    def test_ipfs_resolve_stress(self) -> None:
         """Query blocks with resolve_cid=true under load.
 
         Submits events with IPFS CIDs, then queries blocks

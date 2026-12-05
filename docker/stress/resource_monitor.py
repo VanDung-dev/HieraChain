@@ -9,8 +9,8 @@ import docker
 from typing import Dict, Any, Optional
 
 class ResourceMonitor:
-    def __init__(self, container_name: str):
-        self.container_name = container_name
+    def __init__(self, container_name: str) -> None:
+        self.container_name: str = container_name
         self.docker_client = docker.from_env()
         self.container = self.docker_client.containers.get(container_name)
         self.logger = logging.getLogger(__name__)

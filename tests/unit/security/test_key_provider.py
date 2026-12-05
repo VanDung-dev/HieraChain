@@ -6,6 +6,7 @@ including key generation, signing, verification, and vault management.
 """
 
 import os
+from pathlib import Path
 
 import pytest
 
@@ -18,7 +19,7 @@ from hierachain.security import (
 )
 
 
-def test_local_key_provider():
+def test_local_key_provider() -> None:
     # Setup
     kp = KeyPair.generate()
     provider = LocalKeyProvider(kp)
@@ -33,7 +34,7 @@ def test_local_key_provider():
     # Verify
     assert verify_signature(kp.public_key, msg, sig) is True
 
-def test_file_vault_provider_creation(tmp_path):
+def test_file_vault_provider_creation(tmp_path: Path) -> None:
     vault_file = tmp_path / "test.vault"
     password = "secure_password_123"
     
@@ -49,7 +50,7 @@ def test_file_vault_provider_creation(tmp_path):
     
     assert verify_signature(provider.public_key_hex, msg, sig) is True
 
-def test_file_vault_reopen(tmp_path):
+def test_file_vault_reopen(tmp_path: Path) -> None:
     vault_file = tmp_path / "reopen.vault"
     password = "password"
     
@@ -66,7 +67,7 @@ def test_file_vault_reopen(tmp_path):
     sig = reopened_provider.sign(msg)
     assert verify_signature(public_key, msg, sig) is True
 
-def test_file_vault_wrong_password(tmp_path):
+def test_file_vault_wrong_password(tmp_path: Path) -> None:
     vault_file = tmp_path / "wrong.vault"
     password = "right_password"
     

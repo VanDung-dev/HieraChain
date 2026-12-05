@@ -27,9 +27,9 @@ class _LockoutStorage:
     """Handles persistence of lockout data."""
     
     def __init__(self, backend: str, path: str, redis_url: str | None) -> None:
-        self._backend = backend
-        self._path = path
-        self._redis_url = redis_url
+        self._backend: str = backend
+        self._path: str = path
+        self._redis_url: str | None = redis_url
         self._shared_store: RedisLockoutStore | SQLiteLockoutStore | None = None
         self._init_backend()
     
@@ -143,9 +143,9 @@ class _LockoutStorage:
 class _FailureTracker:
     """Manages failure tracking with cleanup."""
     
-    def __init__(self, tracking_window: int, cleanup_interval: int):
-        self._tracking_window = tracking_window
-        self._cleanup_interval = cleanup_interval
+    def __init__(self, tracking_window: int, cleanup_interval: int) -> None:
+        self._tracking_window: int = tracking_window
+        self._cleanup_interval: int = cleanup_interval
         self._failures: dict[str, list[float]] = {}
         self._last_cleanup = time.time()
         self._lock = threading.Lock()
@@ -420,7 +420,7 @@ class BruteForceProtector:
         return shared_count if shared_count is not None else self._tracker.get_count(ip)
 
     @staticmethod
-    def _log_brute_force_detected(ip: str, key_prefix: str, failure_count: int):
+    def _log_brute_force_detected(ip: str, key_prefix: str, failure_count: int) -> None:
         """Log a security event when brute-force pattern is detected."""
         logger.warning(
             "Brute-force attack detected from IP %s: %d failed attempts",

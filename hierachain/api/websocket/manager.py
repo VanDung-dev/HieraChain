@@ -50,10 +50,10 @@ class WebSocketManager:
         max_connections: int = 1000,
         ping_interval: int = 30,
         ping_timeout: int = 10
-    ):
-        self.max_connections = max_connections
-        self.ping_interval = ping_interval
-        self.ping_timeout = ping_timeout
+    ) -> None:
+        self.max_connections: int = max_connections
+        self.ping_interval: int = ping_interval
+        self.ping_timeout: int = ping_timeout
         
         # Use separate managers for cleaner code
         self._registry = ConnectionRegistry(lambda: self.max_connections)
@@ -104,7 +104,7 @@ class WebSocketManager:
             return self._ping_runner.task
         return None
         
-    async def start(self):
+    async def start(self) -> None:
         """Start the WebSocket manager"""
         self._running = True
         runner = PingLoopRunner(self._health_handler)
@@ -115,7 +115,7 @@ class WebSocketManager:
         )
         logger.info(f"WebSocket manager started with max_connections={self.max_connections}")
         
-    async def stop(self):
+    async def stop(self) -> None:
         """Stop the WebSocket manager"""
         self._running = False
         
@@ -157,7 +157,7 @@ class WebSocketManager:
             logger.info(f"WebSocket connected: {connection_id} (total: {self._registry.count})")
             return conn
 
-    async def disconnect(self, connection_id: str):
+    async def disconnect(self, connection_id: str) -> None:
         """Remove a WebSocket connection"""
         async with self._lock:
             conn = self._registry.get(connection_id)
@@ -237,7 +237,7 @@ class WebSocketManager:
 
     # ==================== Broadcasting ====================
 
-    async def broadcast_to_chain(self, chain_name: str, message: dict):
+    async def broadcast_to_chain(self, chain_name: str, message: dict) -> None:
         """Broadcast a message to all subscribers of a specific chain."""
         subscribers = self._subscriptions.get_chain_subscribers(chain_name)
         if not subscribers:
@@ -276,19 +276,19 @@ class WebSocketManager:
         chain_name: str, 
         event_type: str, 
         message: dict
-    ):
+    ) -> None:
         """Broadcast to subscribers of a specific event type within a chain"""
         subscribers = self._subscriptions.get_event_type_subscribers(chain_name, event_type)
         if not subscribers:
             return
         await self._send_to_subscribers(subscribers, message, chain_name)
 
-    async def broadcast_new_block(self, chain_name: str, block_data: dict):
+    async def broadcast_new_block(self, chain_name: str, block_data: dict) -> None:
         """Broadcast a new block to chain subscribers."""
         message = build_block_added(chain_name, block_data)
         await self.broadcast_to_chain(chain_name, message)
         
-    async def broadcast_event(self, chain_name: str, event_data: dict):
+    async def broadcast_event(self, chain_name: str, event_data: dict) -> None:
         """Broadcast a new event to chain subscribers."""
         message = build_event_message(chain_name, event_data)
         await self.broadcast_to_chain(chain_name, message)
@@ -304,12 +304,12 @@ class WebSocketManager:
         chain_name: str, 
         event_type: str, 
         event_data: dict
-    ):
+    ) -> None:
         """Broadcast event to specific event type subscribers"""
         message = build_event_message(chain_name, event_data, event_type)
         await self.broadcast_to_event_type(chain_name, event_type, message)
         
-    async def broadcast_to_all(self, message: dict):
+    async def broadcast_to_all(self, message: dict) -> None:
         """Broadcast message to all connected clients"""
         if not self._subscriptions.has_all_subscribers():
             return

@@ -47,9 +47,9 @@ class VerificationResult:
 class BlockVerificationError(Exception):
     """Exception raised when block verification fails."""
 
-    def __init__(self, message: str, block_index: int | None = None):
+    def __init__(self, message: str, block_index: int | None = None) -> None:
         super().__init__(message)
-        self.block_index = block_index
+        self.block_index: int | None = block_index
 
 
 def _verify_signature(message: bytes, signature: str, public_key: bytes) -> bool:
@@ -121,7 +121,7 @@ class BlockVerifier:
             logger.error(f"Block invalid: {result.message}")
     """
 
-    def __init__(self, strict_mode: bool = True):
+    def __init__(self, strict_mode: bool = True) -> None:
         """
         Initialize BlockVerifier.
 
@@ -130,7 +130,7 @@ class BlockVerifier:
         """
         if not strict_mode:
             raise ValueError("Unsigned block verification is not supported")
-        self.strict_mode = True
+        self.strict_mode: bool = True
         self._stats = {
             "blocks_verified": 0,
             "valid_blocks": 0,

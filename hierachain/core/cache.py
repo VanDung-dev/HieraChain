@@ -40,7 +40,7 @@ class CacheEntry:
 class AdvancedCache(MutableMapping[str, Any]):
     def __init__(self, max_size: int = 10000, eviction_policy: str = "lru") -> None:
         super().__init__()
-        self.max_size = max_size
+        self.max_size: int = max_size
         self.eviction_policy = EvictionPolicy(eviction_policy)
         self.cache: dict[str, CacheEntry] = {}
         self.access_order: OrderedDict[str, None] = OrderedDict()

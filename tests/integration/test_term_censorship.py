@@ -16,7 +16,7 @@ FORBIDDEN_TERMS = [
     r"\bfee\b",
 ]
 
-def test_no_crypto_terms_in_codebase():
+def test_no_crypto_terms_in_codebase() -> None:
     """Scan code files for forbidden terms to maintain enterprise Web2 style."""
     base_dir = os.path.abspath(os.path.join(os.path.dirname(__file__), "../../hierachain"))
     offending_lines = []

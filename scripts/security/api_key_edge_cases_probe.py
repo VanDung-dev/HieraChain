@@ -27,7 +27,7 @@ def _build_case_variations(api_key: str):
     ]
 
 
-def _analyze_key_rejection(result: ProbeResult, response: httpx.Response, key_type: str):
+def _analyze_key_rejection(result: ProbeResult, response: httpx.Response, key_type: str) -> None:
     """Analyze how the server rejected an invalid key."""
     body = response.text.lower()
 
@@ -67,7 +67,7 @@ def _analyze_key_rejection(result: ProbeResult, response: httpx.Response, key_ty
 class APIKeyEdgeCasesProbe(BaseProbe):
     """Probe for testing API key edge cases and scope handling."""
     
-    async def run(self):
+    async def run(self) -> None:
         print(f"[*] Starting API Key Edge Cases Probe against {self.base_url}...", file=sys.stderr)
         
         async with httpx.AsyncClient(timeout=self.timeout) as client:
@@ -80,7 +80,7 @@ class APIKeyEdgeCasesProbe(BaseProbe):
             await self.test_case_sensitivity(client)
             await self.test_scope_bypass_attempts(client)
             
-    async def test_non_existent_key(self, client):
+    async def test_non_existent_key(self, client) -> None:
         """Test with a completely non-existent API key."""
         endpoint = "/api/ledger/channels"
         result = ProbeResult("Non-Existent API Key", endpoint)
@@ -105,7 +105,7 @@ class APIKeyEdgeCasesProbe(BaseProbe):
         
         self.results.append(result)
     
-    async def test_malformed_keys(self, client):
+    async def test_malformed_keys(self, client) -> None:
         """Test with various malformed API key formats."""
         endpoint = "/api/ledger/channels"
         
@@ -136,7 +136,7 @@ class APIKeyEdgeCasesProbe(BaseProbe):
             
             self.results.append(result)
     
-    async def test_empty_key(self, client):
+    async def test_empty_key(self, client) -> None:
         """Test with empty API key."""
         endpoint = "/api/ledger/channels"
         result = ProbeResult("Empty API Key", endpoint)
@@ -157,7 +157,7 @@ class APIKeyEdgeCasesProbe(BaseProbe):
         
         self.results.append(result)
     
-    async def test_very_long_key(self, client):
+    async def test_very_long_key(self, client) -> None:
         """Test with abnormally long API key."""
         endpoint = "/api/ledger/channels"
         result = ProbeResult("Very Long API Key", endpoint)
@@ -187,7 +187,7 @@ class APIKeyEdgeCasesProbe(BaseProbe):
         
         self.results.append(result)
     
-    async def test_special_chars_key(self, client):
+    async def test_special_chars_key(self, client) -> None:
         """Test with special characters in API key."""
         endpoint = "/api/ledger/channels"
         result = ProbeResult("Special Characters Key", endpoint)
@@ -215,7 +215,7 @@ class APIKeyEdgeCasesProbe(BaseProbe):
         
         self.results.append(result)
     
-    async def test_unicode_key(self, client):
+    async def test_unicode_key(self, client) -> None:
         """Test with Unicode characters in API key."""
         endpoint = "/api/ledger/channels"
         result = ProbeResult("Unicode API Key", endpoint)
@@ -256,7 +256,7 @@ class APIKeyEdgeCasesProbe(BaseProbe):
         name: str,
         key: str,
         result: ProbeResult,
-    ):
+    ) -> None:
         if key == self.api_key:
             return
         try:
@@ -281,7 +281,7 @@ class APIKeyEdgeCasesProbe(BaseProbe):
         except Exception as e:
             result.add_finding("info", f"Error testing {name}: {e}")
 
-    async def test_case_sensitivity(self, client):
+    async def test_case_sensitivity(self, client) -> None:
         """Test whether API key validation is case-sensitive."""
         endpoint = "/api/ledger/channels"
         result = ProbeResult("Case Sensitivity Check", endpoint)
@@ -304,7 +304,7 @@ class APIKeyEdgeCasesProbe(BaseProbe):
 
         self.results.append(result)
 
-    async def test_scope_bypass_attempts(self, client):
+    async def test_scope_bypass_attempts(self, client) -> None:
         """Test attempts to bypass scope/permission restrictions."""
         result = ProbeResult("Scope Bypass Attempts", "/api/business/admin/*")
         

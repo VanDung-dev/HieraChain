@@ -42,7 +42,7 @@ def _is_docs_path(path: str) -> bool:
     return path in ("/docs", "/redoc", "/openapi.json")
 
 
-def add_security_headers(fast_app: FastAPI, is_dev: bool):
+def add_security_headers(fast_app: FastAPI, is_dev: bool) -> None:
     @fast_app.middleware("http")
     async def security_headers_middleware(request: Request, call_next):
         response = await call_next(request)
@@ -67,7 +67,7 @@ def add_security_headers(fast_app: FastAPI, is_dev: bool):
         return response
 
 
-def add_payload_limit(fast_app: FastAPI):
+def add_payload_limit(fast_app: FastAPI) -> None:
     @fast_app.middleware("http")
     async def limit_upload_size(request: Request, call_next):
         max_size = 1 * 1024 * 1024
@@ -112,9 +112,9 @@ def add_payload_limit(fast_app: FastAPI):
 
 
 class RateLimiter:
-    def __init__(self, requests_per_minute: int):
+    def __init__(self, requests_per_minute: int) -> None:
         self.store: dict = {}
-        self.limit = requests_per_minute
+        self.limit: int = requests_per_minute
         self._lock = threading.Lock()
         self._last_cleanup = int(time.time())
 

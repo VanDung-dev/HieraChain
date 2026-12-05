@@ -69,7 +69,7 @@ class NetworkStressTestResult:
     network_stats: Dict[str, Any] = field(default_factory=dict)
 
 class NetworkStressTester(RealStressClient):
-    def __init__(self, nodes: Optional[List[str]] = None, timeout: float = 15.0):
+    def __init__(self, nodes: Optional[List[str]] = None, timeout: float = 15.0) -> None:
         super().__init__(nodes=nodes or DEFAULT_NODES, timeout=timeout)
         self.results = NetworkStressTestResult()
         self.latency_sim = 0.0
@@ -245,7 +245,7 @@ class NetworkStressTester(RealStressClient):
         print("=" * 60)
 
 
-def test_network_stress():
+def test_network_stress() -> None:
     """Run network stress tests with different conditions."""
     # Test configurations
     test_configs = [

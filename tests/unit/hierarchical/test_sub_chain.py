@@ -16,7 +16,7 @@ def isolated_ordering_storage(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -
     monkeypatch.setattr(settings, "DATABASE_URL", f"sqlite:///{tmp_path / 'ordering.db'}")
 
 
-def test_sub_chain_default_consensus_is_poa():
+def test_sub_chain_default_consensus_is_poa() -> None:
     """Verify SubChain defaults to ProofOfAuthority regardless of global setting."""
     sub_chain = SubChain(name="pharmacy", domain_type="healthcare")
     assert isinstance(sub_chain.consensus, ProofOfAuthority)

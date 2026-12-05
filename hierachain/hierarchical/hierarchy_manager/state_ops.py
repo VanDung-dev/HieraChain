@@ -5,7 +5,7 @@ from typing import Any
 
 from hierachain.hierarchical.channel import Channel
 from hierachain.hierarchical.hierarchy_manager import recovery, registry
-from hierachain.hierarchical.hierarchy_manager.contracts import HierarchyHost
+from hierachain.hierarchical.hierarchy_manager.contracts import HierarchyHost, RegistryResult
 
 
 class StateOperationsMixin(HierarchyHost):
@@ -32,7 +32,7 @@ class StateOperationsMixin(HierarchyHost):
     def _apply_hierarchy_registry(self, state: dict[str, Any]) -> None:
         return registry._apply_hierarchy_registry(self, state)
 
-    def _mutate_registry(self, change: Callable[[], Any], failure_message: str) -> Any:
+    def _mutate_registry(self, change: Callable[[], RegistryResult], failure_message: str) -> RegistryResult:
         return registry._mutate_registry(self, change, failure_message)
 
     def _restore_sub_chains(self) -> None:

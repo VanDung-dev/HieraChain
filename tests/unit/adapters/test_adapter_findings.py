@@ -23,7 +23,7 @@ class _MemoryRedis:
     def __init__(self) -> None:
         self.lists: dict[str, list[Any]] = {}
         self.values: dict[str, Any] = {}
-        self.fail_lpush = False
+        self.fail_lpush: bool = False
 
     def lpush(self, key: str, value: Any) -> int:
         if self.fail_lpush:

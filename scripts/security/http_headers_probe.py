@@ -93,7 +93,7 @@ def _check_cors(response: httpx.Response, result: ProbeResult) -> None:
 class HTTPHeadersProbe(BaseProbe):
     """Probe for HTTP security headers."""
     
-    async def run(self):
+    async def run(self) -> None:
         """Run all header checks."""
         async with httpx.AsyncClient(
             base_url=self.base_url, 
@@ -111,7 +111,7 @@ class HTTPHeadersProbe(BaseProbe):
                 message="All security headers present and correct",
             )
 
-    async def _check_endpoint(self, client: httpx.AsyncClient, endpoint: str):
+    async def _check_endpoint(self, client: httpx.AsyncClient, endpoint: str) -> None:
         """Check headers for a single endpoint."""
         result = ProbeResult(
             name=f"headers_check_{endpoint.replace('/', '_')}",

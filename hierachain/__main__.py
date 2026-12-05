@@ -9,7 +9,7 @@ from hierachain.api.server import run_server
 from hierachain.config.env_manager import init_env_config
 
 
-def main():
+def main() -> None:
     """Main entry point function"""
     # Initialize environment configuration
     # This ensures .env has proper config if missing

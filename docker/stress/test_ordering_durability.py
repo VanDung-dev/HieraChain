@@ -158,7 +158,7 @@ class TestOrderingThroughput:
 
         return results
 
-    def test_fsync_enabled_throughput(self):
+    def test_fsync_enabled_throughput(self) -> None:
         """Measure throughput with fsync=true (default)."""
         results = self._run_throughput_test(duration=20, label="fsync=true")
         assert results["sent"] > 0
@@ -210,7 +210,7 @@ class TestOrderingThroughput:
             "elapsed": round(time.time() - start, 3),
         }
 
-    def test_batch_size_effect(self):
+    def test_batch_size_effect(self) -> None:
         """Send events with different burst rates to observe batch behavior."""
         node_id = next(
             (nid for nid, s in self.client.node_status.items() if s.is_healthy),
@@ -305,7 +305,7 @@ class TestJournalDurability:
         except Exception as e:
             logger.warning("Could not fetch chains: %s", e)
 
-    def test_kill_recovery_no_data_loss(self):
+    def test_kill_recovery_no_data_loss(self) -> None:
         """SIGKILL a node with a journaled event and verify replay exactly once."""
         if os.environ.get("K8S_NAMESPACE"):
             pytest.skip("This recovery proof checks the Docker Compose PostgreSQL volume")
@@ -377,7 +377,7 @@ class TestOrderingBackpressure:
             pytest.skip("No nodes available")
         assert create_durable_chain(self.client)
 
-    def test_high_concurrency_flood(self):
+    def test_high_concurrency_flood(self) -> None:
         """Flood with many concurrent workers to test backpressure."""
         healthy = [nid for nid, s in self.client.node_status.items() if s.is_healthy]
         if not healthy:

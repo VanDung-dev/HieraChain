@@ -18,7 +18,7 @@ def node():
     node = ZmqNode("test_node", 5000)
     return node
 
-def test_valid_fresh_message(node):
+def test_valid_fresh_message(node) -> None:
     msg = {
         "timestamp": time.time(),
         "nonce": str(uuid.uuid4()),
@@ -27,21 +27,21 @@ def test_valid_fresh_message(node):
     assert node._is_valid_replay(msg)
     assert len(node.replay_buffer) == 1
 
-def test_missing_timestamp(node):
+def test_missing_timestamp(node) -> None:
     msg = {
         "nonce": str(uuid.uuid4()),
         "content": "hello"
     }
     assert not node._is_valid_replay(msg)
 
-def test_missing_nonce(node):
+def test_missing_nonce(node) -> None:
     msg = {
         "timestamp": time.time(),
         "content": "hello"
     }
     assert not node._is_valid_replay(msg)
 
-def test_duplicate_nonce(node):
+def test_duplicate_nonce(node) -> None:
     nonce = str(uuid.uuid4())
     msg = {
         "timestamp": time.time(),
@@ -54,7 +54,7 @@ def test_duplicate_nonce(node):
     # Second send with same nonce is invalid
     assert not node._is_valid_replay(msg)
 
-def test_old_message_rejection(node):
+def test_old_message_rejection(node) -> None:
     old_time = time.time() - (node.replay_tolerance + 10)
     msg = {
         "timestamp": old_time,
@@ -63,7 +63,7 @@ def test_old_message_rejection(node):
     }
     assert not node._is_valid_replay(msg)
 
-def test_future_message_rejection(node):
+def test_future_message_rejection(node) -> None:
     # Assuming tolerance applies to future too (abs check)
     future_time = time.time() + (node.replay_tolerance + 10)
     msg = {
@@ -73,7 +73,7 @@ def test_future_message_rejection(node):
     }
     assert not node._is_valid_replay(msg)
 
-def test_buffer_cleanup(node):
+def test_buffer_cleanup(node) -> None:
     old_ts = time.time() - (node.replay_tolerance + 10)
     old_entry = (old_ts, "old_nonce")
     node.replay_buffer.add(old_entry)

@@ -16,7 +16,7 @@ from hierachain.core import Block
 # Add project root to path
 sys.path.append(os.getcwd())
 
-def test_arrow_conversion():
+def test_arrow_conversion() -> None:
     """
     Test Arrow conversion functionality
     Verifies that events are properly converted to Arrow tables and maintains data integrity
@@ -47,7 +47,7 @@ def test_arrow_conversion():
     assert events_out[1]['details'] == {'nums': [1, 2, 3]}
     assert events_out[2].get('details') is None  # None is preserved from original
 
-def test_immutability():
+def test_immutability() -> None:
     """
     Test block immutability
     Verifies that blocks are immutable and do not support adding events after creation
@@ -56,7 +56,7 @@ def test_immutability():
     assert len(block.events) == 0
     assert not hasattr(block, "add_event")
 
-def test_filtering():
+def test_filtering() -> None:
     """
     Test event filtering functionality
     Verifies that events can be filtered by entity ID or event type
@@ -77,7 +77,7 @@ def test_filtering():
     t1_events = block.get_events_by_type('type1')
     assert len(t1_events) == 2
 
-def test_performance_bench():
+def test_performance_bench() -> None:
     """
     Performance benchmark test
     Verifies that block creation with large number of events is reasonably fast

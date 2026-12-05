@@ -29,7 +29,7 @@ class BaseEvent(ABC):
         entity_id: str, event_type: str,
         details: dict[str, Any] | None = None,
         timestamp: float | None = None
-    ):
+    ) -> None:
         """
         Initialize a base event.
         
@@ -39,8 +39,8 @@ class BaseEvent(ABC):
             details: Additional event details
             timestamp: Event timestamp (defaults to current time)
         """
-        self.entity_id = entity_id  # Metadata field, not block identifier
-        self.event_type = event_type
+        self.entity_id: str = entity_id  # Metadata field, not block identifier
+        self.event_type: str = event_type
         self.details = details or {}
         self.timestamp = timestamp or time.time()
         

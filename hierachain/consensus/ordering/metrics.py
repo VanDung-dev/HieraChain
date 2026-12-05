@@ -8,7 +8,7 @@ from typing import Any
 
 class OrderingMetrics:
     """Collector for ordering service statistics and metrics"""
-    def __init__(self):
+    def __init__(self) -> None:
         self.statistics: dict[str, int | float] = {
             "events_received": 0,
             "events_certified": 0,

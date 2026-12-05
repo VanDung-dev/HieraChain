@@ -9,12 +9,12 @@ from .base_probe import BaseProbe, parse_args, run_probe, ProbeResult
 
 
 class OversizedPayloadProbe(BaseProbe):
-    async def run(self):
+    async def run(self) -> None:
         print(f"[*] Starting Oversized Payload Probe against {self.base_url}...", file=sys.stderr)
         async with httpx.AsyncClient(timeout=30.0) as client: # Longer timeout for upload
             await self.check_large_body(client, size_mb=10)
 
-    async def check_large_body(self, client, size_mb: int):
+    async def check_large_body(self, client, size_mb: int) -> None:
         """Send a large dummy body."""
         endpoint = "/api/business/channels"
         result = ProbeResult(f"Oversized Payload ({size_mb}MB)", endpoint)

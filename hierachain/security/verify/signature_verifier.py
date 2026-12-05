@@ -32,7 +32,7 @@ class SignatureVerifier:
     Supports Ed25519 (default) and ECDSA algorithms.
     """
 
-    def __init__(self):
+    def __init__(self) -> None:
         pass
 
     def verify_event_signature(self, event: dict[str, Any], public_key: str) -> bool:

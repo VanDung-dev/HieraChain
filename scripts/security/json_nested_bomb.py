@@ -9,13 +9,13 @@ from .base_probe import BaseProbe, parse_args, run_probe, ProbeResult
 
 
 class JsonBombProbe(BaseProbe):
-    async def run(self):
+    async def run(self) -> None:
         print(f"[*] Starting JSON Bomb Probe against {self.base_url}...", file=sys.stderr)
         async with httpx.AsyncClient(timeout=self.timeout) as client:
             await self.check_deeply_nested_json(client)
             await self.check_large_array_json(client)
 
-    async def check_deeply_nested_json(self, client):
+    async def check_deeply_nested_json(self, client) -> None:
         """Send deeply nested JSON to check for RecursionError or stack overflow."""
         endpoint = "/api/business/channels" # A generic POST endpoint
         result = ProbeResult("Deeply Nested JSON", endpoint)
@@ -48,7 +48,7 @@ class JsonBombProbe(BaseProbe):
 
         self.results.append(result)
 
-    async def check_large_array_json(self, client):
+    async def check_large_array_json(self, client) -> None:
         """Send JSON with a massive array."""
         endpoint = "/api/business/channels"
         result = ProbeResult("Large JSON Array", endpoint)

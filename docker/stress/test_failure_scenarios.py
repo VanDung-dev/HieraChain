@@ -36,7 +36,7 @@ class FailureScenario:
     description: str = ""
     severity: int = 0  # 0-100
     
-    def __post_init__(self):
+    def __post_init__(self) -> None:
         """Initialize scenario with default config."""
         if not self.config:
             self.config = self._get_default_config()
@@ -241,7 +241,7 @@ class TestFailureScenarios:
             )
             self.scenarios.append(scenario)
             
-    def test_run_all_scenarios(self):
+    def test_run_all_scenarios(self) -> None:
         """Run all failure scenarios."""
         logger.info("Starting failure scenario test...")
         

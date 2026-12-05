@@ -6,7 +6,7 @@ from hierachain.security import KeyManager
 
 
 @pytest.mark.low
-def test_api_key_verification():
+def test_api_key_verification() -> None:
     """
     Test API key verification system with different key locations.
     Validates API security implementation.

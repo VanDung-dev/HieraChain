@@ -20,7 +20,7 @@ def _record(index: int) -> dict:
 class _PartialFailureWriter:
     def __init__(self, handle: Any, write_limit: int = 2) -> None:
         self.handle = handle
-        self.write_limit = write_limit
+        self.write_limit: int = write_limit
         self.write_calls = 0
         self.fail_next = True
 

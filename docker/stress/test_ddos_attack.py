@@ -28,7 +28,7 @@ class TestDDoSAttack:
     """DDoS Attack simulation scenarios."""
 
     @pytest.mark.stress
-    def test_ddos_flood_attack(self):
+    def test_ddos_flood_attack(self) -> None:
         """
         Simulate a high-volume flood attack.
         Target: 100 events/sec across 10 workers for 20 seconds.
@@ -56,7 +56,7 @@ class TestDDoSAttack:
         print(f"  System Resilience:   {success_rate*100:.1f}%")
 
     @pytest.mark.stress
-    def test_multi_node_targeted_attack(self):
+    def test_multi_node_targeted_attack(self) -> None:
         """
         Simulate a targeted attack on specific nodes.
         """

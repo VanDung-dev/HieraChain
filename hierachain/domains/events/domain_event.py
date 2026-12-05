@@ -26,7 +26,7 @@ class DomainEvent(BaseEvent):
         domain_type: str,
         details: dict[str, Any] | None = None,
         timestamp: float | None = None
-    ):
+    ) -> None:
         """
         Initialize a domain event.
         
@@ -37,7 +37,7 @@ class DomainEvent(BaseEvent):
             details: Additional event details
             timestamp: Event timestamp (defaults to current time)
         """
-        self.domain_type = domain_type
+        self.domain_type: str = domain_type
         
         # Add domain info to details
         domain_details = details or {}

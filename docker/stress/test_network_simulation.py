@@ -60,9 +60,9 @@ class NetworkSimulationResult:
 
 
 class NetworkSimulator:
-    def __init__(self, nodes: Optional[List[str]] = None, timeout: float = 15.0):
+    def __init__(self, nodes: Optional[List[str]] = None, timeout: float = 15.0) -> None:
         self.nodes = nodes or DEFAULT_NODES
-        self.timeout = timeout
+        self.timeout: float = timeout
         self.node_status: Dict[str, NodeStatus] = {}
         self.lock = threading.Lock()
         self.results = NetworkSimulationResult()
@@ -328,7 +328,7 @@ class NetworkSimulator:
         print("=" * 60)
 
 
-def test_network_simulation():
+def test_network_simulation() -> None:
     """Run network simulation tests with different conditions."""
     # Test configurations
     test_configs = [

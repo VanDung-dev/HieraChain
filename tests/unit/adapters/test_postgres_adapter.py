@@ -17,17 +17,17 @@ from hierachain.core.block import Block
 
 
 @pytest.fixture(autouse=True)
-def no_database_connection(monkeypatch):
+def no_database_connection(monkeypatch: pytest.MonkeyPatch):
     """Keep dialect unit tests independent from a running PostgreSQL server."""
     monkeypatch.setattr(PostgresAdapter, "_init_pool", lambda self: None)
 
 
-def test_export():
+def test_export() -> None:
     """Test PostgresAdapter is exported from database adapters package."""
     assert ExportedPostgresAdapter is PostgresAdapter
 
 
-def test_initialization():
+def test_initialization() -> None:
     """Test PostgresAdapter initialization with mock pool."""
     adapter = PostgresAdapter(database_url="postgresql://user:pass@localhost:5432/testdb")
     assert adapter.database_url == "postgresql://user:pass@localhost:5432/testdb"
@@ -35,7 +35,7 @@ def test_initialization():
     adapter.close()
 
 
-def test_store_chain_with_mock_conn():
+def test_store_chain_with_mock_conn() -> None:
     """Test storing chain with PostgreSQL dialect."""
     adapter = PostgresAdapter(database_url="postgresql://user:pass@localhost:5432/testdb")
     
@@ -54,11 +54,12 @@ def test_store_chain_with_mock_conn():
     mock_conn.commit.assert_called_once()
 
 
-def test_save_block_with_mock_conn():
+def test_save_block_with_mock_conn() -> None:
     """Test saving block and events with PostgreSQL dialect."""
     adapter = PostgresAdapter(database_url="postgresql://user:pass@localhost:5432/testdb")
     
     mock_cursor = MagicMock()
+    mock_cursor.fetchone.return_value = None
     mock_conn = MagicMock()
     mock_conn.cursor.return_value = mock_cursor
 
@@ -92,25 +93,22 @@ def test_save_block_with_mock_conn():
 
     result = adapter._execute_save_block(mock_conn, block_data)
     assert result is True
-    assert mock_cursor.execute.call_count == 3
-    assert mock_cursor.execute.call_args_list[1].args[0].lstrip().startswith(
-        "DELETE FROM events"
-    )
-    assert 'ON CONFLICT (chain_name, "index") DO UPDATE' in (
-        mock_cursor.execute.call_args_list[2].args[0]
-    )
+    assert mock_cursor.execute.call_count == 4
+    assert "FOR UPDATE" in mock_cursor.execute.call_args_list[1].args[0]
+    assert mock_cursor.execute.call_args_list[3].args[0].lstrip().startswith("INSERT INTO blocks")
     mock_cursor.executemany.assert_called_once()
     assert len(mock_cursor.executemany.call_args.args[1]) == 2
-    assert mock_cursor.execute.call_args_list[2].args[1][7] == '{"merkle_root":"mrk_123"}'
+    assert mock_cursor.execute.call_args_list[3].args[1][7] == '{"merkle_root":"mrk_123"}'
     mock_conn.commit.assert_called_once()
 
 
-def test_block_event_round_trip_preserves_full_event_payload():
+def test_block_event_round_trip_preserves_full_event_payload() -> None:
     """PostgreSQL block recovery restores saved events and their Merkle root."""
     adapter = PostgresAdapter(
         database_url="postgresql://user:pass@localhost:5432/testdb"
     )
     cursor = MagicMock()
+    cursor.fetchone.return_value = None
     conn = MagicMock()
     conn.cursor.return_value = cursor
     events = [
@@ -187,7 +185,7 @@ def test_block_event_round_trip_preserves_full_event_payload():
     assert restored.calculate_merkle_root() == block.merkle_root
 
 
-def test_get_event_by_id_decodes_jsonb_object():
+def test_get_event_by_id_decodes_jsonb_object() -> None:
     cursor = MagicMock()
     event_data = {"event_id": "ev-jsonb", "entity_id": "ent-jsonb", "event": "create"}
     cursor.fetchone.return_value = {
@@ -204,7 +202,7 @@ def test_get_event_by_id_decodes_jsonb_object():
     assert event["data"] == event_data
 
 
-def test_get_block_by_index_returns_events_with_base_contract():
+def test_get_block_by_index_returns_events_with_base_contract() -> None:
     """Test PostgreSQL block reads match SQLBase's normalized block shape."""
     cursor = MagicMock()
     cursor.fetchone.return_value = {
@@ -245,7 +243,7 @@ def test_get_block_by_index_returns_events_with_base_contract():
     assert cursor.execute.call_args_list[0].args[1] == (1, "TestPGChain")
 
 
-def test_get_latest_block_returns_events_with_base_contract():
+def test_get_latest_block_returns_events_with_base_contract() -> None:
     """Test PostgreSQL latest-block reads return the normalized block shape."""
     cursor = MagicMock()
     cursor.fetchone.return_value = {
@@ -268,7 +266,7 @@ def test_get_latest_block_returns_events_with_base_contract():
     assert cursor.execute.call_args_list[0].args[1] == ("TestPGChain",)
 
 
-def test_store_proof_with_mock_conn():
+def test_store_proof_with_mock_conn() -> None:
     """Test storing proof with PostgreSQL dialect."""
     adapter = PostgresAdapter(database_url="postgresql://user:pass@localhost:5432/testdb")
     
@@ -308,7 +306,7 @@ def test_store_proof_through_base_contract(monkeypatch: pytest.MonkeyPatch) -> N
     connection.commit.assert_called_once()
 
 
-def test_query_events_filter_with_mock_conn():
+def test_query_events_filter_with_mock_conn() -> None:
     """Inherited event filters use the PostgreSQL dialect and shared signature."""
     adapter = PostgresAdapter(database_url="postgresql://user:pass@localhost:5432/testdb")
     

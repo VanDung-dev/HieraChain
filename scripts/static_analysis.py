@@ -66,7 +66,7 @@ class AnalysisFinding:
 class SecurityAnalyzer:
     """Security vulnerability analyzer"""
     
-    def __init__(self):
+    def __init__(self) -> None:
         """Initialize security analyzer with security rules"""
         self.security_rules = [
             AnalysisRule(
@@ -148,7 +148,7 @@ class SecurityAnalyzer:
 class CodeQualityAnalyzer:
     """Code quality analyzer"""
     
-    def __init__(self):
+    def __init__(self) -> None:
         """Initialize code quality analyzer"""
         self.quality_rules = [
             AnalysisRule(
@@ -183,8 +183,8 @@ class CodeQualityAnalyzer:
             )
         ]
         
-        self.max_function_length = 50
-        self.max_parameters = 5
+        self.max_function_length: int = 50
+        self.max_parameters: int = 5
     
     def analyze_file(self, file_path: str) -> list[AnalysisFinding]:
         """Analyze file for code quality issues using AST"""
@@ -303,7 +303,7 @@ def _read_lines(file_path: str) -> list[str]:
 
 class ComplianceChecker:
     """Compliance checker for Ledger guidelines"""
-    def __init__(self):
+    def __init__(self) -> None:
         """Initialize compliance checker"""
         self.compliance_rules = [
             AnalysisRule(
@@ -542,7 +542,7 @@ def _init_findings_container() -> dict[str, list[AnalysisFinding]]:
 
 class StaticAnalyzer:
     """Main static analyzer orchestrating all analysis types"""
-    def __init__(self, config: dict[str, Any] | None = None):
+    def __init__(self, config: dict[str, Any] | None = None) -> None:
         """Initialize static analyzer with configuration"""
         self.config = config or {}
         self.logger = logging.getLogger(__name__)

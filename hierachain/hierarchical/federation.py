@@ -149,8 +149,8 @@ class _FederationCache:
 
 class Federation:
     def __init__(self, manager: HierarchyManager, clock: Callable[[], float] = time.time) -> None:
-        self._manager = manager
-        self._clock = clock
+        self._manager: HierarchyManager = manager
+        self._clock: Callable[[], float] = clock
         self._cache: _FederationCache | None = None
 
     def _load(self) -> tuple[Channel, str, _FederationState]:

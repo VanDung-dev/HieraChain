@@ -17,7 +17,7 @@ logging.basicConfig(level=logging.INFO, format='%(asctime)s - %(levelname)s - %(
 logger = logging.getLogger("ChaosController")
 
 class K8sClient:
-    def __init__(self, namespace="hierachain"):
+    def __init__(self, namespace="hierachain") -> None:
         self.namespace = namespace
 
     def exec_run(self, pod_name, cmd):
@@ -40,7 +40,7 @@ class K8sClient:
             return None
 
 class DockerSocketClient:
-    def __init__(self, socket_path="/var/run/docker.sock"):
+    def __init__(self, socket_path="/var/run/docker.sock") -> None:
         self.socket_path = socket_path
 
     def post(self, path, body=None):
@@ -85,7 +85,7 @@ class DockerSocketClient:
             return None
 
 class ChaosController:
-    def __init__(self):
+    def __init__(self) -> None:
         namespace = os.environ.get("K8S_NAMESPACE")
         if namespace:
             logger.info(f"Using Kubernetes Mode (Namespace: {namespace})")
@@ -96,7 +96,7 @@ class ChaosController:
             self.client = DockerSocketClient()
             self.nodes = ["hierachain-node1", "hierachain-node2", "hierachain-node3", "hierachain-node4"]
 
-    def apply_latency(self, node, ms=150, jitter=20, loss=1):
+    def apply_latency(self, node, ms=150, jitter=20, loss=1) -> None:
         logger.info(f"Applying WAN simulation to {node}: {ms}ms latency, {jitter}ms jitter, {loss}% loss")
         
         # Clean up existing rules on wg0 (WireGuard P2P overlay interface)
@@ -110,17 +110,17 @@ class ChaosController:
         if self.client.exec_run(node, cmd) is not None:
             logger.info(f"✅ WAN simulation active on {node}")
 
-    def reset_network(self, node):
+    def reset_network(self, node) -> None:
         logger.info(f"Resetting network on {node}")
         self.client.exec_run(node, ["tc", "qdisc", "del", "dev", "wg0", "root"])
         logger.info(f"✅ Network reset on {node}")
 
-    def status(self, node):
+    def status(self, node) -> None:
         print(f"\n--- Network status for {node} ---")
         out = self.client.exec_run(node, ["tc", "qdisc", "show", "dev", "wg0"])
         print(out if out else "No active rules")
 
-def main():
+def main() -> None:
     parser = argparse.ArgumentParser(description="HieraChain Chaos Controller")
     parser.add_argument("action", choices=["apply", "reset", "status"], help="Action to perform")
     parser.add_argument("--node", help="Specific node (default: all)")

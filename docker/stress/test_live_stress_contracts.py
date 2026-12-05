@@ -380,7 +380,7 @@ def test_docker_session_preflight_fails_before_tests(monkeypatch: pytest.MonkeyP
     assert preflight.call_count == 1
 
 
-def test_flood_and_poison_tests_refuse_local_simulation(monkeypatch):
+def test_flood_and_poison_tests_refuse_local_simulation(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(real_client, "REAL_REQUESTS", False)
     flood = TsunamiFloodTest({"target_nodes": ["node1:2661"]})
     poison = PoisonPillTest({"target_nodes": ["node1:2661"]})
@@ -391,7 +391,7 @@ def test_flood_and_poison_tests_refuse_local_simulation(monkeypatch):
         poison.send_event("node1", {"_is_poison": True})
 
 
-def test_shared_stress_runner_and_resource_tester_fail_without_live_services(monkeypatch):
+def test_shared_stress_runner_and_resource_tester_fail_without_live_services(monkeypatch: pytest.MonkeyPatch) -> None:
     class OfflineClient:
         def wait_for_nodes(self, timeout):
             return False
@@ -405,7 +405,7 @@ def test_shared_stress_runner_and_resource_tester_fail_without_live_services(mon
         ResourceStressTester(nodes=["node1:2661"])
 
 
-def test_resource_monitor_uses_real_docker_stats_and_rejects_unavailable_data(monkeypatch):
+def test_resource_monitor_uses_real_docker_stats_and_rejects_unavailable_data(monkeypatch: pytest.MonkeyPatch) -> None:
     stats = {
         "cpu_stats": {
             "cpu_usage": {"total_usage": 2000},
@@ -441,7 +441,7 @@ def test_resource_monitor_uses_real_docker_stats_and_rejects_unavailable_data(mo
         ResourceMonitor(nodes=["node1"])._get_container_metrics("node1")
 
 
-def test_network_simulated_failures_are_counted_as_requests(monkeypatch):
+def test_network_simulated_failures_are_counted_as_requests(monkeypatch: pytest.MonkeyPatch) -> None:
     simulator = NetworkSimulator(nodes=["node1:2661"])
     simulator.simulate_network_conditions("packet_loss", {"loss_rate": 100})
     monkeypatch.setattr("docker.stress.test_network_simulation.random.randint", lambda *_: 1)
@@ -510,7 +510,7 @@ def test_network_threshold_excludes_only_injected_drops(
             network_conditions.test_network_stress()
 
 
-def test_docker_cpu_limit_uses_nano_cpus(monkeypatch):
+def test_docker_cpu_limit_uses_nano_cpus(monkeypatch: pytest.MonkeyPatch) -> None:
     client = docker_helper.DockerSocketClient(socket_path="unused")
     calls = []
 
@@ -527,14 +527,14 @@ def test_docker_cpu_limit_uses_nano_cpus(monkeypatch):
     )]
 
 
-def test_chaos_action_errors_fail_the_stress_test(monkeypatch):
+def test_chaos_action_errors_fail_the_stress_test(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(chaos, "_is_k8s", lambda: False)
     monkeypatch.setitem(chaos.DOCKER_ACTIONS, "stop", lambda *_args, **_kwargs: ("", "Docker API rejected stop"))
     with pytest.raises(RuntimeError, match="Docker API rejected stop"):
         chaos._do("node1", "stop")
 
 
-def test_docker_resource_stress_fails_instead_of_skipping_without_socket(monkeypatch):
+def test_docker_resource_stress_fails_instead_of_skipping_without_socket(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("HRC_STRESS_ENV", "docker")
     monkeypatch.setattr(resource_test_module.os.path, "exists", lambda _path: False)
     with pytest.raises(pytest.fail.Exception, match="requires the mounted Docker Engine socket"):

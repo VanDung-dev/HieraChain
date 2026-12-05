@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from pathlib import Path
 from typing import Any
 
 import pytest
@@ -95,7 +96,7 @@ def test_block_event_order_is_part_of_the_digest_contract() -> None:
     assert forward.merkle_root != reversed_block.merkle_root
 
 
-def test_block_survives_sqlite_persistence_round_trip(tmp_path) -> None:
+def test_block_survives_sqlite_persistence_round_trip(tmp_path: Path) -> None:
     block = _fixed_block()
     adapter = SQLiteAdapter(str(tmp_path / "block-contract.db"))
     try:

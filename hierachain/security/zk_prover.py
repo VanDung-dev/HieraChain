@@ -87,7 +87,7 @@ def _verify_mock_proof(proof: bytes, public_inputs: dict[str, Any]) -> bool:
 
 
 class ZKProver:
-    def __init__(self, mode: str | None = None):
+    def __init__(self, mode: str | None = None) -> None:
         import warnings
         self.mode = mode or getattr(settings, 'ZK_MODE', 'mock')
         if self.mode == "mock" and getattr(settings, "env", "") == "production":

@@ -21,7 +21,7 @@ from hierachain.core import (
 )
 
 
-def test_generate_hash():
+def test_generate_hash() -> None:
     """Test hash generation function"""
     # Test string hashing
     hash1 = generate_hash("test_string")
@@ -41,7 +41,7 @@ def test_generate_hash():
     assert hash1 != hash5
 
 
-def test_generate_entity_id():
+def test_generate_entity_id() -> None:
     """Test entity ID generation"""
     # Test default prefix
     entity_id1 = generate_entity_id()
@@ -55,7 +55,7 @@ def test_generate_entity_id():
     assert custom_id.startswith("PRODUCT-")
 
 
-def test_generate_proof_hash():
+def test_generate_proof_hash() -> None:
     """Test proof hash generation"""
     block_hash = "a1b2c3d4e5f6" * 4  # 64 chars
     metadata = {
@@ -76,7 +76,7 @@ def test_generate_proof_hash():
     assert proof_hash1 != proof_hash3
 
 
-def test_validate_proof_metadata():
+def test_validate_proof_metadata() -> None:
     """Test proof metadata validation"""
     # Valid metadata
     valid_metadata = {
@@ -100,7 +100,7 @@ def test_validate_proof_metadata():
     assert validate_proof_metadata(valid_metadata2) is True
 
 
-def test_generate_hash_edge_cases():
+def test_generate_hash_edge_cases() -> None:
     """Test hash generation with edge cases"""
     # Test with None input - should handle gracefully
     none_input: Any = None
@@ -127,7 +127,7 @@ def test_generate_hash_edge_cases():
     assert generate_hash("") == generate_hash("")
 
 
-def test_generate_hash_performance(benchmark):
+def test_generate_hash_performance(benchmark) -> None:
     """Test hash generation performance with large input"""
     def execute():
         # Create large data structure
@@ -150,7 +150,7 @@ def test_generate_hash_performance(benchmark):
     benchmark(execute)
 
 
-def test_generate_proof_hash_edge_cases():
+def test_generate_proof_hash_edge_cases() -> None:
     """Test proof hash generation edge cases"""
     # Normal case
     block_hash = "a1b2c3d4e5f6" * 4  # 64 chars
@@ -185,7 +185,7 @@ def test_generate_proof_hash_edge_cases():
     assert len(long_hash_proof) == 64
 
 
-def test_validate_proof_metadata_edge_cases():
+def test_validate_proof_metadata_edge_cases() -> None:
     """Test proof metadata validation edge cases"""
     # Edge case: Empty metadata
     assert validate_proof_metadata({}) is True
@@ -260,7 +260,7 @@ def test_entity_id_uniqueness_property(prefix):
 
 
 # Performance/load testing
-def test_utils_performance_under_load(benchmark):
+def test_utils_performance_under_load(benchmark) -> None:
     """Test utility functions performance under load"""
     def execute():
         # Test generate_hash with many iterations
@@ -321,7 +321,7 @@ def _generate_fuzz_data():
     return {}
 
 
-def _exercise_utils_with_fuzz_data(data):
+def _exercise_utils_with_fuzz_data(data) -> None:
     try:
         hash_result = generate_hash(data)
         assert isinstance(hash_result, str)
@@ -342,7 +342,7 @@ def _exercise_utils_with_fuzz_data(data):
         pass
 
 
-def test_utils_with_fuzzed_inputs():
+def test_utils_with_fuzzed_inputs() -> None:
     """Fuzz testing utility functions with random inputs"""
     for _ in range(1000):
         data = _generate_fuzz_data()
@@ -350,7 +350,7 @@ def test_utils_with_fuzzed_inputs():
 
 
 # Integration testing between utility functions
-def test_utils_integration():
+def test_utils_integration() -> None:
     """Integration test between different utility functions"""
     # Generate entity ID
     entity_id = generate_entity_id("INTEGRATION")

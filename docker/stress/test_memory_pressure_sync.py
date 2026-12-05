@@ -31,7 +31,7 @@ class MemoryPressureSnapshot:
 
 
 class MemoryPressureSyncTest:
-    def __init__(self):
+    def __init__(self) -> None:
         self.process = psutil.Process(os.getpid())
         self.snapshots: list[MemoryPressureSnapshot] = []
         self.data_chunks: list[object] = []
@@ -125,7 +125,7 @@ class MemoryPressureSyncTest:
         return max(s.rss_mb for s in self.snapshots)
 
 
-def test_memory_pressure_no_oom():
+def test_memory_pressure_no_oom() -> None:
     test = MemoryPressureSyncTest()
     test.start()
     time.sleep(30)
@@ -144,7 +144,7 @@ def test_memory_pressure_no_oom():
     )
 
 
-def test_gc_effective_recovery():
+def test_gc_effective_recovery() -> None:
     test = MemoryPressureSyncTest()
     test.start()
     time.sleep(20)
@@ -168,7 +168,7 @@ def test_gc_effective_recovery():
     assert recovery_mb >= 0, "Memory should be recovered after GC"
 
 
-def test_memory_pressure_snapshot_integrity():
+def test_memory_pressure_snapshot_integrity() -> None:
     test = MemoryPressureSyncTest()
     test.start()
     time.sleep(15)
@@ -185,7 +185,7 @@ def test_memory_pressure_snapshot_integrity():
     assert timestamps == sorted(timestamps), "Snapshots should be chronological"
 
 
-def test_repeated_pressure_cycles():
+def test_repeated_pressure_cycles() -> None:
     test = MemoryPressureSyncTest()
 
     for cycle in range(3):

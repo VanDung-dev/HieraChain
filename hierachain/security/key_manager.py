@@ -82,10 +82,10 @@ class KeyManager:
             revocation_store = SQLiteRevocationStore(
                 get_settings().API_KEY_REVOCATIONS_DB
             )
-        self.revocation_store = revocation_store
+        self.revocation_store: SQLiteRevocationStore | RedisRevocationStore | None = revocation_store
         self.key_cache = AdvancedCache(max_size=5000, eviction_policy="ttl")
         self.permission_cache = AdvancedCache(max_size=10000, eviction_policy="lru")
-        self.cache_ttl = 300  # 5 minutes default TTL
+        self.cache_ttl: int = 300  # 5 minutes default TTL
 
         self._revocation_policy = RevocationPolicy(self.revoked_keys, revocation_store)
         self._storage_helper = KeyStorage(self)
@@ -193,7 +193,7 @@ class KeyManager:
         key_data = self._get_key_data(api_key)
         return key_data.get('app_details', {}) if key_data else None
 
-    def cache_key(self, api_key: str, ttl: int | None = None):
+    def cache_key(self, api_key: str, ttl: int | None = None) -> None:
         """
         Cache API key data for faster subsequent lookups.
 

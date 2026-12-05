@@ -7,12 +7,12 @@ import time
 from concurrent.futures import ThreadPoolExecutor
 
 
-def test_concurrent_counter_increment():
+def test_concurrent_counter_increment() -> None:
     """Test that counter increments are thread-safe."""
     counter = {"value": 0}
     lock = threading.Lock()
     
-    def increment():
+    def increment() -> None:
         for _ in range(100):
             with lock:
                 counter["value"] += 1
@@ -27,12 +27,12 @@ def test_concurrent_counter_increment():
     assert counter["value"] == 1000
 
 
-def test_concurrent_event_processing_no_loss():
+def test_concurrent_event_processing_no_loss() -> None:
     """Test that concurrent event processing doesn't lose events."""
     events = []
     lock = threading.Lock()
     
-    def add_events(thread_id: int):
+    def add_events(thread_id: int) -> None:
         for i in range(100):
             event = {
                 "event": f"event_{thread_id}_{i}",
@@ -53,7 +53,7 @@ def test_concurrent_event_processing_no_loss():
     assert len(events) == 1000
 
 
-def test_concurrent_batch_creation():
+def test_concurrent_batch_creation() -> None:
     """Test concurrent batch creation."""
     batch_sizes = []
     lock = threading.Lock()
@@ -78,14 +78,14 @@ def test_concurrent_batch_creation():
     assert all(size == 10 for size in batch_sizes)
 
 
-def test_lock_prevents_race_condition():
+def test_lock_prevents_race_condition() -> None:
     """Test that using locks prevents race conditions."""
     class SafeCounter:
-        def __init__(self):
+        def __init__(self) -> None:
             self.value = 0
             self._lock = threading.Lock()
         
-        def increment_with_lock(self):
+        def increment_with_lock(self) -> None:
             with self._lock:
                 current = self.value
                 time.sleep(0.0001)
@@ -102,15 +102,15 @@ def test_lock_prevents_race_condition():
     assert safe.value == 100
 
 
-def test_block_index_lock_protection():
+def test_block_index_lock_protection() -> None:
     """Test that block index lock properly protects access."""
     from hierachain.consensus.ordering.block_manager import OrderingBlockManager
     
     class MockService:
-        def __init__(self):
+        def __init__(self) -> None:
             self._commit_lock = threading.RLock()
-            self.blocks_created = 0
-            self.status = "ACTIVE"
+            self.blocks_created: int = 0
+            self.status: str = "ACTIVE"
             
         class MockStorage:
             last_block = None
@@ -123,15 +123,15 @@ def test_block_index_lock_protection():
                 return "test_chain"
         
         class MockMetrics:
-            def record_block_created(self, event_count, latency):
+            def record_block_created(self, event_count, latency) -> None:
                 pass
         
         class MockJournal:
-            def log_event(self, event):
+            def log_event(self, event) -> None:
                 pass
         
         class MockCommitQueue:
-            def put(self, block):
+            def put(self, block) -> None:
                 pass
         
         class MockBlockBuilder:
@@ -151,7 +151,7 @@ def test_block_index_lock_protection():
     indices = []
     errors = []
     
-    def get_and_increment():
+    def get_and_increment() -> None:
         try:
             with manager._block_index_lock:
                 idx = service.blocks_created
@@ -172,7 +172,7 @@ def test_block_index_lock_protection():
     assert len(indices) == len(set(indices))
 
 
-def test_block_builder_shared_batch_is_thread_safe():
+def test_block_builder_shared_batch_is_thread_safe() -> None:
     from hierachain.consensus.ordering.block_builder import BlockBuilder
     from hierachain.consensus.ordering.types import EventStatus, PendingEvent
 
@@ -200,7 +200,7 @@ def test_block_builder_shared_batch_is_thread_safe():
     assert builder.force_create_block() is None
 
 
-def test_ordering_metrics_updates_are_thread_safe():
+def test_ordering_metrics_updates_are_thread_safe() -> None:
     from hierachain.consensus.ordering.metrics import OrderingMetrics
 
     metrics = OrderingMetrics()

@@ -75,7 +75,7 @@ class APIKeyVerifier:
     - Comprehensive error handling and auditing
     """
 
-    def __init__(self, config: dict, key_manager: "KeyManager | None" = None):
+    def __init__(self, config: dict, key_manager: "KeyManager | None" = None) -> None:
         """
         Initialize APIKeyVerifier with configuration.
         
@@ -88,7 +88,7 @@ class APIKeyVerifier:
                 - revocation_check: How often to check revocation
             key_manager: Pre-provisioned keys for the API app, when provided.
         """
-        self.config = config
+        self.config: dict = config
         from hierachain.security.key_manager import KeyManager
         self.key_manager = key_manager if key_manager is not None else KeyManager()
         self.enabled = config.get('enabled', True)
@@ -282,7 +282,7 @@ class APIKeyVerifier:
         return permission_dependency
 
     @staticmethod
-    def _log_security_event(event_type: str, details: dict):
+    def _log_security_event(event_type: str, details: dict) -> None:
         """
         Log security events for auditing.
 
@@ -441,14 +441,14 @@ class ResourcePermissionChecker:
         """
         return ResourcePermissionChecker._has_permission(context, permission_type)
 
-    def __init__(self, verify_api_key: APIKeyVerifier):
+    def __init__(self, verify_api_key: APIKeyVerifier) -> None:
         """
         Initialize with APIKeyVerifier instance.
         
         Args:
             verify_api_key: APIKeyVerifier instance to use for permission checking
         """
-        self.verify_api_key = verify_api_key
+        self.verify_api_key: APIKeyVerifier = verify_api_key
 
 
 # Factoryfunction for creating configured APIKeyVerifier instances
