@@ -101,7 +101,7 @@ The opt-in regression file `tests/integration/test_redis_ledger.py` uses `HRC_RE
 
 ### Integrity and idempotency
 
-`SQLiteAdapter` and `PostgresAdapter` (via `SQLBase`) handle `save_block` with checks for duplicate `hash`/`block_hash` and verify `previous_hash` links (`consensus/ordering/storage.py:_verify_chain_links`). `SqlStorageBackend` does not exist in the current code.
+`SQLiteAdapter` and `PostgresAdapter` serialize block appends through SQL transactions. After the first block, an append must match the next index and current tip hash. An identical retry succeeds without rewriting the stored block or events. A conflicting block or a gap is rejected. Ordering recovery validates the full signed block history at startup.
 
 ### Indexing and queries
 

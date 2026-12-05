@@ -50,11 +50,15 @@ Các test integration consensus, 2PC, luồng dữ liệu và recovery dùng SQL
 
 CI cài theo `uv.lock` bằng `uv sync --frozen --extra dev` và chạy từng file test tuần tự. Job PostgreSQL 16/Redis 7.4 riêng tạo database cô lập và các role audit-manifest tách biệt, sau đó dùng `--fail-on-skip` cho những contract backend bắt buộc. Test backend cục bộ vẫn có thể bỏ qua khi thiếu URL dịch vụ; kiểm tra daemon IPFS cần daemon đang chạy riêng.
 
-Cổng `ty` bắt buộc kiểm tra toàn bộ package `hierachain/`. Cấu hình bỏ qua lỗi mypy cũ không áp dụng cho cổng này. Chạy cùng phép kiểm tra ở máy cục bộ:
+Cổng kiểm tra kiểu quét các tệp Python Git đang theo dõi và tệp mới trên toàn repo. Cổng dùng `ty` để kiểm tra kiểu, dùng Ruff để kiểm tra chữ ký hàm, đồng thời phát hiện `Any` tường minh, kiểu tổng quát thiếu tham số, chỉ thị bỏ qua kiểm tra, biến được gán lại và thuộc tính khởi tạo trong constructor khi chưa khai báo kiểu. CI chặn các lỗi nằm ngoài danh sách lỗi cũ đã ghi nhận.
 
 ```bash
-uv run --frozen --extra dev ty check hierachain/
+uv run --frozen --extra dev python -m scripts.check_types
+uv run --frozen --extra dev python -m scripts.check_types --strict
+uv run --frozen --extra dev python -m scripts.check_types --prune-baseline
 ```
+
+Dùng lệnh đầu để chạy cùng phép kiểm tra với CI. Chế độ strict hiển thị toàn bộ lỗi. Sau khi xử lý một lỗi cũ, dùng chế độ prune để xóa mục tương ứng khỏi danh sách, giúp CI chặn lỗi đó nếu tái xuất hiện.
 
 ### Benchmark throughput bền vững bằng Docker
 

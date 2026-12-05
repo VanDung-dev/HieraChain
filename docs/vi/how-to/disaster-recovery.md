@@ -40,6 +40,10 @@ journal.log_event(event_dict)
 Sau restart, node nạp lại block đã lưu và phát lại các sự kiện journal đang chờ.
 Kiểm tra ledger readiness trước khi nhận lưu lượng. Với PoA trong production, deployment chịu trách nhiệm thay writer bị lỗi và khôi phục ledger cùng danh tính ký. Với chia sẻ PoF, khôi phục thêm registry và lịch sử channel bên phát hành mới nhất, gồm các bản ghi thu hồi grant và rút publication, trước khi cấp phép trở lại. Xem [sao lưu khóa](../workflows/key-backup.md).
 
+Với triển khai PostgreSQL một writer, dừng writer trước khi sao lưu phối hợp PostgreSQL và volume `data/`. Giữ lại danh tính ký, khóa tin cậy, cấu hình xác thực và các khóa cần để giải mã dữ liệu đã lưu. Khôi phục database và volume journal từ cùng bộ sao lưu, rồi chỉ khởi động một writer. Chờ `/api/ledger/ready`, sau đó dùng [endpoint trạng thái event](../modules/api.md) để tra `event_id` từng được tiếp nhận và xác nhận event đã vào block xuất hiện đúng một lần trong chain.
+
+Sub-Chain dùng SQL đọc từng phần các block đã lưu trong lúc xác minh. Quá trình phục hồi vẫn xác minh toàn bộ lịch sử, replay các file journal còn lưu và dựng lại projection trong RAM. Đo thời gian đến khi sẵn sàng và lượng RAM cao nhất với lịch sử đại diện trước khi đặt mục tiêu khôi phục.
+
 ## 3. Trách nhiệm phục hồi của deployment
 
 Deployment phải cung cấp và xác minh:

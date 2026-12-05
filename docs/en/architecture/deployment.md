@@ -10,6 +10,8 @@ icon: material/server-network
 
 An API process initializes a `HierarchyManager` with MainChain and registered Sub-Chains. Production uses PoA with a single writer per chain. Configure issuer-controlled sharing with `HRC_FEDERATION_CHANNEL`. [PoF setup](../consensus/pof.md) · [Consensus scope](../workflows/consensus_mechanisms.md)
 
+For one production ledger, `docker/docker-compose.single-writer.yml` runs one API writer with PostgreSQL and a persistent journal volume. Route ledger traffic to that writer. The four-node Compose and Kubernetes stress environments use independent ledgers per node.
+
 ## Network and configuration
 
 | Setting | Runtime default | Purpose |

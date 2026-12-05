@@ -88,6 +88,8 @@ curl -X POST "http://localhost:2661/api/ledger/channels/supply_chain/organizatio
 
 Channel không tồn tại trả về `404`; thiếu user đã xác thực hoặc user không có write role phù hợp trong organization trả về `403`. Phải bật xác thực API key và key cần có quyền `events`. `HierarchyManager` đang hoạt động phải khôi phục channel cùng member registry từ storage bền vững đã cấu hình, hoặc các registry phải được provision trong bộ nhớ trước request. Channel được quản lý bằng SQLite, PostgreSQL hoặc `RedisLedgerAdapter` lưu event đang chờ và block có chữ ký trong stream append-only riêng. ACK xác nhận đã tiếp nhận event. Block hoàn tất khi batch đủ kích thước, hết thời gian chờ hoặc có yêu cầu finalize tường minh. Ghi event không ghi lại toàn bộ registry. Backend memory chỉ tồn tại trong process.
 
+Gửi `event_id` để retry event vào channel. Cùng user đã xác thực và organization có thể gửi lại cùng event và nhận lại ID ban đầu. Bản ghi ledger mới kích hoạt thông báo WebSocket. Channel gán timestamp tiếp nhận khi lưu. Dùng lại ID với nội dung lưu khác trả về `409`.
+
 ## Schema chính (trích từ `hierachain/api/ledger/schemas.py`)
 
 * `EventRequest`

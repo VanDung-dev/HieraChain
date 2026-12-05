@@ -45,7 +45,8 @@ print(settings.AUTH_ENABLED)
 * `HRC_BLOCK_INTERVAL` (mặc định `0.0` giây) đặt giãn cách bổ sung cho PoA. Khi interval dương, bước xác minh yêu cầu ít nhất nửa khoảng giãn cách này. Ordering của Sub-Chain mặc định dùng `block_size=50` và `batch_timeout=1.0` giây.
 * Gọi `HierarchyManager.configure_auto_proof_submission(enabled, interval=60.0)` để cấu hình gửi proof tự động. Tính năng mặc định tắt.
 * `HRC_VALIDATOR_IDENTITY`: đường dẫn tệp danh tính nút đầy đủ (mặc định: `validator_key.json`). Tệp phải có ID nút/MSP, khóa ký riêng/công khai và khóa truyền tải riêng/công khai; đầu ra hai trường của `hrc key generate` chưa đủ. Xem [Khởi động nhanh](../getting-started/quickstart.md).
-* `HRC_BLOCK_TRUSTED_KEYS_FILE`: file JSON bắt buộc ánh xạ `creator_id` tới public key Ed25519 dạng hex. Khóa node trong `HRC_VALIDATOR_IDENTITY` phải khớp mục tương ứng. Thiếu file hoặc khóa không khớp sẽ chặn chain/API khởi động. Mọi block, kể cả genesis, đều cần chữ ký tin cậy. Chain cũ có block không ký cần được di chuyển dữ liệu trước khi khởi động.
+* `HRC_BLOCK_TRUSTED_KEYS_FILE`: file JSON bắt buộc ánh xạ `creator_id` tới public key Ed25519 dạng hex. Khóa ký block trong `HRC_VALIDATOR_IDENTITY` phải khớp mục tương ứng. Thiếu file hoặc khóa không khớp sẽ chặn chain/API khởi động. Mọi block, kể cả genesis, đều cần chữ ký tin cậy. Chain cũ có block không ký cần được di chuyển dữ liệu trước khi khởi động.
+* Để xoay khóa ký block định kỳ, đặt cả `block_signing_key_id` và `block_signing_key` trong tệp danh tính. Trường sau chứa khóa riêng Ed25519 dạng hex. Thêm ID mới và khóa công khai tương ứng vào tệp trust trước khi xoay khóa. Giữ các khóa công khai của block lịch sử để xác thực toàn bộ khi khởi động. Block mới dùng ID đã cấu hình làm `creator_id`, còn node và federation giữ danh tính và khóa ký hiện có. Tệp thiếu cả hai trường tiếp tục dùng `node_id` và khóa ký hiện có cho block.
 
 ### Lưu trữ và cache
 
@@ -53,6 +54,8 @@ print(settings.AUTH_ENABLED)
 * Trong production, khi backend được chọn là PostgreSQL, cần đặt rõ `DATABASE_URL` hoặc `HRC_DATABASE_URL`. API từ chối URL fallback local có sẵn khi khởi động; bước này không kiểm tra kết nối tới database.
 * `DATABASE_URL` được ưu tiên khi có giá trị. Nếu rỗng hoặc chỉ có khoảng trắng, hệ thống dùng `HRC_DATABASE_URL`.
 * Nếu PostgreSQL không khả dụng, khởi tạo storage của chain sẽ thất bại. Đặt `HRC_STORAGE_BACKEND=sqlite` để chọn SQLite tường minh.
+  Khi không cấu hình URL cơ sở dữ liệu, MainChain dùng `hierachain.db` và orderer của mỗi Sub-Chain dùng `data/<chain>/hierachain.db`. Backend SQL được chọn và URL cơ sở dữ liệu phải khớp nhau khi cấu hình cả hai.
+* Với `HRC_STORAGE_BACKEND=memory`, hierarchy giữ registry trong bộ nhớ và mỗi orderer dùng một SQLite trong bộ nhớ riêng để lưu block. Ordering journal vẫn dùng tệp cục bộ. Dùng backend ledger bền vững để phục hồi sau khi tiến trình khởi động lại.
 * Cache theo instance: `AdvancedCache(max_size=10000, eviction_policy="lru")` nhận cấu hình riêng; `set(key, value, ttl=...)` đặt TTL cho entry. `KeyManager` dùng cache khóa/quyền riêng và `cache_ttl` (mặc định: `300` giây). `block_cache_size` của Ordering vẫn là key cấu hình service (mặc định: `100`), không phải thuộc tính `Settings`.
 * Cấu hình không dùng đã bỏ: `ADVANCED_CACHING_ENABLED`, `BLOCK_CACHE_SIZE`, `EVENT_CACHE_SIZE`, `ENTITY_CACHE_SIZE`, `BLOCK_CACHE_POLICY`, `EVENT_CACHE_POLICY`, `ENTITY_CACHE_POLICY`, `ENTITY_TTL` và `hierachain.core.cache.DEFAULT_CACHE_CONFIG`. Các tên này chưa từng điều khiển cache runtime; bỏ import/truy cập trực tiếp và cấu hình instance cache hoặc service thực sự sử dụng chúng.
 * DB: `DATABASE_URL` (fallback khi development: `postgresql://localhost:5432/hierachain`, không nhúng credential; không dựa vào fallback này trong production)
@@ -77,6 +80,7 @@ print(settings.AUTH_ENABLED)
 * `HRC_API_KEY_REVOCATIONS_DB` (mặc định: `data/api_key_revocations.sqlite3`): lưu bền vững API key đã thu hồi và brute-force lockout cục bộ cho API production. Mọi worker trên một host phải dùng chung file ghi được và bền vững này.
 * `HRC_AUTH_STATE_REDIS_URL` (tùy chọn): khi đặt, API key revocation, brute-force lockout, chống replay nonce của secure-event và rate limit verify-identity dùng cùng Redis giữa các host. Cần cấu hình Redis persistence nếu trạng thái này phải tồn tại sau khi Redis khởi động lại. Lỗi backend sẽ từ chối request thay vì dùng trạng thái cục bộ.
 * `HRC_API_STATE_DB` (tùy chọn, mặc định: rỗng): khi đặt và `HRC_AUTH_STATE_REDIS_URL` rỗng, chống replay nonce của secure-event và rate limit verify-identity dùng file SQLite dùng chung này. Đây là lựa chọn nhiều worker trên một host; để rỗng sẽ dùng fallback bộ nhớ trong tiến trình.
+  Profile Compose một writer đặt giá trị này thành `/app/data/api-state.sqlite3` trên volume của writer.
 * `HRC_API_KEY_LOCATION` (`header`), `HRC_API_KEY_NAME` (`X-API-Key`)
 * `HRC_PRIVATE_COLLECTION_KEY`: khóa bọc 32 byte dạng hex, bắt buộc cho private collection lưu bền vững. Giữ khóa ngoài cơ sở dữ liệu ledger và dùng chung cho các process mở cùng registry. Khi mở registry cũ, HieraChain tạo khóa collection mới và mã hóa lại các mục hiện có trước khi lưu registry đã chuyển đổi. Bản sao lưu trước khi chuyển đổi vẫn có thể chứa khóa cũ.
 * `HRC_MASTER_KEY_SOURCE=env` vẫn được chấp nhận như alias tương thích cho hành vi secret qua biến môi trường hiện có. Giá trị khác của `HRC_MASTER_KEY_SOURCE` và mọi `HRC_MASTER_KEY_FILE` không rỗng sẽ khiến cấu hình dừng với lỗi vì chưa có master-key provider thay thế. Điều này không thay đổi API `FileVaultProvider` riêng biệt.
@@ -134,6 +138,8 @@ Mock chỉ phục vụ phát triển. Khi `HRC_ENV=production`, khởi tạo `ZK
 * `HRC_CROSS_LEVEL_SYNC` (mặc định: `true`)
 * `HRC_CROSS_LEVEL_BATCH` (mặc định: `100`)
 * `HRC_CROSS_LEVEL_TIMEOUT` (mặc định: `30.0` giây)
+* `HRC_AUTO_PROOF_SUBMISSION` (runtime mặc định `false`) cho phép Sub-Chain do `HierarchyManager` quản lý gửi proof đến hạn lên MainChain trong thời gian rảnh. Cấu hình Compose một writer bật chế độ này theo mặc định.
+* `HRC_PROOF_SUBMISSION_INTERVAL` (mặc định `60` giây) đặt khoảng cách tối thiểu giữa các lần tự gửi proof. Dùng số nguyên dương. Block chỉ chứa xác nhận của anchor trước và metadata đồng thuận sẽ không kích hoạt thêm một anchor.
 * `HRC_2PC_TTL_SECONDS` (mặc định: `86400`): thời gian giữ giao dịch cross-chain đã kết thúc trong bộ nhớ coordinator. Giao dịch chưa kết thúc hoặc đang được claim không bao giờ bị xóa; `0` tắt pruning.
 
 ### Tích hợp

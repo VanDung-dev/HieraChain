@@ -40,6 +40,10 @@ journal.log_event(event_dict)
 On restart, the node reloads stored blocks and replays pending journal events.
 Check ledger readiness before accepting traffic. Production PoA requires the deployment to replace a failed writer and restore its ledger and signing identity. For PoF sharing, also restore the latest issuer channel history and registry, including revocations and withdrawals, before resuming authorization. See [key backup](../workflows/key-backup.md).
 
+For the single-writer PostgreSQL deployment, stop the writer before taking a coordinated backup of PostgreSQL and the `data/` volume. Retain the signing identity, trusted keys, authentication configuration and any keys needed to decrypt stored data. Restore the database and journal volume from the same backup and start only one writer. Wait for `/api/ledger/ready`, then check a previously acknowledged `event_id` with the [event status endpoint](../modules/api.md) and verify that a successfully ordered event occurs exactly once in its chain.
+
+SQL-backed Sub-Chains read stored blocks incrementally during verification. Recovery still verifies the complete history, replays retained journal files and rebuilds the in-memory projection. Measure readiness time and peak memory using representative history when setting a recovery objective.
+
 ## 3. Deployment recovery responsibilities
 
 The application deployment must provide and verify:

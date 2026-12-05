@@ -28,6 +28,15 @@ flowchart TD
 restart, ordering service có thể phát lại các entry trong journal và xác thực
 chúng trước khi đưa trở lại pipeline sự kiện.
 
+Ordering service ghi các quyết định từ chối vào journal riêng trước khi báo
+trạng thái `rejected`. Khi phục hồi, service nạp các quyết định này và bỏ qua
+những sự kiện tương ứng. Với bản ghi mới chưa có quyết định, recovery dùng
+thời điểm tiếp nhận đã lưu và ghi bền vững kết quả từ chối trước khi tiếp tục.
+Lỗi do thành phần xác thực phụ thuộc chưa sẵn sàng sẽ dừng recovery. Bản ghi cũ
+chưa có thời điểm tiếp nhận tiếp tục dùng quy tắc replay cũ. Watchdog dựng lại
+queue và batch đang chờ từ dữ liệu bền vững sau khi processor gặp lỗi.
+Giữ cả hai journal cùng nhau khi sao lưu và khôi phục.
+
 Nếu thao tác ghi lỗi sau khi đã ghi một phần frame, journal cắt file về offset
 ban đầu của frame và fsync phần sửa chữa trước khi chấp nhận lần ghi tiếp theo.
 Nếu không xác nhận được việc sửa chữa, journal từ chối các lần ghi sau cho đến

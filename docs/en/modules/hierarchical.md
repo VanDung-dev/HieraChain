@@ -30,7 +30,7 @@ Components reside in dedicated packages under `hierachain/hierarchical/`.
 
 Startup loads block headers and ordered events with one SQL range query, while retaining Merkle, hash, trusted-signature, gap, and chain-link checks. Sub-Chain consumes the verified ordering bootstrap snapshot once instead of reading the full chain again; later synchronization reads fresh storage. Recovery rebuilds entity and event-type indexes and counters through the shared Blockchain index helper, so queries reflect the restored ledger.
 
-`validate_cross_chain_consistency()` compares each Sub-Chain tip hash with its latest durably stored MainChain proof. A missing or mismatched proof always sets `overall_consistent` to `false`. When the tip has advanced but the configured proof interval has not elapsed, the per-chain result is `consistent: false, pending: true`; `pending` explains the scheduled wait but does not certify the unanchored tip. A MainChain proof is not treated as an anchor until its signed block has passed durable read-back.
+`validate_cross_chain_consistency()` compares each Sub-Chain with its latest durably stored MainChain proof. `tip_anchored` indicates an exact hash match. `consistent` also covers a matching earlier anchor followed only by proof acknowledgements and consensus metadata. When business events are still waiting for their scheduled proof, `consistent` is `false` and `pending` is `true`. MainChain proves an anchor through signed block verification and durable read-back.
 
 ### 2.3 Hierarchy Manager (`hierarchy_manager/base.py`)
 

@@ -54,10 +54,16 @@ Các endpoint này tương tác trực tiếp với trạng thái sổ cái:
 * `POST /api/ledger/chains/{chain_name}/create` khởi tạo một sub-chain mới và yêu cầu user đã xác thực có quyền `chains:manage`.
 * `GET /api/ledger/chains/{chain_name}/stats` lấy số lượng block, event và proof.
 * `POST /api/ledger/chains/{chain_name}/events` gửi event, chuyển tải dữ liệu quá cỡ sang IPFS. `event_id` và `timestamp` tùy chọn cho phép retry tái sử dụng khóa idempotency của ordering thay vì thêm bản ghi trùng. Khi cung cấp `details_cid`, bắt buộc có `details_nonce` khác rỗng gồm 24 ký tự hex; bỏ qua hoặc null trả HTTP 422. Khi có chữ ký, API xác minh trên payload canonical của request, giữ `signature_content` và bảo toàn danh tính ký ở `sender`; `submitted_by` là user của API key đã xác thực. Production từ chối event không ký bằng HTTP 422. Chữ ký kiểu cũ bao phủ `details.payload` khi giá trị này là chuỗi; phản hồi tiếp nhận đến trước certification.
-* `POST /api/ledger/chains/{chain_name}/submit-proof` gửi bằng chứng mật mã từ sub-chain lên main chain.
+* `GET /api/ledger/chains/{chain_name}/events/status?event_id={event_id}` trả `chain_name`, `event_id` và `status`. API yêu cầu scope `chains` và quyền đọc Sub-Chain. `pending`, `processing` và `certified` là các trạng thái trung gian. `ordered` xác nhận block chứa event đã được lưu bền vững. `rejected` cho biết ordering đã từ chối event. API trả HTTP 404 cho event không tìm thấy khi ordering khả dụng, hoặc HTTP 503 khi chưa xác định được trạng thái trong lúc phục hồi hay bảo trì.
+* `GET /api/ledger/channels/{channel_id}/events/status?event_id={event_id}` trả `channel_id`, `event_id` và `status`. API yêu cầu scope `chains` và quyền đọc Channel. `pending` là event đang chờ block đã ký. `ordered` là event đã có trong block được lưu. API gửi event vào Channel trả ID kể cả khi yêu cầu không cung cấp ID.
+* `POST /api/ledger/chains/{chain_name}/submit-proof` trả `proof_id`, `proof_hash`, `main_chain_block_index` và `sub_chain_block_index` của proof đã lưu bền vững nếu có.
+  API trả HTTP 409 khi anchor xung đột trên MainChain ngăn xác nhận tip Sub-Chain đã yêu cầu.
+  Sau khi proof đã lưu bền vững trên MainChain, Sub-Chain có thể ghi lại event xác nhận độc lập với biên nhận HTTP.
 * `GET /api/ledger/chains/{chain_name}/blocks` liệt kê block có phân trang và tùy chọn giải mã CID.
 * `GET /api/ledger/chains/{chain_name}/blocks/{index_or_hash}` lấy thông tin chi tiết một block theo chỉ số hoặc mã băm.
 * `GET /api/ledger/entities/{id}/trace` truy vết entity xuyên suốt hệ thống phân cấp chuỗi.
+
+Xem [quy chuẩn ghi và phục hồi ledger](../workflows/ledger-write-contract.md) về định danh theo phạm vi, HTTP 409 khi retry xung đột và xác nhận bền vững.
 
 ### business: tính năng doanh nghiệp
 
@@ -73,6 +79,8 @@ Các endpoint này dành cho vận hành node và hệ thống:
 * `POST /api/admin/verify-identity` cho phép node ký challenge hex 1–256 ký tự để chứng minh danh tính; mỗi tiến trình API giới hạn 10 lần thử mỗi phút cho mỗi IP client.
 * `GET /api/admin/status` được miễn xác thực API key và trả uptime, số chain, version cùng cờ license được gán cố định.
 * `POST /api/admin/chains/{chain_name}/secure-events` kiểm tra chữ ký canonical đồng bộ rồi ghi journal và đưa event vào hàng đợi. HTTP 200 trả `status="queued"`, ID event từ ordering trong `event_hash` và thời gian phản hồi trong `timestamp`; client đang chờ `committed` cần cập nhật. Response này không xác nhận block đã commit. Ordering và replay journal xác minh lại `signature_content` gốc cùng ràng buộc với các trường được đưa vào block. Khi hàng đợi quá tải, API trả HTTP 503 với `event_id` và `journaled` trong `detail`.
+  Khi orderer xác nhận đã dừng trước khi ghi journal, API giải phóng nonce để client gửi lại cùng yêu cầu đã ký. Nếu journal đã ghi hoặc chưa rõ kết quả, API giữ nonce và trả HTTP 409 khi nonce còn hiệu lực được dùng lại.
+  Nếu lượt giữ nonce đã hết hạn hoặc bị mất, ledger vẫn đối chiếu cùng yêu cầu đã ký về ID event ban đầu trong Sub-Chain đó. Dùng lại cùng người ký và nonce với nội dung đã ký khác trả HTTP 409. Orderer có thể tìm lại ID secure event từ trước khi nâng cấp trong journal còn lưu.
 
 ## WebSocket (truyền dữ liệu thời gian thực)
 

@@ -8,7 +8,7 @@ icon: material/connection
 
 ## Tổng quan
 
-WebSocket API tiếp nhận đăng ký theo dõi chain và channel. Sub-Chain gọi `broadcast_event()` và channel gọi `broadcast_channel_event()`. Mỗi lần phát event của channel, WebSocket kiểm tra chính sách đọc hiện tại của thành viên đã xác thực, kể cả khi Sub-Chain có cùng tên. Ứng dụng nối nguồn block với `broadcast_new_block()` để phát thông báo block. Tác vụ ping asyncio loại bỏ kết nối khi gửi thất bại hoặc vượt thời gian chờ.
+WebSocket API tiếp nhận đăng ký theo dõi chain và channel. Khi nhận event mới, Sub-Chain gọi `broadcast_event()` và channel gọi `broadcast_channel_event()`. Lần gửi trùng dùng lại ID event và không phát thêm thông báo. Mỗi lần phát event của channel, WebSocket kiểm tra chính sách đọc hiện tại của thành viên đã xác thực, kể cả khi Sub-Chain có cùng tên. Ứng dụng nối nguồn block với `broadcast_new_block()` để phát thông báo block. Tác vụ ping asyncio loại bỏ kết nối khi gửi thất bại hoặc vượt thời gian chờ.
 
 `WebSocketManager` là singleton (`ws_manager`) được các route dùng chung trong một tiến trình API. Mỗi worker có sổ đăng ký kết nối riêng.
 
@@ -111,7 +111,7 @@ sequenceDiagram
 | 3. Đăng ký | `ConnectionRegistry.add()` lưu kết nối theo `connection_id`. |
 | 4. Đăng ký chuỗi | `SubscriptionManager.subscribe_to_chain()` liên kết kết nối với chuỗi. |
 | 5. Bộ lọc tùy chọn | Chỉ `broadcast_event_type()` áp dụng subscription theo loại event; `broadcast_event()` gửi tới mọi subscriber của chain. |
-| 6. Broadcast | Luồng gửi event gọi `broadcast_event()` cho Sub-Chain hoặc `broadcast_channel_event()` cho channel. Ứng dụng gọi `broadcast_new_block()` để phát thông báo block. |
+| 6. Broadcast | Khi nhận event mới, API gọi `broadcast_event()` cho Sub-Chain hoặc `broadcast_channel_event()` cho channel. Ứng dụng gọi `broadcast_new_block()` để phát thông báo block. |
 | 7. Vòng lặp ping | Tác vụ asyncio gửi ping JSON mỗi 30 giây; gửi thất bại hoặc hết thời gian chờ gửi 10 giây sẽ ngắt kết nối |
 
 ## Xử lý lỗi

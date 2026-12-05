@@ -54,10 +54,16 @@ These endpoints interact directly with ledger state:
 * `POST /api/ledger/chains/{chain_name}/create` provisions a new sub-chain and requires an authenticated user with `chains:manage`.
 * `GET /api/ledger/chains/{chain_name}/stats` retrieves block, event, and proof counts.
 * `POST /api/ledger/chains/{chain_name}/events` submits an event, offloading oversized payloads to IPFS. Optional `event_id` and `timestamp` let a retry reuse the ordering idempotency key instead of appending a duplicate. A supplied `details_cid` requires a nonempty, 24-character hexadecimal `details_nonce`; omission or null returns HTTP 422. When a signature is supplied, the API verifies it over the canonical request payload, retains `signature_content`, and preserves the signing identity as `sender`; `submitted_by` is the authenticated API-key user. Production rejects unsigned events with HTTP 422. Legacy signatures cover `details.payload` when it is a string; the submission acknowledgement precedes certification.
-* `POST /api/ledger/chains/{chain_name}/submit-proof` submits cryptographic proofs from a sub-chain to the main chain.
+* `GET /api/ledger/chains/{chain_name}/events/status?event_id={event_id}` returns `chain_name`, `event_id`, and `status`. It requires the `chains` API scope and read permission on the Sub-Chain. `pending`, `processing`, and `certified` are intermediate states. `ordered` means a block containing the event is durably stored, and `rejected` means ordering rejected the event. The endpoint returns HTTP 404 for an unknown event when ordering is available, or HTTP 503 when an unresolved status cannot be determined during recovery or maintenance.
+* `GET /api/ledger/channels/{channel_id}/events/status?event_id={event_id}` returns `channel_id`, `event_id`, and `status`. It requires the `chains` API scope and Channel read permission. `pending` identifies an event awaiting its signed block and `ordered` identifies an event in a stored block. Channel submission returns an ID even when the request omits one.
+* `POST /api/ledger/chains/{chain_name}/submit-proof` returns the durable `proof_id`, `proof_hash`, `main_chain_block_index`, and `sub_chain_block_index` where available.
+  It returns HTTP 409 when a conflicting MainChain anchor prevents confirmation of the requested Sub-Chain tip.
+  Once the MainChain proof is durable, a delayed acknowledgement on the Sub-Chain can be retried independently of the HTTP receipt.
 * `GET /api/ledger/chains/{chain_name}/blocks` lists blocks with pagination and optional CID decoding.
 * `GET /api/ledger/chains/{chain_name}/blocks/{index_or_hash}` fetches a single block by index or hash.
 * `GET /api/ledger/entities/{id}/trace` traces an entity across the chain hierarchy.
+
+See the [ledger write and recovery contract](../workflows/ledger-write-contract.md) for scoped identity, HTTP 409 on conflicting retries, and durable acknowledgement.
 
 ### business: enterprise features
 
@@ -73,6 +79,8 @@ These endpoints are for node and system operations:
 * `POST /api/admin/verify-identity` lets a node sign a 1–256 character hex challenge to prove its identity; attempts are limited to 10 per minute per client IP in each API process.
 * `GET /api/admin/status` is exempt from API-key authentication and returns uptime, chain counts, version, and a hardcoded license flag.
 * `POST /api/admin/chains/{chain_name}/secure-events` checks the canonical signature synchronously, then journals and queues the event. HTTP 200 returns `status="queued"`, an ordering event ID in `event_hash`, and the acknowledgement time in `timestamp`; clients expecting `committed` must update. This response does not establish block commitment. Ordering and journal replay reverify the original `signature_content` and its binding to the ordered fields. Queue backpressure returns HTTP 503 with `event_id` and `journaled` in `detail`.
+  If the orderer confirms it stopped before journaling, the API releases the nonce reservation so the client can retry the same signed request. A durable or uncertain write retains the reservation and a repeated nonce returns HTTP 409 while it is active.
+  If the nonce reservation is absent or expired, the ledger still matches the same signed request to its original event ID in that Sub-Chain. Reusing the same sender and nonce with different signed content returns HTTP 409. Retained journals let the orderer recover pre-upgrade secure-event IDs.
 
 ## WebSocket (real-time streaming)
 

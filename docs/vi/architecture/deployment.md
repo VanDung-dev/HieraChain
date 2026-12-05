@@ -10,6 +10,8 @@ icon: material/server-network
 
 Một process API khởi tạo `HierarchyManager` gồm MainChain và các Sub-Chain đã đăng ký. Production dùng PoA với một writer cho mỗi chain. Cấu hình chia sẻ dưới quyền bên phát hành bằng `HRC_FEDERATION_CHANNEL`. [Thiết lập PoF](../consensus/pof.md) · [Phạm vi đồng thuận](../workflows/consensus_mechanisms.md)
 
+Với một ledger production, `docker/docker-compose.single-writer.yml` chạy một API writer cùng PostgreSQL và volume journal bền vững. Định tuyến lưu lượng ledger đến writer này. Hai môi trường stress Compose và Kubernetes bốn node dùng ledger riêng cho từng node.
+
 ## Mạng và cấu hình
 
 | Cấu hình | Mặc định runtime | Mục đích |

@@ -8,7 +8,7 @@ icon: material/connection
 
 ## Overview
 
-The WebSocket API accepts chain and channel subscriptions. Sub-Chain submission calls `broadcast_event()` and channel submission calls `broadcast_channel_event()`. Each channel delivery checks the authenticated member's current read policy, including when a Sub-Chain has the same name. Applications connect a block source to `broadcast_new_block()` for block notifications. An asyncio ping task removes connections when a send fails or times out.
+The WebSocket API accepts chain and channel subscriptions. A new Sub-Chain submission calls `broadcast_event()` and a new channel submission calls `broadcast_channel_event()`. Duplicate submissions reuse the event ID without another notification. Each channel delivery checks the authenticated member's current read policy, including when a Sub-Chain has the same name. Applications connect a block source to `broadcast_new_block()` for block notifications. An asyncio ping task removes connections when a send fails or times out.
 
 `WebSocketManager` is a singleton (`ws_manager`) shared by the routes within one API process. Multiple workers have separate connection registries.
 
@@ -111,7 +111,7 @@ sequenceDiagram
 | 3. Register | `ConnectionRegistry.add()` stores connection by `connection_id` |
 | 4. Subscribe | `SubscriptionManager.subscribe_to_chain()` links connection to chain |
 | 5. Optional filter | Only `broadcast_event_type()` applies the event-type subscription; `broadcast_event()` sends to all subscribers of the chain. |
-| 6. Broadcast | Submission calls `broadcast_event()` for a Sub-Chain or `broadcast_channel_event()` for a channel. Applications call `broadcast_new_block()` for block notifications. |
+| 6. Broadcast | A new submission calls `broadcast_event()` for a Sub-Chain or `broadcast_channel_event()` for a channel. Applications call `broadcast_new_block()` for block notifications. |
 | 7. Ping loop | An asyncio task sends JSON pings every 30s; send failures or a 10s send timeout cause disconnection |
 
 ## Error handling

@@ -101,7 +101,7 @@ File hồi quy opt-in `tests/integration/test_redis_ledger.py` dùng `HRC_REDIS_
 
 ### Tính toàn vẹn và idempotency
 
-`SQLiteAdapter` và `PostgresAdapter` (qua `SQLBase`) xử lý `save_block` có kiểm tra trùng `hash`/`block_hash` và xác thực liên kết `previous_hash` (`consensus/ordering/storage.py:_verify_chain_links`). `SqlStorageBackend` không tồn tại trong code hiện tại.
+`SQLiteAdapter` và `PostgresAdapter` tuần tự hóa thao tác thêm block bằng giao dịch SQL. Sau block đầu tiên, block mới phải khớp index kế tiếp và hash của block cuối. Gửi lại cùng block thành công mà không ghi lại block hoặc event đã lưu. Storage từ chối block xung đột hoặc tạo khoảng trống. Ordering recovery xác thực toàn bộ lịch sử block có chữ ký khi khởi động.
 
 ### Index và truy vấn
 

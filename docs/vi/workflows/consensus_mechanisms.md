@@ -25,6 +25,10 @@ MainChain chọn `HRC_MAINCHAIN_CONSENSUS` và dùng `HRC_CONSENSUS_TYPE` khi ch
 
 `SubChain.add_event()` ghi journal và đưa event vào hàng đợi. Ordering gom event, finalize đồng thuận, ký header và lưu block trước khi đưa vào commit queue. Consumer Sub-Chain xác minh và áp dụng block đã commit mà không ghi lại. Xác nhận gửi event xảy ra trước finality. Ordering Sub-Chain mặc định dùng 50 event và batch timeout 1 giây; thời gian chờ này độc lập với giãn cách block PoA. Khi `block_interval` PoA dương, bước tạo block chờ thêm một khoảng riêng trước khi lấy commit lock, để block tạo ra đáp ứng ngưỡng nửa interval của validator.
 
+Nếu storage chưa xác nhận ghi, watchdog gửi lại đúng block đã ký trước khi replay journal. Block được đưa vào commit queue sau khi storage chấp nhận lần ghi lại. Sau khi dừng, `OrderingService.start()` mở lại storage và các journal rồi xác thực toàn bộ lịch sử đã lưu trước khi nhận event mới. Các adapter SQL từ chối dọn dữ liệu theo tuổi để giữ lịch sử block đã ký và các proof của ledger.
+
+Khi dừng Ordering, bước chờ giãn cách block kết thúc và event đã nhận vẫn nằm trong journal để replay. Khi có storage bền vững, MainChain xác minh block đọc lại từ storage trước khi công bố block hoặc dọn các event đang chờ. Nếu chưa xác nhận được lần ghi, lần thử lại dùng đúng block đã ký.
+
 ## Xác minh block PoF cũ
 
 `get_current_leader(index)` dùng danh sách validator đã sắp xếp và `index % count`. `validate_block()` kiểm tra cấu trúc, giãn cách timestamp, identity leader, chữ ký leader trên payload dựng lại trước finalization, và bước ZK tùy chọn dùng chung. Dù tên là `_verify_block_quorum()`, hàm này kiểm tra một chữ ký leader. `verify_quorum_signatures()` kiểm tra riêng chữ ký của các validator khác nhau với ngưỡng mặc định `floor(2n/3)+1`; đường finalize/validate block thông thường không thu thập hoặc bắt buộc quorum đó. Class này chưa triển khai failover leader tự động.

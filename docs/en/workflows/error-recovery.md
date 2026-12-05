@@ -28,6 +28,15 @@ These are separate component-owned paths. `OrderingRecovery` replays journal ent
 the ordering service can replay journal entries and validate them before they
 re-enter the event pipeline.
 
+The ordering service records completed rejections in a companion journal before
+reporting them as rejected. Recovery reloads those decisions and skips the
+associated events. For new records without a decision, recovery uses the recorded
+admission time and persists a definitive rejection before continuing. Validation
+errors from unavailable dependencies stop recovery. Older rows without an
+admission timestamp retain the legacy replay policy. The watchdog rebuilds its
+pending queue and batch from durable data after a processor failure. Keep both
+journals together in backups and restores.
+
 If an append fails after writing part of a frame, the journal truncates back to
 the frame's original offset and fsyncs that repair before accepting another
 append. If it cannot confirm the repair, it refuses later writes until the

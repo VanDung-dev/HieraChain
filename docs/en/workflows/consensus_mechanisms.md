@@ -25,6 +25,10 @@ MainChain selects `HRC_MAINCHAIN_CONSENSUS`, falling back to `HRC_CONSENSUS_TYPE
 
 `SubChain.add_event()` journals and queues the event. Ordering batches events, finalizes consensus, signs the block header and saves the block before publishing it to the commit queue. The Sub-Chain consumer validates and applies the committed block without rewriting it. A submission acknowledgement is earlier than finality. Default Sub-Chain ordering uses 50 events and a 1-second batch timeout; this wait is independent of PoA block spacing. A positive PoA `block_interval` adds a separate wait before block creation takes the commit lock, so produced blocks satisfy the validator's half-interval threshold.
 
+The watchdog retries the same signed block before replaying the journal if storage did not confirm the write. The block is published once storage accepts an identical retry. After a shutdown, `OrderingService.start()` reopens storage and the journals, then verifies the full persisted chain before accepting new events. SQL ledger adapters reject age-based cleanup to preserve signed block history and its proofs.
+
+Stopping Ordering interrupts the block-spacing wait and leaves the accepted event in the journal for replay. With durable storage attached, MainChain verifies the saved block before publishing it or removing its pending events. A retry after an unconfirmed write uses the same signed block.
+
 ## Legacy PoF block verification
 
 `get_current_leader(index)` uses the sorted validator list and `index % count`. `validate_block()` checks structure, timestamp spacing, leader identity, the leader's signature over the reconstructed pre-finalization payload, and the shared optional ZK check. Despite its name, `_verify_block_quorum()` checks a single leader signature. `verify_quorum_signatures()` separately verifies distinct validator signatures with a default threshold of `floor(2n/3)+1`; ordinary block finalization/validation does not collect or enforce that quorum. No automatic leader failover is implemented by this class.

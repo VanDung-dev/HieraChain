@@ -30,7 +30,7 @@ Các thành phần được tổ chức trong các gói chuyên biệt dưới `
 
 Khởi động đọc header block và event theo thứ tự bằng một truy vấn SQL theo khoảng, vẫn kiểm tra Merkle, hash, chữ ký từ khóa tin cậy, khoảng trống index và liên kết chuỗi. Sub-Chain nhận snapshot bootstrap đã xác thực của ordering một lần thay vì đọc lại toàn chuỗi; các lần đồng bộ sau đọc storage mới. Recovery dựng lại index thực thể, index loại event và counters qua helper index chung của Blockchain, để truy vấn phản ánh sổ cái đã khôi phục.
 
-`validate_cross_chain_consistency()` so sánh hash tip của từng Sub-Chain với proof MainChain mới nhất đã lưu bền vững. Thiếu proof hoặc proof không khớp luôn làm `overall_consistent` thành `false`. Nếu tip đã tiến lên nhưng khoảng gửi proof cấu hình chưa hết, kết quả của chain đó là `consistent: false, pending: true`; `pending` giải thích thời gian chờ theo lịch nhưng không xác nhận tip chưa được neo. Proof MainChain chỉ được tính là điểm neo sau khi signed block vượt qua bước đọc lại từ storage bền vững.
+`validate_cross_chain_consistency()` đối chiếu từng Sub-Chain với proof MainChain mới nhất đã lưu bền vững. `tip_anchored` cho biết hash khớp chính xác với tip. `consistent` cũng tính trường hợp anchor cũ hơn vẫn khớp và các block phía sau chỉ chứa xác nhận proof cùng metadata đồng thuận. Khi event nghiệp vụ còn chờ lịch gửi proof, `consistent` là `false` và `pending` là `true`. MainChain xác nhận anchor bằng cách kiểm tra block đã ký và đọc lại từ storage bền vững.
 
 ### 2.3 Quản lý phân cấp Hierarchy Manager (`hierarchy_manager/base.py`)
 

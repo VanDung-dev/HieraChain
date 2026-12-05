@@ -50,11 +50,15 @@ Consensus integration, 2PC, data-flow and recovery tests use per-case temporary 
 
 CI installs `uv.lock` with `uv sync --frozen --extra dev` and runs test files sequentially. A separate PostgreSQL 16/Redis 7.4 job provisions isolated databases and separate audit-manifest roles, then uses `--fail-on-skip` for its required backend contracts. Local backend tests remain optional when their service URLs are absent; IPFS daemon checks need a separate running daemon.
 
-The required `ty` gate checks the entire `hierachain/` package. The older mypy ignore settings do not apply to it. Run the same check locally:
+The typing gate checks Git-tracked and new Python source files across the repository. It runs `ty`, checks function signatures with Ruff, and detects explicit `Any`, bare generic annotations, type suppressions, untyped name rebindings, and untyped fields assigned in constructors. CI rejects findings outside the recorded legacy baseline.
 
 ```bash
-uv run --frozen --extra dev ty check hierachain/
+uv run --frozen --extra dev python -m scripts.check_types
+uv run --frozen --extra dev python -m scripts.check_types --strict
+uv run --frozen --extra dev python -m scripts.check_types --prune-baseline
 ```
+
+Use the first command to reproduce CI. Strict mode prints all findings. After resolving findings, prune their baseline entries so CI rejects them if they return.
 
 ### Durable Throughput Benchmark in Docker
 

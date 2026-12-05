@@ -88,6 +88,8 @@ curl -X POST "http://localhost:2661/api/ledger/channels/supply_chain/organizatio
 
 Unknown channels return `404`; an absent authenticated user or a user outside the organization's allowed write role returns `403`. API-key authentication must be enabled and the key must have `events` permission. The active `HierarchyManager` must restore the channel and member registry from configured persistent storage, or have them provisioned in memory before the request. Managed channels on SQLite, PostgreSQL or `RedisLedgerAdapter` persist pending events and signed blocks in a separate append-only stream. The ACK confirms acceptance. Finalization occurs when the batch size or timeout is reached, or when explicitly requested. Event writes do not rewrite the full registry. The memory backend is process-local.
 
+Supply an `event_id` to retry a channel submission safely. The same authenticated user and organization can resend the same channel event and receive the original ID. A new ledger entry triggers a WebSocket notification. The channel assigns the stored receipt timestamp. Reusing an ID with different stored content returns `409`.
+
 ## Main Schemas (from `hierachain/api/ledger/schemas.py`)
 
 * `EventRequest`

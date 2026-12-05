@@ -45,7 +45,8 @@ print(settings.AUTH_ENABLED)
 * `HRC_BLOCK_INTERVAL` (default `0.0` seconds) sets additional PoA spacing. A positive interval makes validation require at least half that spacing. Sub-Chain ordering defaults to `block_size=50` and `batch_timeout=1.0` second.
 * Call `HierarchyManager.configure_auto_proof_submission(enabled, interval=60.0)` to control automatic proof submission. It is disabled by default.
 * `HRC_VALIDATOR_IDENTITY`: complete node identity file path (default: `validator_key.json`). It requires node/MSP IDs, signing private/public keys and transport private/public keys; the two-field `hrc key generate` output alone is insufficient. See [Quickstart](../getting-started/quickstart.md).
-* `HRC_BLOCK_TRUSTED_KEYS_FILE`: required JSON file mapping `creator_id` to Ed25519 public-key hex. The local key in `HRC_VALIDATOR_IDENTITY` must match its entry. Missing or mismatched files stop chain/API startup. Every block, including genesis, requires a trusted signature. Existing unsigned chains need migration before startup.
+* `HRC_BLOCK_TRUSTED_KEYS_FILE`: required JSON file mapping `creator_id` to Ed25519 public-key hex. The local block signing key in `HRC_VALIDATOR_IDENTITY` must match its entry. Missing or mismatched files stop chain/API startup. Every block, including genesis, requires a trusted signature. Existing unsigned chains need migration before startup.
+* For routine block signing key rotation, set both `block_signing_key_id` and `block_signing_key` in the identity file. The latter holds the Ed25519 private key in hex. Provision a fresh ID and its public key in the trust file before rotating. Retain the public keys of historical blocks so full startup verification can check them. New blocks use the configured ID as `creator_id` while the node and federation retain their existing identity and signing credentials. Identities without these fields continue to use `node_id` and the existing signing key for blocks.
 
 ### Storage and cache
 
@@ -53,6 +54,8 @@ print(settings.AUTH_ENABLED)
 * In production, when the selected backend is PostgreSQL, set `DATABASE_URL` or `HRC_DATABASE_URL` explicitly. API startup rejects the built-in local fallback URL; it does not test database connectivity.
 * `DATABASE_URL` takes precedence when nonblank. An empty or whitespace-only value falls back to `HRC_DATABASE_URL`.
 * If PostgreSQL is unavailable, chain storage initialization fails. Set `HRC_STORAGE_BACKEND=sqlite` to select SQLite explicitly.
+  Without a database URL, this uses `hierachain.db` for MainChain storage and `data/<chain>/hierachain.db` for each managed Sub-Chain orderer. An explicitly configured SQL backend and database URL must agree.
+* With `HRC_STORAGE_BACKEND=memory`, the hierarchy uses an in-memory registry and each orderer uses a private in-memory SQLite database for blocks. Local ordering journals still use files. Use a durable ledger backend for recovery across process restarts.
 * Cache instances: `AdvancedCache(max_size=10000, eviction_policy="lru")` accepts per-instance settings; `set(key, value, ttl=...)` sets entry TTL. `KeyManager` uses its own key/permission caches and `cache_ttl` (default: `300` seconds). Ordering's `block_cache_size` remains a service configuration key (default: `100`), not a `Settings` attribute.
 * Removed unused configuration: `ADVANCED_CACHING_ENABLED`, `BLOCK_CACHE_SIZE`, `EVENT_CACHE_SIZE`, `ENTITY_CACHE_SIZE`, `BLOCK_CACHE_POLICY`, `EVENT_CACHE_POLICY`, `ENTITY_CACHE_POLICY`, `ENTITY_TTL`, and `hierachain.core.cache.DEFAULT_CACHE_CONFIG`. These names never controlled runtime caches; remove direct imports/accesses and configure the cache instance or service that actually uses them.
 * DB: `DATABASE_URL` (development fallback: `postgresql://localhost:5432/hierachain`, with no embedded credentials; do not rely on this fallback in production)
@@ -77,6 +80,7 @@ print(settings.AUTH_ENABLED)
 * `HRC_API_KEY_REVOCATIONS_DB` (default: `data/api_key_revocations.sqlite3`): durable local API key revocations and brute-force lockouts for the production API. All workers on one host must use the same persistent, writable file.
 * `HRC_AUTH_STATE_REDIS_URL` (optional): when set, API key revocations, brute-force lockouts, secure-event nonce replay guards and the verify-identity rate limit use the same Redis instance across hosts. Configure Redis persistence if this state must survive a Redis restart. Backend errors reject the request rather than using local state.
 * `HRC_API_STATE_DB` (optional, default: empty): when set and `HRC_AUTH_STATE_REDIS_URL` is empty, secure-event nonce replay guards and the verify-identity rate limit use this shared SQLite file. This is the multi-worker option for one host; leave empty to use the process-local memory fallback.
+  The single-writer Compose profile sets this to `/app/data/api-state.sqlite3` on the writer volume.
 * `HRC_API_KEY_LOCATION` (`header`), `HRC_API_KEY_NAME` (`X-API-Key`)
 * `HRC_PRIVATE_COLLECTION_KEY`: a 32-byte hex wrapping key required for persistent private collections. Keep it outside the ledger database and share it with processes that open the same registry. On opening a legacy registry, HieraChain generates fresh collection keys and re-encrypts existing entries before saving the migrated registry. Backups made before migration can still contain the previous keys.
 * `HRC_MASTER_KEY_SOURCE=env` remains accepted for compatibility with the existing environment-secret behavior. Other `HRC_MASTER_KEY_SOURCE` values and any nonempty `HRC_MASTER_KEY_FILE` stop configuration loading with an error because no alternate master-key provider is implemented. This does not change the separate `FileVaultProvider` API.
@@ -134,6 +138,8 @@ Mock is for development only. When `HRC_ENV=production`, constructing `ZKProver`
 * `HRC_CROSS_LEVEL_SYNC` (default: `true`)
 * `HRC_CROSS_LEVEL_BATCH` (default: `100`)
 * `HRC_CROSS_LEVEL_TIMEOUT` (default: `30.0` seconds)
+* `HRC_AUTO_PROOF_SUBMISSION` (runtime default `false`) lets managed Sub-Chains submit due proofs to MainChain during idle periods. The single-writer Compose profile enables it by default.
+* `HRC_PROOF_SUBMISSION_INTERVAL` (default `60` seconds) sets the minimum interval between automatic proof submissions. Use a positive integer. A block containing only the previous anchor's acknowledgement and consensus metadata does not trigger another anchor.
 * `HRC_2PC_TTL_SECONDS` (default: `86400`): retention for resolved cross-chain transactions in coordinator memory. Unresolved or actively claimed transactions are never pruned; `0` disables pruning.
 
 ### Integration
