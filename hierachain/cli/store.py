@@ -11,6 +11,7 @@ import click
 from click.core import ParameterSource
 
 from hierachain.config.settings import get_settings, settings
+from hierachain.config.storage import storage_backend_from_url
 from hierachain.serialization import loads_json
 
 logger = logging.getLogger(__name__)
@@ -42,16 +43,6 @@ def _parse_node_yaml(text: str) -> dict[str, Any]:
             value = raw_value.split(" #", maxsplit=1)[0].strip()
         values[key] = value
     return values
-
-
-def _storage_backend_for_database_url(database_url: str) -> str | None:
-    """Infer supported SQL backends from a configured database URL."""
-    scheme = database_url.partition(":")[0].lower()
-    if scheme in {"sqlite", "sqlite3"}:
-        return "sqlite"
-    if scheme in {"postgres", "postgresql", "postgresql+psycopg"}:
-        return "postgres"
-    return None
 
 
 def load_node_config(ctx: click.Context, filepath: str) -> None:
@@ -107,7 +98,7 @@ def load_node_config(ctx: click.Context, filepath: str) -> None:
         # settings class for the duration of this CLI invocation as well.
         setattr(settings_class, "DATABASE_URL", database_url)
 
-        inferred_backend = _storage_backend_for_database_url(database_url)
+        inferred_backend = storage_backend_from_url(database_url)
         if inferred_backend and not os.getenv("HRC_STORAGE_BACKEND", "").strip():
             changed_environment["HRC_STORAGE_BACKEND"] = os.environ.get("HRC_STORAGE_BACKEND")
             os.environ["HRC_STORAGE_BACKEND"] = inferred_backend

@@ -32,6 +32,7 @@ def start_node(host: str, port: int, reload: bool) -> None:
         host=host,
         port=port,
         reload=reload,
+        workers=1,
         log_level="info",
         log_config=LOGGING_CONFIG
     )
