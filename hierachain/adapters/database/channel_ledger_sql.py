@@ -1,12 +1,19 @@
 """Append-only channel records shared by SQLite and PostgreSQL adapters."""
 
+from collections.abc import Mapping
 from contextlib import AbstractContextManager
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Protocol, cast
 
+from hierachain.adapters.database.contract import ChannelLedgerSuffix
+from hierachain.adapters.database.sql_types import SQLConnection
 from hierachain.serialization import dumps_json, loads_json
 
 
-def create_channel_ledger_tables(cursor: Any) -> None:
+class SchemaCursor(Protocol):
+    def execute(self, query: str, /) -> object: ...
+
+
+def create_channel_ledger_tables(cursor: SchemaCursor) -> None:
     cursor.execute(
         "CREATE TABLE IF NOT EXISTS channel_ledger_heads "
         "(channel_id TEXT PRIMARY KEY, revision BIGINT NOT NULL)"
@@ -27,10 +34,10 @@ class ChannelLedgerSQLStorage:
     _ledger_begin = "BEGIN IMMEDIATE"
 
     if TYPE_CHECKING:
-        def _get_connection(self) -> AbstractContextManager[Any]:
+        def _get_connection(self) -> AbstractContextManager[SQLConnection]:
             ...
 
-    def _initialize_channel_ledgers(self, conn: Any, snapshots: dict[str, Any]) -> None:
+    def _initialize_channel_ledgers(self, conn: SQLConnection, snapshots: Mapping[str, object]) -> None:
         """Called in the same transaction as registry creation or legacy migration."""
         p = self._ledger_placeholder
         cursor = conn.cursor()
@@ -45,7 +52,7 @@ class ChannelLedgerSQLStorage:
             )
 
     def append_channel_record(
-        self, channel_id: str, record: dict[str, Any], *,
+        self, channel_id: str, record: Mapping[str, object], *,
         expected_sequence: int, expected_registry_revision: str | None,
     ) -> bool:
         """Reject stale access/ledger state and commit exactly one new record."""
@@ -63,11 +70,12 @@ class ChannelLedgerSQLStorage:
             row = cursor.fetchone()
             raw = row["value"] if row is not None else None
             state = loads_json(raw) if isinstance(raw, (str, bytes, bytearray)) else raw
+            channels = state.get("channels") if isinstance(state, dict) else None
             if (
                 expected_registry_revision is None or not isinstance(state, dict)
                 or state.get("_revision") != expected_registry_revision
                 or state.get("_channel_ledger_version") != 1
-                or channel_id not in state.get("channels", {})
+                or not isinstance(channels, dict) or channel_id not in channels
             ):
                 conn.rollback()
                 return False
@@ -86,7 +94,7 @@ class ChannelLedgerSQLStorage:
             conn.commit()
             return True
 
-    def load_channel_records(self, channel_id: str, *, after_sequence: int = 0) -> dict[str, Any]:
+    def load_channel_records(self, channel_id: str, *, after_sequence: int = 0) -> ChannelLedgerSuffix:
         """Read only the durable suffix up to a captured head; missing rows fail closed."""
         p = self._ledger_placeholder
         with self._get_connection() as conn:
@@ -95,9 +103,11 @@ class ChannelLedgerSQLStorage:
                 f"SELECT revision FROM channel_ledger_heads WHERE channel_id={p}", (channel_id,),
             )
             head = cursor.fetchone()
-            if head is None or head["revision"] < max(1, after_sequence):
+            if head is None:
                 raise RuntimeError("Persisted channel ledger is missing or truncated")
-            revision = head["revision"]
+            revision = cast(int, head["revision"])
+            if revision < max(1, after_sequence):
+                raise RuntimeError("Persisted channel ledger is missing or truncated")
             cursor.execute(
                 f"SELECT sequence, payload FROM channel_ledger_records "
                 f"WHERE channel_id={p} AND sequence>{p} AND sequence<={p} ORDER BY sequence",
@@ -108,4 +118,4 @@ class ChannelLedgerSQLStorage:
             row["sequence"] != after_sequence + index + 1 for index, row in enumerate(rows)
         ):
             raise RuntimeError("Persisted channel ledger has missing records")
-        return {"revision": revision, "records": [loads_json(row["payload"]) for row in rows]}
+        return {"revision": revision, "records": [loads_json(cast(str, row["payload"])) for row in rows]}

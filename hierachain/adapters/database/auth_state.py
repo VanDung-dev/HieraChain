@@ -21,7 +21,7 @@ class SQLiteRevocationStore:
     def __init__(self, path: str) -> None:
         db_path = Path(path)
         db_path.parent.mkdir(parents=True, exist_ok=True)
-        self.path = str(db_path)
+        self.path: str = str(db_path)
         with closing(sqlite3.connect(self.path, timeout=5)) as connection:
             with connection:
                 connection.execute("CREATE TABLE IF NOT EXISTS revoked_keys (key_digest TEXT PRIMARY KEY)")
@@ -50,7 +50,7 @@ class SQLiteLockoutStore:
     def __init__(self, path: str) -> None:
         db_path = Path(path)
         db_path.parent.mkdir(parents=True, exist_ok=True)
-        self.path = str(db_path)
+        self.path: str = str(db_path)
         with closing(sqlite3.connect(self.path, timeout=5)) as connection:
             with connection:
                 connection.execute(
@@ -147,7 +147,7 @@ class SQLiteApiStateStore:
     def __init__(self, path: str) -> None:
         db_path = Path(path)
         db_path.parent.mkdir(parents=True, exist_ok=True)
-        self.path = str(db_path)
+        self.path: str = str(db_path)
         with closing(sqlite3.connect(self.path, timeout=5)) as connection:
             with connection:
                 connection.execute("BEGIN IMMEDIATE")
@@ -204,8 +204,8 @@ class SQLiteApiStateStore:
                     (bucket,),
                 ).fetchone()
                 if row is None or now - float(row[0]) >= window:
-                    window_start = now
-                    count = 1
+                    window_start: float = now
+                    count: int = 1
                 elif int(row[1]) >= limit:
                     return False
                 else:
@@ -224,7 +224,7 @@ class RedisApiStateStore:
     def __init__(self, url: str) -> None:
         import redis
 
-        self.client = redis.from_url(
+        self.client: redis.Redis = redis.from_url(
             url, decode_responses=True, socket_connect_timeout=2, socket_timeout=2
         )
 
@@ -277,7 +277,7 @@ class RedisRevocationStore:
     def __init__(self, url: str) -> None:
         import redis
 
-        self.client = redis.from_url(url, socket_connect_timeout=2, socket_timeout=2)
+        self.client: redis.Redis = redis.from_url(url, socket_connect_timeout=2, socket_timeout=2)
 
     def _key(self, api_key: str) -> str:
         return f"hrc:api_key:revoked:{_key_digest(api_key)}"
@@ -295,7 +295,7 @@ class RedisLockoutStore:
     def __init__(self, url: str) -> None:
         import redis
 
-        self.client = redis.from_url(url, decode_responses=True, socket_connect_timeout=2, socket_timeout=2)
+        self.client: redis.Redis = redis.from_url(url, decode_responses=True, socket_connect_timeout=2, socket_timeout=2)
 
     @staticmethod
     def _key(ip: str) -> str:

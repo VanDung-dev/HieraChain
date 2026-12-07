@@ -14,7 +14,7 @@ class RedisRateLimiter:
     def __init__(self, requests_per_minute: int, host: str, port: int, db: int) -> None:
         import redis
 
-        self._redis = redis.Redis(
+        self._redis: redis.Redis = redis.Redis(
             host=host, port=port, db=db,
             socket_connect_timeout=2, socket_timeout=2, decode_responses=True,
         )

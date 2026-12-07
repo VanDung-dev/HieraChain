@@ -5,12 +5,10 @@ This module contains all DDL statements for creating tables and composite indexe
 used by the PostgreSQL adapter in production and containerized environments.
 """
 
-from typing import Any
-
-from hierachain.adapters.database.channel_ledger_sql import create_channel_ledger_tables
+from hierachain.adapters.database.channel_ledger_sql import SchemaCursor, create_channel_ledger_tables
 
 
-def create_chains_table(cursor: Any) -> None:
+def create_chains_table(cursor: SchemaCursor) -> None:
     """Create chains table."""
     cursor.execute(
         """
@@ -26,7 +24,7 @@ def create_chains_table(cursor: Any) -> None:
     )
 
 
-def create_blocks_table(cursor: Any) -> None:
+def create_blocks_table(cursor: SchemaCursor) -> None:
     """Create blocks table."""
     cursor.execute(
         """
@@ -48,7 +46,7 @@ def create_blocks_table(cursor: Any) -> None:
     )
 
 
-def create_events_table(cursor: Any) -> None:
+def create_events_table(cursor: SchemaCursor) -> None:
     """Create events table."""
     cursor.execute(
         """
@@ -70,7 +68,7 @@ def create_events_table(cursor: Any) -> None:
     )
 
 
-def create_proofs_table(cursor: Any) -> None:
+def create_proofs_table(cursor: SchemaCursor) -> None:
     """Create proofs table."""
     cursor.execute(
         """
@@ -90,7 +88,7 @@ def create_proofs_table(cursor: Any) -> None:
     )
 
 
-def create_chain_state_table(cursor: Any) -> None:
+def create_chain_state_table(cursor: SchemaCursor) -> None:
     """Create chain_state key-value table for quick state lookups."""
     cursor.execute(
         """
@@ -104,7 +102,7 @@ def create_chain_state_table(cursor: Any) -> None:
     )
 
 
-def create_indexes(cursor: Any) -> None:
+def create_indexes(cursor: SchemaCursor) -> None:
     """Create optimized composite and single database indexes."""
     index_statements = [
         "CREATE INDEX IF NOT EXISTS idx_events_chain_time ON events (chain_name, timestamp DESC)",
@@ -121,7 +119,7 @@ def create_indexes(cursor: Any) -> None:
         cursor.execute(stmt)
 
 
-def init_database_schema(cursor: Any) -> None:
+def init_database_schema(cursor: SchemaCursor) -> None:
     """Create all PostgreSQL database tables and indexes."""
     create_chains_table(cursor)
     create_blocks_table(cursor)

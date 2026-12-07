@@ -1,24 +1,47 @@
 """Append-only signed block storage on a durable, single-primary Redis instance."""
 
 import hashlib
-from typing import Any
+from collections.abc import Mapping
+from typing import TypedDict, cast
 
 import redis
 
+from hierachain.adapters.database.contract import ChainStatistics
 from hierachain.adapters.database.redis_adapter import (
     RedisStorageAdapter,
     RedisStorageError,
     _k,
 )
 from hierachain.core.blockchain import Blockchain
-from hierachain.serialization import dumps_json, loads_json
+from hierachain.serialization import JSONObject, dumps_json, loads_json, require_json_string
+
+
+class _RedisBlock(TypedDict):
+    index: int
+    chain_name: str
+    events: list[JSONObject]
+    timestamp: float
+    previous_hash: str
+    nonce: int
+    hash: str
+    merkle_root: str
+    creator_id: str
+    signature: str
+
+
+class _RedisChain(TypedDict):
+    name: str
+    chain_type: str
+    domain_type: str | None
+    chain: list[_RedisBlock]
+    pending_events: list[JSONObject]
 
 
 class RedisLedgerAdapter(RedisStorageAdapter):
     """Keep ledger records separate from disposable Redis indexes."""
 
-    def __init__(self, **kwargs: Any) -> None:
-        super().__init__(**kwargs)
+    def __init__(self, *, host: str | None = None, port: int | None = None, db: int | None = None) -> None:
+        super().__init__(host=host, port=port, db=db)
         try:
             self.require_durable_storage()
         except Exception:
@@ -49,12 +72,12 @@ class RedisLedgerAdapter(RedisStorageAdapter):
         return _k("ledger", "blocks", hashlib.sha256(chain_name.encode("utf-8")).hexdigest())
 
     @staticmethod
-    def _decode_block(raw: str) -> dict[str, Any]:
+    def _decode_block(raw: str) -> _RedisBlock:
         try:
             block = loads_json(raw)
             if not isinstance(block, dict) or not isinstance(block.get("events"), list):
                 raise ValueError("Missing block or events")
-            return block
+            return cast(_RedisBlock, block)
         except (ValueError, TypeError) as exc:
             raise RedisStorageError("Invalid persisted Redis ledger block") from exc
 
@@ -62,8 +85,8 @@ class RedisLedgerAdapter(RedisStorageAdapter):
         self.require_durable_storage()
         return super().store_chain(chain)
 
-    def list_chains(self) -> list[dict[str, Any]]:
-        chains = []
+    def list_chains(self) -> list[dict[str, object]]:
+        chains: list[dict[str, object]] = []
         for key in self.client.scan_iter(match=_k("chain", "*")):
             key_type = self.client.type(key)
             if key_type != "hash":
@@ -74,9 +97,9 @@ class RedisLedgerAdapter(RedisStorageAdapter):
                     "name": data["name"], "chain_type": data["chain_type"],
                     "domain_type": data.get("domain_type"),
                 })
-        return sorted(chains, key=lambda chain: chain["name"])
+        return sorted(chains, key=lambda chain: require_json_string(chain["name"]))
 
-    def load_chain(self, chain_name: str) -> dict[str, Any] | None:
+    def load_chain(self, chain_name: str) -> _RedisChain | None:
         data = self.client.hgetall(_k("chain", chain_name))
         if not data:
             return None
@@ -94,7 +117,7 @@ class RedisLedgerAdapter(RedisStorageAdapter):
             names.append(self._decode_block(raw)["chain_name"])
         return sorted(names)
 
-    def save_block(self, block_data: dict[str, Any]) -> bool:
+    def save_block(self, block_data: Mapping[str, object]) -> bool:
         """Append one full record atomically; retry only an identical position."""
         data = dict(block_data)
         metadata = data.get("metadata", {})
@@ -128,15 +151,19 @@ class RedisLedgerAdapter(RedisStorageAdapter):
                     return pipe.lindex(key, index) == encoded
                 if index != length:
                     return False
-                if length and self._decode_block(pipe.lindex(key, -1))["hash"] != data["previous_hash"]:
-                    return False
+                if length:
+                    previous = pipe.lindex(key, -1)
+                    if previous is None:
+                        raise RedisStorageError("Redis ledger is missing its previous block")
+                    if self._decode_block(previous)["hash"] != data["previous_hash"]:
+                        return False
                 pipe.multi()
                 pipe.rpush(key, encoded)
                 return pipe.execute()[0] == index + 1
         except redis.WatchError:
             return False
 
-    def get_blocks_from_index(self, start_index: int, chain_name: str | None = None) -> list[dict[str, Any]]:
+    def get_blocks_from_index(self, start_index: int, chain_name: str | None = None) -> list[_RedisBlock]:
         names = [chain_name] if chain_name is not None else self.list_block_chain_names()
         blocks = []
         for name in names:
@@ -153,7 +180,7 @@ class RedisLedgerAdapter(RedisStorageAdapter):
                 blocks.append(block)
         return blocks
 
-    def get_block_by_index(self, index: int, chain_name: str | None = None) -> dict[str, Any] | None:
+    def get_block_by_index(self, index: int, chain_name: str | None = None) -> _RedisBlock | None:
         if index < 0:
             return None
         names = [chain_name] if chain_name is not None else self.list_block_chain_names()
@@ -166,27 +193,27 @@ class RedisLedgerAdapter(RedisStorageAdapter):
                 return block
         return None
 
-    def get_latest_block(self, chain_name: str | None = None) -> dict[str, Any] | None:
+    def get_latest_block(self, chain_name: str | None = None) -> _RedisBlock | None:
         names = [chain_name] if chain_name is not None else self.list_block_chain_names()
         tips = [self.get_block_by_index(self.client.llen(self._blocks_key(name)) - 1, name) for name in names]
         valid_tips = [tip for tip in tips if tip is not None]
         return max(valid_tips, key=lambda tip: tip["index"]) if valid_tips else None
 
-    def get_entity_events(self, entity_id: str, chain_name: str | None = None) -> list[dict[str, Any]]:
+    def get_entity_events(self, entity_id: str, chain_name: str | None = None) -> list[JSONObject]:
         return self._query_events("entity_id", entity_id, chain_name)
 
-    def get_events_by_type(self, event_type: str, chain_name: str | None = None) -> list[dict[str, Any]]:
+    def get_events_by_type(self, event_type: str, chain_name: str | None = None) -> list[JSONObject]:
         return self._query_events("event", event_type, chain_name)
 
-    def _query_events(self, field: str, value: str, chain_name: str | None) -> list[dict[str, Any]]:
+    def _query_events(self, field: str, value: str, chain_name: str | None) -> list[JSONObject]:
         # shortcut: Scan canonical blocks; add atomic derived indexes when history query volume grows.
         events = [
             event for block in self.get_blocks_from_index(0, chain_name)
             for event in block["events"] if event.get(field) == value
         ]
-        return sorted(events, key=lambda event: event.get("timestamp", 0))
+        return sorted(events, key=self._event_mgr._event_timestamp)
 
-    def get_event_by_id(self, event_id: str, *, chain_name: str | None = None) -> dict[str, Any] | None:
+    def get_event_by_id(self, event_id: str, *, chain_name: str | None = None) -> dict[str, object] | None:
         for block in self.get_blocks_from_index(0, chain_name=chain_name):
             for event in block["events"]:
                 if event.get("event_id") == event_id:
@@ -196,14 +223,14 @@ class RedisLedgerAdapter(RedisStorageAdapter):
                     }
         return None
 
-    def get_chain_statistics(self, chain_name: str) -> dict[str, Any]:
+    def get_chain_statistics(self, chain_name: str) -> ChainStatistics:
         saved = self.load_chain(chain_name)
         if saved is None:
             return {}
         events = [event for block in saved["chain"] for event in block["events"]]
         event_types: dict[str, int] = {}
         for event in events:
-            kind = event.get("event", "unknown")
+            kind = require_json_string(event.get("event", "unknown"))
             event_types[kind] = event_types.get(kind, 0) + 1
         return {
             "chain_name": chain_name, "chain_type": saved["chain_type"], "domain_type": saved["domain_type"],
@@ -212,17 +239,35 @@ class RedisLedgerAdapter(RedisStorageAdapter):
             "event_types": event_types,
         }
 
-    def save_hierarchy_registry(self, state: dict[str, Any], **kwargs: Any) -> bool:
+    def save_hierarchy_registry(
+        self, state: Mapping[str, object], *, expected_revision: str | None = None,
+        channel_ledgers: Mapping[str, object] | None = None,
+    ) -> bool:
         self.require_durable_storage()
-        return super().save_hierarchy_registry(state, **kwargs)
+        return super().save_hierarchy_registry(
+            state, expected_revision=expected_revision, channel_ledgers=channel_ledgers
+        )
 
-    def append_channel_record(self, channel_id: str, record: dict[str, Any], **kwargs: Any) -> bool:
+    def append_channel_record(
+        self, channel_id: str, record: Mapping[str, object], *,
+        expected_sequence: int, expected_registry_revision: str | None,
+    ) -> bool:
         self.require_durable_storage()
-        return super().append_channel_record(channel_id, record, **kwargs)
+        return super().append_channel_record(
+            channel_id, record,
+            expected_sequence=expected_sequence, expected_registry_revision=expected_registry_revision,
+        )
 
-    def store_proof(self, *args: Any, **kwargs: Any) -> bool:
+    def store_proof(
+        self,
+        main_chain_name: str,
+        sub_chain_name: str,
+        proof_hash: str,
+        block_index: int,
+        metadata: Mapping[str, object],
+    ) -> bool:
         self.require_durable_storage()
-        return super().store_proof(*args, **kwargs)
+        return super().store_proof(main_chain_name, sub_chain_name, proof_hash, block_index, metadata)
 
     def cleanup_old_data(self, days_to_keep: int = 30) -> bool:
         raise RedisStorageError("Redis ledger history cannot be pruned by cache cleanup")

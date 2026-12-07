@@ -10,13 +10,21 @@ import json
 import logging
 import time
 import uuid
-from typing import Any
+from collections.abc import Mapping, Sequence
+from typing import cast
 
 import redis as redis_mod
 
+from hierachain.adapters.database.contract import ChainStatistics, ChannelLedgerSuffix
+from hierachain.adapters.database.redis_types import (
+    RedisClientProvider,
+    RedisEventCommands,
+    RedisProofCommands,
+    RedisTextClient,
+)
 from hierachain.config.settings import settings
 from hierachain.core.blockchain import Blockchain
-from hierachain.serialization import dumps_json, loads_json
+from hierachain.serialization import JSONObject, dumps_json, loads_json, require_json_object, require_json_string
 
 logger = logging.getLogger(__name__)
 
@@ -39,11 +47,11 @@ def _now() -> float:
 class RedisChainManager:
     """Manages blockchain structure and blocks operations."""
 
-    def __init__(self, client_provider: Any) -> None:
-        self._provider = client_provider
+    def __init__(self, client_provider: RedisClientProvider[RedisTextClient]) -> None:
+        self._provider: RedisClientProvider[RedisTextClient] = client_provider
 
     @property
-    def client(self) -> Any:
+    def client(self) -> RedisTextClient:
         return self._provider.client
 
     def store_chain(self, chain: Blockchain) -> bool:
@@ -65,9 +73,9 @@ class RedisChainManager:
             logger.error("Redis store_chain failed: %s", e)
             return False
 
-    def list_chains(self) -> list[dict[str, Any]]:
+    def list_chains(self) -> list[dict[str, object]]:
         """List persisted sub-chain metadata, propagating Redis failures."""
-        chains = []
+        chains: list[dict[str, object]] = []
         for key in self.client.scan_iter(match=_k("chain", "*")):
             suffix = key.removeprefix(_k("chain", ""))
             if ":" in suffix:
@@ -79,9 +87,9 @@ class RedisChainManager:
                     "chain_type": data["chain_type"],
                     "domain_type": data.get("domain_type"),
                 })
-        return sorted(chains, key=lambda chain: chain["name"])
+        return sorted(chains, key=lambda chain: require_json_string(chain["name"]))
 
-    def load_chain(self, chain_name: str) -> dict[str, Any] | None:
+    def load_chain(self, chain_name: str) -> Mapping[str, object] | None:
         try:
             data = self.client.hgetall(_k("chain", chain_name))
             if not data:
@@ -98,37 +106,47 @@ class RedisChainManager:
             logger.error("Redis load_chain failed: %s", e)
             return None
 
-    def load_blocks(self, chain_name: str) -> list[dict[str, Any]]:
+    def load_blocks(self, chain_name: str) -> list[JSONObject]:
         block_hashes = self.client.lrange(_k("chain", chain_name, "blocks"), 0, -1)
         blocks = []
         for bh in block_hashes:
             raw = self.client.get(_k("block", bh))
             if raw:
-                block_dict = loads_json(raw)
+                block_dict = require_json_object(loads_json(raw))
                 events = self._load_block_events(bh)
-                block_dict["events"] = events
+                block_dict["events"] = list(events)
                 blocks.append(block_dict)
         return blocks
 
-    def _load_block_events(self, block_hash: str) -> list[dict[str, Any]]:
+    def _load_block_events(self, block_hash: str) -> list[JSONObject]:
         raw = self.client.get(_k("block", block_hash, "events"))
         if raw:
-            return loads_json(raw)
+            decoded = loads_json(raw)
+            if not isinstance(decoded, list):
+                raise TypeError("Stored Redis block events must be a JSON array")
+            return [require_json_object(event) for event in decoded]
         return []
 
 
 class RedisEventManager:
     """Manages events querying and filtering."""
 
-    def __init__(self, client_provider: Any) -> None:
-        self._provider = client_provider
+    def __init__(self, client_provider: RedisClientProvider[RedisEventCommands]) -> None:
+        self._provider: RedisClientProvider[RedisEventCommands] = client_provider
 
     @property
-    def client(self) -> Any:
+    def client(self) -> RedisEventCommands:
         return self._provider.client
 
     @staticmethod
-    def _parse_and_filter_event(raw: Any, chain_name: str | None) -> dict[str, Any] | None:
+    def _event_timestamp(event: JSONObject) -> int | float:
+        timestamp = event.get("timestamp", 0)
+        if not isinstance(timestamp, (int, float)):
+            raise RedisStorageError("Stored Redis event timestamp must be numeric")
+        return timestamp
+
+    @staticmethod
+    def _parse_and_filter_event(raw: str | bytes | bytearray, chain_name: str | None) -> JSONObject | None:
         try:
             ev = loads_json(raw)
         except (json.JSONDecodeError, TypeError) as exc:
@@ -139,7 +157,7 @@ class RedisEventManager:
             return None
         return ev
 
-    def get_events_by_pattern(self, pattern: str, chain_name: str | None = None) -> list[dict[str, Any]]:
+    def get_events_by_pattern(self, pattern: str, chain_name: str | None = None) -> list[JSONObject]:
         try:
             keys = self.client.keys(pattern)
             if not keys:
@@ -153,7 +171,7 @@ class RedisEventManager:
                 ev = self._parse_and_filter_event(raw, chain_name)
                 if ev is not None:
                     results.append(ev)
-            results.sort(key=lambda event: event.get("timestamp", 0))
+            results.sort(key=self._event_timestamp)
             return results
         except RedisStorageError:
             raise
@@ -162,13 +180,13 @@ class RedisEventManager:
 
     def get_entity_events(
         self, entity_id: str, chain_name: str | None = None,
-    ) -> list[dict[str, Any]]:
+    ) -> list[JSONObject]:
         pattern = _k("event", "entity", entity_id) + ":*"
         return self.get_events_by_pattern(pattern, chain_name)
 
     def get_events_by_type(
         self, event_type: str, chain_name: str | None = None,
-    ) -> list[dict[str, Any]]:
+    ) -> list[JSONObject]:
         pattern = _k("event", "type", event_type) + ":*"
         return self.get_events_by_pattern(pattern, chain_name)
 
@@ -176,11 +194,11 @@ class RedisEventManager:
 class RedisProofManager:
     """Manages saving and reading proof history."""
 
-    def __init__(self, client_provider: Any) -> None:
-        self._provider = client_provider
+    def __init__(self, client_provider: RedisClientProvider[RedisProofCommands]) -> None:
+        self._provider: RedisClientProvider[RedisProofCommands] = client_provider
 
     @property
-    def client(self) -> Any:
+    def client(self) -> RedisProofCommands:
         return self._provider.client
 
     def store_proof(
@@ -189,7 +207,7 @@ class RedisProofManager:
         sub_chain_name: str,
         proof_hash: str,
         block_index: int,
-        metadata: dict[str, Any],
+        metadata: Mapping[str, object],
     ) -> bool:
         try:
             data = {
@@ -211,28 +229,38 @@ class RedisProofManager:
             logger.error("Redis store_proof failed: %s", e)
             return False
 
-    def get_proof_history(self, sub_chain_name: str) -> list[dict[str, Any]]:
+    def get_proof_history(self, sub_chain_name: str) -> list[dict[str, object]]:
         try:
             proof_keys = self.client.lrange(_k("proofs", sub_chain_name), 0, -1)
-            proofs = []
+            proofs: list[dict[str, object]] = []
             for pk in proof_keys:
                 if isinstance(pk, bytes):
-                    pk_text = pk.decode("utf-8")
+                    pk_text: str = pk.decode("utf-8")
                 else:
                     pk_text = pk
+                data: Mapping[str, object]
                 if isinstance(pk_text, str) and pk_text.startswith("{"):
-                    data = loads_json(pk_text)
+                    data = require_json_object(loads_json(pk_text))
                 else:
                     # Read proof references written by older adapter versions.
                     data = self.client.hgetall(pk)
                 if data:
+                    block_index = data.get("block_index", 0)
+                    submitted_at = data.get("submitted_at", 0)
+                    metadata = data.get("metadata", "{}")
+                    if not isinstance(block_index, (str, bytes, bytearray, int, float)) or not isinstance(
+                        submitted_at, (str, bytes, bytearray, int, float)
+                    ):
+                        raise TypeError("Stored Redis proof index and timestamp must be numeric")
+                    if not isinstance(metadata, (str, bytes, bytearray)):
+                        raise TypeError("Stored Redis proof metadata must be encoded JSON")
                     proofs.append({
                         "main_chain_name": data.get("main_chain_name"),
                         "sub_chain_name": data.get("sub_chain_name"),
                         "proof_hash": data.get("proof_hash"),
-                        "block_index": int(data.get("block_index", 0)),
-                        "metadata": loads_json(data.get("metadata", "{}")),
-                        "submitted_at": float(data.get("submitted_at", 0)),
+                        "block_index": int(block_index),
+                        "metadata": loads_json(metadata),
+                        "submitted_at": float(submitted_at),
                     })
             return proofs
         except Exception as e:
@@ -243,33 +271,38 @@ class RedisProofManager:
 class RedisStatsManager:
     """Manages statistics aggregation and old data cleanup."""
 
-    def __init__(self, client_provider: Any) -> None:
-        self._provider = client_provider
+    def __init__(self, client_provider: RedisClientProvider[RedisTextClient]) -> None:
+        self._provider: RedisClientProvider[RedisTextClient] = client_provider
 
     @property
-    def client(self) -> Any:
+    def client(self) -> RedisTextClient:
         return self._provider.client
 
     @staticmethod
     def _parse_and_accumulate_events(
-        raw: Any, unique_entities: set[str], event_types: dict[str, int]
+        raw: str | bytes | bytearray, unique_entities: set[str], event_types: dict[str, int]
     ) -> int:
         """Parses block event data and updates stats. Returns event count."""
         try:
             events = loads_json(raw)
-            for ev in events:
+            if not isinstance(events, list):
+                return 0
+            for entry in events:
+                ev = require_json_object(entry)
                 eid = ev.get("entity_id")
                 if eid:
-                    unique_entities.add(eid)
-                etype = ev.get("event", "unknown")
+                    unique_entities.add(require_json_string(eid))
+                etype = require_json_string(ev.get("event", "unknown"))
                 event_types[etype] = event_types.get(etype, 0) + 1
             return len(events)
         except (json.JSONDecodeError, TypeError, AttributeError):
             return 0
 
     @classmethod
-    def _aggregate_events_stats(cls, raw_blocks_events: list[Any]) -> tuple[int, int, dict[str, int]]:
-        total_events = 0
+    def _aggregate_events_stats(
+        cls, raw_blocks_events: Sequence[str | bytes | bytearray | None]
+    ) -> tuple[int, int, dict[str, int]]:
+        total_events: int = 0
         unique_entities: set[str] = set()
         event_types: dict[str, int] = {}
 
@@ -279,7 +312,7 @@ class RedisStatsManager:
 
         return total_events, len(unique_entities), event_types
 
-    def get_chain_statistics(self, chain_name: str) -> dict[str, Any]:
+    def get_chain_statistics(self, chain_name: str) -> ChainStatistics:
         try:
             chain_data = self.client.hgetall(_k("chain", chain_name))
             if not chain_data:
@@ -312,9 +345,15 @@ class RedisStatsManager:
                 ts = self.client.hget(key, ts_field)
                 return float(ts) if ts else None
             raw = self.client.get(key)
-            return loads_json(raw).get(ts_field) if raw else None
+            record = loads_json(raw) if raw else None
         except (ValueError, TypeError, redis_mod.RedisError):
             return None
+        if not raw:
+            return None
+        value = require_json_object(record).get(ts_field)
+        if value is not None and not isinstance(value, (int, float)):
+            raise TypeError("Stored Redis timestamp must be numeric")
+        return value
 
     def _cleanup_keys(
         self, pattern: str, cutoff: float, is_hash: bool = False, ts_field: str = "timestamp"
@@ -331,7 +370,7 @@ class RedisStatsManager:
 
     def _cleanup_new_proof_history(self, cutoff: float) -> int:
         """Remove expired inline proof entries while retaining recent history."""
-        deleted = 0
+        deleted: int = 0
         for history_key in self.client.scan_iter(match=_k("proofs", "*")):
             for raw in self.client.lrange(history_key, 0, -1):
                 raw_text = raw.decode("utf-8") if isinstance(raw, bytes) else raw
@@ -340,7 +379,10 @@ class RedisStatsManager:
                 record = loads_json(raw)
                 if not isinstance(record, dict) or "submission_id" not in record:
                     continue
-                submitted_at = float(record["submitted_at"])
+                timestamp = record["submitted_at"]
+                if not isinstance(timestamp, (str, int, float)):
+                    raise TypeError("Stored Redis proof timestamp must be numeric")
+                submitted_at = float(timestamp)
                 if submitted_at < cutoff:
                     deleted += self.client.lrem(history_key, 0, raw)
         return deleted
@@ -348,7 +390,7 @@ class RedisStatsManager:
     def cleanup_old_data(self, days_to_keep: int = 30) -> bool:
         try:
             cutoff = _now() - (days_to_keep * 86400)
-            deleted = 0
+            deleted: int = 0
             deleted += self._cleanup_keys(_k("event", "*"), cutoff)
             deleted += self._cleanup_new_proof_history(cutoff)
             deleted += self._cleanup_keys(_k("proof", "*"), cutoff, is_hash=True, ts_field="submitted_at")
@@ -375,19 +417,19 @@ class RedisStorageAdapter:
         port: int | None = None,
         db: int | None = None,
     ) -> None:
-        self._host = host or settings.REDIS_HOST
-        self._port = port or settings.REDIS_PORT
-        self._db = db or settings.REDIS_DB
+        self._host: str = host or settings.REDIS_HOST
+        self._port: int = port or settings.REDIS_PORT
+        self._db: int = db or settings.REDIS_DB
         self._client: redis_mod.Redis | None = None
 
         # Initialize the helper managers
-        self._chain_mgr = RedisChainManager(self)
-        self._event_mgr = RedisEventManager(self)
-        self._proof_mgr = RedisProofManager(self)
-        self._stats_mgr = RedisStatsManager(self)
+        self._chain_mgr: RedisChainManager = RedisChainManager(self)
+        self._event_mgr: RedisEventManager = RedisEventManager(self)
+        self._proof_mgr: RedisProofManager = RedisProofManager(self)
+        self._stats_mgr: RedisStatsManager = RedisStatsManager(self)
 
     @property
-    def client(self) -> Any:
+    def client(self) -> RedisTextClient:
         if self._client is None:
             self._client = redis_mod.Redis(
                 host=self._host,
@@ -395,22 +437,22 @@ class RedisStorageAdapter:
                 db=self._db,
                 decode_responses=True,
             )
-        return self._client
+        return cast(RedisTextClient, self._client)
 
     # --- Chain operations delegated ---
 
     def store_chain(self, chain: Blockchain) -> bool:
         return self._chain_mgr.store_chain(chain)
 
-    def list_chains(self) -> list[dict[str, Any]]:
+    def list_chains(self) -> list[dict[str, object]]:
         return self._chain_mgr.list_chains()
 
-    def load_chain(self, chain_name: str) -> dict[str, Any] | None:
+    def load_chain(self, chain_name: str) -> Mapping[str, object] | None:
         return self._chain_mgr.load_chain(chain_name)
 
     def save_hierarchy_registry(
-        self, state: dict[str, Any], *, expected_revision: str | None = None,
-        channel_ledgers: dict[str, Any] | None = None,
+        self, state: Mapping[str, object], *, expected_revision: str | None = None,
+        channel_ledgers: Mapping[str, object] | None = None,
     ) -> bool:
         """Use WATCH/MULTI to reject stale registry writes across workers."""
         if not isinstance(state.get("_revision"), str) or state["_revision"] == expected_revision:
@@ -445,7 +487,7 @@ class RedisStorageAdapter:
         return _k("channel_ledger", hashlib.sha256(channel_id.encode("utf-8")).hexdigest())
 
     def append_channel_record(
-        self, channel_id: str, record: dict[str, Any], *,
+        self, channel_id: str, record: Mapping[str, object], *,
         expected_sequence: int, expected_registry_revision: str | None,
     ) -> bool:
         """Append atomically while both access metadata and ledger head are current."""
@@ -457,11 +499,12 @@ class RedisStorageAdapter:
                 pipe.watch(registry_key, ledger_key)
                 raw = pipe.get(registry_key)
                 state = loads_json(raw) if raw is not None else None
+                channels = state.get("channels") if isinstance(state, dict) else None
                 if (
                     expected_registry_revision is None or not isinstance(state, dict)
                     or state.get("_revision") != expected_registry_revision
                     or state.get("_channel_ledger_version") != 1
-                    or channel_id not in state.get("channels", {})
+                    or not isinstance(channels, dict) or channel_id not in channels
                     or expected_sequence < 1 or pipe.llen(ledger_key) != expected_sequence
                 ):
                     return False
@@ -471,7 +514,7 @@ class RedisStorageAdapter:
         except redis_mod.WatchError:
             return False
 
-    def load_channel_records(self, channel_id: str, *, after_sequence: int = 0) -> dict[str, Any]:
+    def load_channel_records(self, channel_id: str, *, after_sequence: int = 0) -> ChannelLedgerSuffix:
         """Read the append-only suffix without decoding earlier history."""
         ledger_key = self._channel_ledger_key(channel_id)
         revision = self.client.llen(ledger_key)
@@ -482,7 +525,7 @@ class RedisStorageAdapter:
             raise RuntimeError("Persisted channel ledger has missing records")
         return {"revision": revision, "records": [loads_json(record) for record in raw]}
 
-    def load_hierarchy_registry(self) -> dict[str, Any] | None:
+    def load_hierarchy_registry(self) -> JSONObject | None:
         """Load access state from the configured Redis database."""
         raw = self.client.get(_k("hierarchy_registry"))
         if raw is None:
@@ -494,12 +537,12 @@ class RedisStorageAdapter:
 
     def get_entity_events(
         self, entity_id: str, chain_name: str | None = None,
-    ) -> list[dict[str, Any]]:
+    ) -> list[JSONObject]:
         return self._event_mgr.get_entity_events(entity_id, chain_name)
 
     def get_events_by_type(
         self, event_type: str, chain_name: str | None = None,
-    ) -> list[dict[str, Any]]:
+    ) -> list[JSONObject]:
         return self._event_mgr.get_events_by_type(event_type, chain_name)
 
     # --- Proof operations delegated ---
@@ -510,18 +553,18 @@ class RedisStorageAdapter:
         sub_chain_name: str,
         proof_hash: str,
         block_index: int,
-        metadata: dict[str, Any],
+        metadata: Mapping[str, object],
     ) -> bool:
         return self._proof_mgr.store_proof(
             main_chain_name, sub_chain_name, proof_hash, block_index, metadata
         )
 
-    def get_proof_history(self, sub_chain_name: str) -> list[dict[str, Any]]:
+    def get_proof_history(self, sub_chain_name: str) -> list[dict[str, object]]:
         return self._proof_mgr.get_proof_history(sub_chain_name)
 
     # --- Statistics & Cleanup delegated ---
 
-    def get_chain_statistics(self, chain_name: str) -> dict[str, Any]:
+    def get_chain_statistics(self, chain_name: str) -> ChainStatistics:
         return self._stats_mgr.get_chain_statistics(chain_name)
 
     def cleanup_old_data(self, days_to_keep: int = 30) -> bool:

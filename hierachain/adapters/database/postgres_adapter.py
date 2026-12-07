@@ -9,21 +9,52 @@ from __future__ import annotations
 
 import json
 import time
-from contextlib import contextmanager
+from collections.abc import Iterator, Mapping, Sequence
+from contextlib import AbstractContextManager, contextmanager
 from importlib import import_module
-from typing import Any
+from typing import Protocol, TypeAlias, TypedDict, cast
 from urllib.parse import urlsplit, urlunsplit
 
 from hierachain.adapters.database.base.sql_adapter import SQLBase
+from hierachain.adapters.database.contract import ChainStatistics
 from hierachain.adapters.database.postgres_schema import init_database_schema
+from hierachain.adapters.database.sql_types import SQLConnection, SQLCursor, SQLRow, StoredBlock, read_count
 from hierachain.core.blockchain import Blockchain
 from hierachain.security.secure_logging import get_storage_logger
-from hierachain.serialization import dumps_json, loads_json
+from hierachain.serialization import JSONValue, dumps_json, loads_json
 
 logger = get_storage_logger()
 
+_JSONBValue: TypeAlias = JSONValue | bytes | bytearray
 
-def _decode_jsonb(value: Any, default: Any = None) -> Any:
+
+class _PostgresEventRow(TypedDict):
+    chain_name: str
+    entity_id: str | None
+    event_type: str
+    timestamp: float
+    data: _JSONBValue
+
+
+class _NamedCursorConnection(SQLConnection, Protocol):
+    def cursor(self, name: str = "") -> SQLCursor: ...
+
+
+class _ContextPool(Protocol):
+    def connection(self) -> AbstractContextManager[SQLConnection]: ...
+
+
+class _LegacyPool(Protocol):
+    def getconn(self) -> SQLConnection: ...
+
+    def putconn(self, conn: SQLConnection, /) -> None: ...
+
+
+class _LegacyPoolFactory(Protocol):
+    def __call__(self, *, minconn: int, maxconn: int, dsn: str, cursor_factory: object) -> _LegacyPool: ...
+
+
+def _decode_jsonb(value: _JSONBValue, default: _JSONBValue = None) -> _JSONBValue:
     if value is None:
         return default
     if isinstance(value, (str, bytes, bytearray)):
@@ -32,6 +63,11 @@ def _decode_jsonb(value: Any, default: Any = None) -> Any:
         except json.JSONDecodeError:
             return value
     return value
+
+
+def _query_count(cursor: SQLCursor, query: str, chain_name: str) -> int:
+    cursor.execute(query, (chain_name,))
+    return read_count(cursor, "count")
 
 
 class PostgresAdapter(SQLBase):
@@ -45,8 +81,8 @@ class PostgresAdapter(SQLBase):
     _ledger_registry_lock_suffix = " FOR SHARE"
     _ledger_begin = ""
 
-    def _open_block_range_cursor(self, conn: Any) -> Any:
-        return conn.cursor(name="hrc_block_range")
+    def _open_block_range_cursor(self, conn: SQLConnection) -> SQLCursor:
+        return cast(_NamedCursorConnection, conn).cursor(name="hrc_block_range")
 
     def __init__(
         self,
@@ -57,14 +93,14 @@ class PostgresAdapter(SQLBase):
         self.database_url: str = database_url
         self.pool_min: int = pool_min
         self.pool_max: int = pool_max
-        self._pool = None
+        self._pool: _ContextPool | _LegacyPool | None = None
         self._init_pool()
         self._init_schema()
 
     @staticmethod
     def _execute_get_proof_history(
-        cursor: Any, sub_chain_name: str,
-    ) -> list[dict[str, Any]]:
+        cursor: SQLCursor, sub_chain_name: str,
+    ) -> list[dict[str, object]]:
         cursor.execute(
             """
             SELECT main_chain_name, sub_chain_name, proof_hash, block_index, metadata, submitted_at
@@ -80,7 +116,7 @@ class PostgresAdapter(SQLBase):
                 "sub_chain_name": row['sub_chain_name'],
                 "proof_hash": row['proof_hash'],
                 "block_index": row['block_index'],
-                "metadata": loads_json(row['metadata'] or '{}'),
+                "metadata": loads_json(cast(str, row['metadata'] or '{}')),
                 "submitted_at": row['submitted_at'],
             })
         return proofs
@@ -91,18 +127,19 @@ class PostgresAdapter(SQLBase):
             from psycopg.rows import dict_row
             from psycopg_pool import ConnectionPool
 
-            self._pool = ConnectionPool(
+            pool = ConnectionPool(
                 conninfo=self.database_url,
                 min_size=self.pool_min,
                 max_size=self.pool_max,
                 kwargs={"row_factory": dict_row, "connect_timeout": 3},
                 open=True,
             )
+            self._pool = cast(_ContextPool, pool)
             logger.info("Initialized psycopg3 connection pool for PostgreSQL")
         except ImportError:
             try:
                 RealDictCursor = import_module("psycopg2.extras").RealDictCursor
-                ThreadedConnectionPool = import_module("psycopg2.pool").ThreadedConnectionPool
+                ThreadedConnectionPool: _LegacyPoolFactory = import_module("psycopg2.pool").ThreadedConnectionPool
 
                 self._pool = ThreadedConnectionPool(
                     minconn=self.pool_min,
@@ -117,23 +154,24 @@ class PostgresAdapter(SQLBase):
                 )
 
     @contextmanager
-    def _get_connection(self):
+    def _get_connection(self) -> Iterator[SQLConnection]:
         """Get a PostgreSQL connection with dict-like row access from the pool."""
         if self._pool is not None:
             # Handle psycopg v3 ConnectionPool
             if hasattr(self._pool, "connection"):
-                with self._pool.connection() as conn:
+                with cast(_ContextPool, self._pool).connection() as conn:
                     yield conn
             # Handle psycopg2 ThreadedConnectionPool
             elif hasattr(self._pool, "getconn"):
-                conn = self._pool.getconn()
+                legacy_pool = cast(_LegacyPool, self._pool)
+                conn = legacy_pool.getconn()
                 try:
                     yield conn
                 except Exception:
                     conn.rollback()
                     raise
                 finally:
-                    self._pool.putconn(conn)
+                    legacy_pool.putconn(conn)
         else:
             raise RuntimeError(
                 "No PostgreSQL driver or pool available. Please install 'psycopg[binary]'."
@@ -149,7 +187,7 @@ class PostgresAdapter(SQLBase):
         except Exception as e:  # noqa: BLE001
             logger.warning("PostgreSQL schema initialization deferred or failed: %s", e)
 
-    def _execute_store_chain(self, conn: Any, chain: Blockchain) -> bool:
+    def _execute_store_chain(self, conn: SQLConnection, chain: Blockchain) -> bool:
         """PostgreSQL dialect store chain with UPSERT."""
         cursor = conn.cursor()
         chain_type = self._determine_chain_type(chain)
@@ -169,19 +207,19 @@ class PostgresAdapter(SQLBase):
         return True
 
     @staticmethod
-    def _execute_fetch_chain_info(cursor: Any, chain_name: str) -> Any | None:
+    def _execute_fetch_chain_info(cursor: SQLCursor, chain_name: str) -> SQLRow | None:
         cursor.execute("SELECT * FROM chains WHERE name = %s", (chain_name,))
         return cursor.fetchone()
 
     @staticmethod
-    def _execute_fetch_block_rows(cursor: Any, chain_name: str) -> list[Any]:
+    def _execute_fetch_block_rows(cursor: SQLCursor, chain_name: str) -> Sequence[SQLRow]:
         cursor.execute(
             "SELECT * FROM blocks WHERE chain_name = %s ORDER BY \"index\" ASC",
             (chain_name,)
         )
         return cursor.fetchall()
 
-    def _execute_fetch_block_events(self, cursor: Any, block_hash: str) -> list[dict[str, Any]]:
+    def _execute_fetch_block_events(self, cursor: SQLCursor, block_hash: str) -> list[dict[str, object]]:
         cursor.execute(
             "SELECT * FROM events WHERE block_hash = %s ORDER BY id ASC",
             (block_hash,)
@@ -190,18 +228,18 @@ class PostgresAdapter(SQLBase):
 
     def _execute_query_events_filter(
         self,
-        cursor: Any,
+        cursor: SQLCursor,
         filter_column: str,
         filter_value: str,
         chain_name: str | None,
-    ) -> list[dict[str, Any]]:
+    ) -> list[dict[str, object]]:
         if filter_column not in self._FILTER_COLUMNS:
             return []
-        query = (
+        query: str = (
             "SELECT chain_name, entity_id, event_type, timestamp, data "
             f"FROM events WHERE {self._FILTER_COLUMNS[filter_column]} = %s"
         )
-        params: list[Any] = [filter_value]
+        params: list[str] = [filter_value]
         if chain_name:
             query += " AND chain_name = %s"
             params.append(chain_name)
@@ -212,12 +250,12 @@ class PostgresAdapter(SQLBase):
 
     @staticmethod
     def _execute_store_proof(
-        conn: Any,
+        conn: SQLConnection,
         main_chain_name: str,
         sub_chain_name: str,
         proof_hash: str,
         block_index: int,
-        metadata: dict[str, Any] | None,
+        metadata: Mapping[str, object] | None,
         submitted_at: float | None = None,
         created_at: float | None = None,
     ) -> bool:
@@ -245,42 +283,33 @@ class PostgresAdapter(SQLBase):
         return True
 
     @staticmethod
-    def _execute_chain_statistics(cursor: Any, chain_name: str) -> dict[str, Any]:
-        stats: dict[str, Any] = {"chain_name": chain_name}
+    def _execute_chain_statistics(
+        cursor: SQLCursor, chain_name: str,
+    ) -> ChainStatistics:
+        return {
+            "chain_name": chain_name,
+            "total_blocks": _query_count(
+                cursor, "SELECT COUNT(*) as count FROM blocks WHERE chain_name = %s", chain_name,
+            ),
+            "total_events": _query_count(
+                cursor, "SELECT COUNT(*) as count FROM events WHERE chain_name = %s", chain_name,
+            ),
+            "unique_entities": _query_count(
+                cursor, "SELECT COUNT(DISTINCT entity_id) as count FROM events WHERE chain_name = %s", chain_name,
+            ),
+            "submitted_proofs": _query_count(
+                cursor, "SELECT COUNT(*) as count FROM proofs WHERE sub_chain_name = %s", chain_name,
+            ),
+        }
 
-        cursor.execute(
-            "SELECT COUNT(*) as count FROM blocks WHERE chain_name = %s",
-            (chain_name,)
-        )
-        stats["total_blocks"] = cursor.fetchone()["count"]
-
-        cursor.execute(
-            "SELECT COUNT(*) as count FROM events WHERE chain_name = %s",
-            (chain_name,)
-        )
-        stats["total_events"] = cursor.fetchone()["count"]
-
-        cursor.execute(
-            "SELECT COUNT(DISTINCT entity_id) as count FROM events WHERE chain_name = %s",
-            (chain_name,)
-        )
-        stats["unique_entities"] = cursor.fetchone()["count"]
-
-        cursor.execute(
-            "SELECT COUNT(*) as count FROM proofs WHERE sub_chain_name = %s",
-            (chain_name,)
-        )
-        stats["submitted_proofs"] = cursor.fetchone()["count"]
-
-        return stats
-
-    def _execute_save_block(self, conn: Any, block_data: dict[str, Any]) -> bool:
+    def _execute_save_block(self, conn: SQLConnection, block_data: Mapping[str, object]) -> bool:
         cursor = conn.cursor()
-        chain_name = block_data.get("chain_name")
+        chain_name = cast(str | None, block_data.get("chain_name"))
         if not chain_name:
             raise ValueError("chain_name is required when saving a PostgreSQL block")
 
         # Keep block inserts self-contained, matching SQLiteAdapter and the FK.
+        events = cast(Sequence[Mapping[str, object]], block_data.get("events", []))
         cursor.execute(
             """
             INSERT INTO chains (name, chain_type, created_at, updated_at)
@@ -309,14 +338,14 @@ class PostgresAdapter(SQLBase):
                 block_data["previous_hash"],
                 block_data["timestamp"],
                 block_data.get("nonce", 0),
-                block_data.get("events_count", len(block_data.get("events", []))),
+                block_data.get("events_count", len(events)),
                 meta_json,
                 time.time(),
             ),
         )
 
         event_rows = []
-        for event in block_data.get("events", []):
+        for event in events:
             event_rows.append(
                 (
                     chain_name,
@@ -344,8 +373,8 @@ class PostgresAdapter(SQLBase):
         return True
 
     def _execute_get_block_by_index(
-        self, cursor: Any, index: int, chain_name: str | None,
-    ) -> dict[str, Any] | None:
+        self, cursor: SQLCursor, index: int, chain_name: str | None,
+    ) -> StoredBlock | None:
         cursor.execute(
             "SELECT * FROM blocks WHERE \"index\" = %s AND chain_name = %s",
             (index, chain_name),
@@ -353,12 +382,12 @@ class PostgresAdapter(SQLBase):
         row = cursor.fetchone()
         if not row:
             return None
-        events = self._execute_fetch_block_events(cursor, row["hash"])
+        events = self._execute_fetch_block_events(cursor, cast(str, row["hash"]))
         return self._create_block_data(row, events)
 
     def _execute_get_latest_block(
-        self, cursor: Any, chain_name: str | None,
-    ) -> dict[str, Any] | None:
+        self, cursor: SQLCursor, chain_name: str | None,
+    ) -> StoredBlock | None:
         if chain_name:
             cursor.execute(
                 "SELECT * FROM blocks WHERE chain_name = %s ORDER BY \"index\" DESC LIMIT 1",
@@ -371,14 +400,14 @@ class PostgresAdapter(SQLBase):
         row = cursor.fetchone()
         if not row:
             return None
-        events = self._execute_fetch_block_events(cursor, row["hash"])
+        events = self._execute_fetch_block_events(cursor, cast(str, row["hash"]))
         return self._create_block_data(row, events)
 
     @staticmethod
     def _execute_get_event_by_id(
-        cursor: Any, event_id: str, *, chain_name: str | None = None,
-    ) -> dict[str, Any] | None:
-        row = SQLBase._fetch_event_row(cursor, event_id, chain_name, "%s")
+        cursor: SQLCursor, event_id: str, *, chain_name: str | None = None,
+    ) -> dict[str, object] | None:
+        row = cast(_PostgresEventRow | None, SQLBase._fetch_event_row(cursor, event_id, chain_name, "%s"))
         if not row:
             return None
         return {
@@ -390,7 +419,7 @@ class PostgresAdapter(SQLBase):
         }
 
     @staticmethod
-    def _execute_update_state(conn: Any, key: str, value: str, last_block_hash: str | None) -> bool:
+    def _execute_update_state(conn: SQLConnection, key: str, value: object, last_block_hash: str | None) -> bool:
         cursor = conn.cursor()
         cursor.execute(
             """
@@ -407,12 +436,12 @@ class PostgresAdapter(SQLBase):
         return True
 
     @staticmethod
-    def _execute_load_hierarchy_registry(cursor: Any) -> None:
+    def _execute_load_hierarchy_registry(cursor: SQLCursor) -> None:
         cursor.execute("SELECT value FROM chain_state WHERE key = %s", ("hierarchy_registry",))
 
     @staticmethod
     def _execute_save_hierarchy_registry(
-        conn: Any, encoded: str, expected_revision: str | None,
+        conn: SQLConnection, encoded: str, expected_revision: str | None,
     ) -> bool:
         cursor = conn.cursor()
         if expected_revision is None:
@@ -435,7 +464,7 @@ class PostgresAdapter(SQLBase):
         return saved
 
     @staticmethod
-    def _execute_delete_chain(conn: Any, chain_name: str) -> bool:
+    def _execute_delete_chain(conn: SQLConnection, chain_name: str) -> bool:
         cursor = conn.cursor()
         cursor.execute("DELETE FROM chains WHERE name = %s", (chain_name,))
         conn.commit()
@@ -444,8 +473,9 @@ class PostgresAdapter(SQLBase):
     def close(self) -> None:
         """Close connection pool on shutdown."""
         if self._pool is not None:
-            if hasattr(self._pool, "close"):
-                self._pool.close()
+            close: object = getattr(self._pool, "close", None)
+            if callable(close):
+                close()
             self._pool = None
 
     def __str__(self) -> str:

@@ -18,7 +18,7 @@ _MODULES = {
 }
 
 
-def __getattr__(name: str) -> type:
+def __getattr__(name: str) -> type[object]:
     if name not in _MODULES:
         raise AttributeError(name)
     return getattr(import_module(f"{__name__}.{_MODULES[name]}"), name)

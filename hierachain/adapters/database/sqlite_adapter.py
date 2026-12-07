@@ -8,6 +8,7 @@ Uses sqlite3 module for connection management and SQL execution.
 import sqlite3
 import threading
 import uuid
+from _thread import RLock
 from collections.abc import Iterator
 from contextlib import closing, contextmanager, nullcontext
 
@@ -33,7 +34,7 @@ class SQLiteAdapter(SQLBase):
             )
         self._memory_uri: str | None = None
         self._keeper_connection: sqlite3.Connection | None = None
-        self._connection_guard = threading.RLock() if database_path == ":memory:" else nullcontext()
+        self._connection_guard: RLock | nullcontext[None] = threading.RLock() if database_path == ":memory:" else nullcontext()
         if database_path == ":memory:":
             self._memory_uri = f"file:hierachain-{uuid.uuid4().hex}?mode=memory&cache=shared"
             self._keeper_connection = sqlite3.connect(self._memory_uri, uri=True, check_same_thread=False)
@@ -48,7 +49,7 @@ class SQLiteAdapter(SQLBase):
         """Get a SQLite connection with dict-like row access and optimized settings."""
         with self._connection_guard:
             if self._memory_uri is None:
-                conn = sqlite3.connect(self.database_path)
+                conn: sqlite3.Connection = sqlite3.connect(self.database_path)
             else:
                 conn = sqlite3.connect(self._memory_uri, uri=True)
             conn.row_factory = sqlite3.Row
