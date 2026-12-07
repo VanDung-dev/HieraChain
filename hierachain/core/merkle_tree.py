@@ -6,13 +6,15 @@ picklable hash functions for multiprocessing support.
 """
 
 import hashlib
-from collections.abc import Sequence
-from typing import Any
+from collections.abc import Mapping, Sequence
+from typing import TypeVar
 
 from hierachain.serialization import dumps_canonical_json
 
+_Value = TypeVar("_Value")
 
-def serialize_event_payload(event: dict[str, Any]) -> bytes:
+
+def serialize_event_payload(event: Mapping[str, object]) -> bytes:
     """Serialize the semantic event fields used in both storage and Merkle leaves."""
     payload = {}
     for key, value in event.items():
@@ -31,7 +33,7 @@ def compute_hash_standalone(data_string: str) -> str:
     return hashlib.sha256(data_string.encode()).hexdigest()
 
 
-def compute_leaves_from_events_standalone(events: list[dict[str, Any]]) -> list[str]:
+def compute_leaves_from_events_standalone(events: Sequence[Mapping[str, object]]) -> list[str]:
     leaves = []
     for event in events:
         data_bytes = serialize_event_payload(event)
@@ -39,7 +41,7 @@ def compute_leaves_from_events_standalone(events: list[dict[str, Any]]) -> list[
     return leaves
 
 
-def generate_hash(data: str | dict[str, Any]) -> str:
+def generate_hash(data: str | dict[str, _Value]) -> str:
     if isinstance(data, dict):
         data_bytes = dumps_canonical_json(data)
         return hashlib.sha256(data_bytes).hexdigest()
@@ -52,23 +54,23 @@ class MerkleTree:
 
     def __init__(
         self,
-        data_list: Sequence[str | dict[str, Any]] | None = None,
+        data_list: Sequence[str | dict[str, _Value]] | None = None,
         leaves: list[str] | None = None
     ) -> None:
         if leaves is not None:
-            self.leaves = leaves
+            self.leaves: list[str] = leaves
         elif data_list is not None:
             self.leaves = [generate_hash(data) for data in data_list]
         else:
             self.leaves = []
-        self.root = self._build_tree(self.leaves)
+        self.root: str = self._build_tree(self.leaves)
 
     @staticmethod
     def _build_tree(nodes: list[str]) -> str:
         if not nodes:
             return hashlib.sha256(b"").hexdigest()
         
-        current_level = nodes
+        current_level: list[str] = nodes
         while len(current_level) > 1:
             new_level = []
             for i in range(0, len(current_level), 2):

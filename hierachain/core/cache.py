@@ -7,11 +7,15 @@ Provides AdvancedCache with multiple eviction policies (LRU, LFU, FIFO, TTL).
 import logging
 import threading
 import time
+from _thread import RLock
 from collections import OrderedDict
 from collections.abc import Iterator, MutableMapping
 from dataclasses import dataclass, field
 from enum import Enum
-from typing import Any
+from typing import Generic, TypedDict, TypeVar, cast, overload
+
+_Value = TypeVar("_Value")
+_Default = TypeVar("_Default")
 
 
 class EvictionPolicy(Enum):
@@ -22,9 +26,9 @@ class EvictionPolicy(Enum):
 
 
 @dataclass
-class CacheEntry:
+class CacheEntry(Generic[_Value]):
     key: str
-    value: Any
+    value: _Value
     access_time: float = field(default_factory=time.time)
     creation_time: float = field(default_factory=time.time)
     access_count: int = 0
@@ -37,20 +41,36 @@ class CacheEntry:
         return time.time() >= self.creation_time + self.ttl
 
 
-class AdvancedCache(MutableMapping[str, Any]):
+class CacheStats(TypedDict):
+    size: int
+    max_size: int
+    hits: int
+    misses: int
+    hit_rate: float
+    evictions: int
+    eviction_policy: str
+
+
+class AdvancedCache(MutableMapping[str, _Value]):
     def __init__(self, max_size: int = 10000, eviction_policy: str = "lru") -> None:
         super().__init__()
         self.max_size: int = max_size
-        self.eviction_policy = EvictionPolicy(eviction_policy)
-        self.cache: dict[str, CacheEntry] = {}
+        self.eviction_policy: EvictionPolicy = EvictionPolicy(eviction_policy)
+        self.cache: dict[str, CacheEntry[_Value]] = {}
         self.access_order: OrderedDict[str, None] = OrderedDict()
-        self.lock = threading.RLock()
-        self.logger = logging.getLogger(__name__)
-        self.hits = 0
-        self.misses = 0
-        self.evictions = 0
+        self.lock: RLock = threading.RLock()
+        self.logger: logging.Logger = logging.getLogger(__name__)
+        self.hits: int = 0
+        self.misses: int = 0
+        self.evictions: int = 0
 
-    def get(self, key: object, default: Any = None) -> Any:
+    @overload
+    def get(self, key: object, default: None = None) -> _Value | None: ...
+
+    @overload
+    def get(self, key: object, default: _Default) -> _Value | _Default: ...
+
+    def get(self, key: object, default: _Default | None = None) -> _Value | _Default | None:
         key = str(key)
         with self.lock:
             if key not in self.cache:
@@ -65,7 +85,7 @@ class AdvancedCache(MutableMapping[str, Any]):
             self.hits += 1
             return entry.value
 
-    def set(self, key: str, value: Any, ttl: float | None = None) -> None:
+    def set(self, key: str, value: _Value, ttl: float | None = None) -> None:
         key = str(key)
         with self.lock:
             if key not in self.cache and len(self.cache) >= self.max_size:
@@ -73,7 +93,7 @@ class AdvancedCache(MutableMapping[str, Any]):
                 if len(self.cache) >= self.max_size:
                     self._evict()
             if key in self.cache:
-                entry = self.cache[key]
+                entry: CacheEntry[_Value] = self.cache[key]
                 entry.value = value
                 entry.access_time = time.time()
                 entry.creation_time = time.time()
@@ -159,7 +179,7 @@ class AdvancedCache(MutableMapping[str, Any]):
             for k in [key for key, entry in self.cache.items() if entry.is_expired]:
                 self._remove_key(k)
 
-    def get_stats(self) -> dict[str, Any]:
+    def get_stats(self) -> CacheStats:
         with self.lock:
             self.cleanup_ttl()
             total_requests = self.hits + self.misses
@@ -184,21 +204,21 @@ class AdvancedCache(MutableMapping[str, Any]):
         with self.lock:
             return key in self.cache and not self.cache[key].is_expired
 
-    def __contains__(self, key: Any) -> bool:
+    def __contains__(self, key: object) -> bool:
         return self.contains(str(key))
 
-    def __getitem__(self, key: Any) -> Any:
+    def __getitem__(self, key: object) -> _Value:
         with self.lock:
             missing = object()
             val = self.get(str(key), missing)
             if val is missing:
                 raise KeyError(key)
-            return val
+            return cast(_Value, val)
 
-    def __setitem__(self, key: Any, value: Any) -> None:
+    def __setitem__(self, key: object, value: _Value) -> None:
         self.set(str(key), value)
 
-    def __delitem__(self, key: Any) -> None:
+    def __delitem__(self, key: object) -> None:
         with self.lock:
             if not self.delete(str(key)):
                 raise KeyError(key)

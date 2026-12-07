@@ -10,16 +10,24 @@ This module implements the Block class following the Ledger guidelines:
 import hashlib
 import logging
 import time
-from typing import Any
+from collections.abc import Mapping, Sequence
+from typing import TypeVar, cast
 
 import pyarrow as pa
 import pyarrow.compute as pc
 
-from hierachain.core.block_contract import calculate_block_hash
+from hierachain.core.block_contract import BlockHeader, calculate_block_hash
 from hierachain.core.merkle_tree import MerkleTree, serialize_event_payload
-from hierachain.serialization import loads_json
+from hierachain.serialization import loads_json, require_json_object, require_json_string
 
 logger = logging.getLogger(__name__)
+_Value = TypeVar("_Value")
+
+
+class BlockSnapshot(BlockHeader):
+    events: list[dict[str, object]]
+    hash: str
+    signature: str | None
 
 
 class Block:
@@ -43,11 +51,12 @@ class Block:
         'timestamp',
     )
     _events: pa.Table
+    merkle_root: str
 
     def __init__(
         self,
         index: int,
-        events: list[dict[str, Any]] | pa.Table,
+        events: Sequence[Mapping[str, object]] | pa.Table,
         timestamp: float | None = None,
         previous_hash: str = "",
         nonce: int = 0,
@@ -56,7 +65,7 @@ class Block:
         signature: str | None = None
     ) -> None:
         self.index: int = index
-        self.timestamp = time.time() if timestamp is None else timestamp
+        self.timestamp: float = time.time() if timestamp is None else timestamp
         self.previous_hash: str = previous_hash
         self.nonce: int = nonce
         self.creator_id: str | None = creator_id
@@ -75,7 +84,7 @@ class Block:
                 self.merkle_root = calculate_merkle_from_data(data_list)
                 self._events = _build_arrow_from_processed(processed)
 
-        self.hash = self.calculate_hash()
+        self.hash: str = self.calculate_hash()
 
     @property
     def events(self) -> pa.Table:
@@ -97,17 +106,17 @@ class Block:
             creator_id=self.creator_id,
         )
 
-    def get_events_by_entity(self, entity_id: str) -> list[dict[str, Any]]:
+    def get_events_by_entity(self, entity_id: str) -> list[dict[str, object]]:
         """Get all events for a specific entity using Arrow filtering."""
         filtered = self.events.filter(pc.field("entity_id") == entity_id)
         return table_to_list_of_dicts(filtered)
 
-    def get_events_by_type(self, event_type: str) -> list[dict[str, Any]]:
+    def get_events_by_type(self, event_type: str) -> list[dict[str, object]]:
         """Get all events of a specific type."""
         filtered = self.events.filter(pc.field("event") == event_type)
         return table_to_list_of_dicts(filtered)
 
-    def to_event_list(self) -> list[dict[str, Any]]:
+    def to_event_list(self) -> list[dict[str, object]]:
         """Return an independent event snapshot of the verified Arrow data."""
         return table_to_list_of_dicts(self.events)
 
@@ -131,7 +140,7 @@ class Block:
         
         return True
 
-    def to_dict(self) -> dict[str, Any]:
+    def to_dict(self) -> BlockSnapshot:
         """
         Convert block to dictionary representation.
         
@@ -151,7 +160,7 @@ class Block:
         }
 
     @classmethod
-    def from_dict(cls, data: dict[str, Any]) -> 'Block':
+    def from_dict(cls, data: Mapping[str, object]) -> 'Block':
         """
         Create a Block instance from dictionary data.
 
@@ -161,15 +170,32 @@ class Block:
         Returns:
             Block instance
         """
+        index = data["index"]
+        timestamp = data["timestamp"]
+        nonce = data.get("nonce", 0)
+        event_data = data["events"]
+        if not isinstance(index, int) or not isinstance(nonce, int):
+            raise TypeError("Block index and nonce must be integers")
+        if timestamp is not None and not isinstance(timestamp, (int, float)):
+            raise TypeError("Block timestamp must be numeric")
+        if isinstance(event_data, pa.Table):
+            events: Sequence[Mapping[str, object]] | pa.Table = event_data
+        elif isinstance(event_data, (list, tuple)) and all(isinstance(event, Mapping) for event in event_data):
+            events = cast(Sequence[Mapping[str, object]], event_data)
+        else:
+            raise TypeError("Block events must contain event objects")
+        merkle_root = data.get("merkle_root")
+        creator_id = data.get("creator_id")
+        signature = data.get("signature")
         block = cls(
-            index=data["index"],
-            events=data["events"],
-            timestamp=data["timestamp"],
-            previous_hash=data["previous_hash"],
-            nonce=data.get("nonce", 0),
-            merkle_root=data.get("merkle_root"),
-            creator_id=data.get("creator_id"),
-            signature=data.get("signature")
+            index=index,
+            events=events,
+            timestamp=timestamp,
+            previous_hash=require_json_string(data["previous_hash"]),
+            nonce=nonce,
+            merkle_root=None if merkle_root is None else require_json_string(merkle_root),
+            creator_id=None if creator_id is None else require_json_string(creator_id),
+            signature=None if signature is None else require_json_string(signature),
         )
         # Verify integrity: recalculate hash and compare with stored hash
         stored_hash = data.get("hash")
@@ -197,7 +223,7 @@ class Block:
         )
 
 
-def _process_event_details(details: Any) -> list[tuple[str, str]]:
+def _process_event_details(details: object) -> list[object]:
     """Process details field for Arrow Map<String, String> conversion."""
     if isinstance(details, dict):
         return [(k, str(v)) for k, v in details.items()]
@@ -206,23 +232,25 @@ def _process_event_details(details: Any) -> list[tuple[str, str]]:
     return []
 
 
-def _convert_events_to_arrow(events_list: list[dict[str, Any]]) -> pa.Table:
+def _convert_events_to_arrow(events_list: Sequence[Mapping[str, object]]) -> pa.Table:
     """Convert list of dicts to Arrow Table."""
     processed, _ = _prepare_events(events_list)
     return _build_arrow_from_processed(processed)
 
 
-def convert_events_to_arrow(events_list: list[dict[str, Any]]) -> pa.Table:
+def convert_events_to_arrow(events_list: Sequence[Mapping[str, object]]) -> pa.Table:
     """Convert list of dicts to Arrow Table."""
     return _convert_events_to_arrow(events_list)
 
 
-def _prepare_events(events_list: list[dict[str, Any]]) -> tuple[list[dict[str, Any]], list[bytes]]:
+def _prepare_events(
+    events_list: Sequence[Mapping[str, object]],
+) -> tuple[list[dict[str, object]], list[bytes]]:
     """Pre-process events: compute data bytes + Arrow-friendly details. Returns (processed_events, data_bytes)."""
     processed = []
     data_list = []
     for e in events_list:
-        ev = e.copy()
+        ev = dict(e)
         ev['details'] = _process_event_details(ev.get('details'))
         data = serialize_event_payload(e)
         ev['data'] = data
@@ -242,7 +270,7 @@ EVENT_SCHEMA = pa.schema([
 ])
 
 
-def _build_arrow_from_processed(processed_events: list[dict[str, Any]]) -> pa.Table:
+def _build_arrow_from_processed(processed_events: Sequence[Mapping[str, object]]) -> pa.Table:
     """Build Arrow table from pre-processed event dicts (avoids re-serialization)."""
     schema = EVENT_SCHEMA
     if not processed_events:
@@ -270,7 +298,7 @@ def calculate_merkle_from_arrow(table: pa.Table) -> str:
     return calculate_merkle_from_list(table_to_list_of_dicts(table))
 
 
-def calculate_merkle_from_list(events_list: list[dict[str, Any]]) -> str:
+def calculate_merkle_from_list(events_list: Sequence[dict[str, _Value]]) -> str:
     """Calculate Merkle Root from a list of event dictionaries."""
     if not events_list:
         return MerkleTree([]).get_root()
@@ -278,21 +306,25 @@ def calculate_merkle_from_list(events_list: list[dict[str, Any]]) -> str:
     return tree.get_root()
 
 
-def _recover_from_data_column(row: dict[str, Any]) -> dict[str, Any] | None:
+def _decode_event_payload(data: str | bytes | bytearray) -> dict[str, object]:
+    return cast(dict[str, object], require_json_object(loads_json(data)))
+
+
+def _recover_from_data_column(row: Mapping[str, object]) -> dict[str, object] | None:
     """Try to recover full event object from binary data column."""
     data = row.get('data')
     if not isinstance(data, (str, bytes, bytearray)):
         return None
     try:
-        return loads_json(data)
+        return _decode_event_payload(data)
     except (ValueError, TypeError) as e:
         logger.debug("JSON decode fallback: %s", e)
         return None
 
 
-def _reconstruct_from_flat_schema(row: dict[str, Any]) -> dict[str, Any]:
+def _reconstruct_from_flat_schema(row: Mapping[str, object]) -> dict[str, object]:
     """Reconstruct event object from flat schema columns."""
-    res = row.copy()
+    res = dict(row)
     details = res.get('details')
     res['details'] = dict(details) if isinstance(details, list) else (details or {})
 
@@ -301,7 +333,7 @@ def _reconstruct_from_flat_schema(row: dict[str, Any]) -> dict[str, Any]:
     return res
 
 
-def _process_arrow_row(row: dict[str, Any], has_data_col: bool) -> dict[str, Any]:
+def _process_arrow_row(row: Mapping[str, object], has_data_col: bool) -> dict[str, object]:
     """Process a single Arrow row, recovering full payload or reconstructing details."""
     if has_data_col:
         recovered = _recover_from_data_column(row)
@@ -311,13 +343,13 @@ def _process_arrow_row(row: dict[str, Any], has_data_col: bool) -> dict[str, Any
     return _reconstruct_from_flat_schema(row)
 
 
-def table_to_list_of_dicts(table: pa.Table) -> list[dict[str, Any]]:
+def table_to_list_of_dicts(table: pa.Table) -> list[dict[str, object]]:
     """
     Convert Arrow Table to list of dicts with parsed details.
 
     Uses 'data' field for full payload recovery when available.
     """
     if 'data' in table.column_names:
-        return [loads_json(d.as_py()) for d in table.column('data') if d is not None]
+        return [_decode_event_payload(d.as_py()) for d in table.column('data') if d is not None]
 
     return [_process_arrow_row(row, False) for row in table.to_pylist()]

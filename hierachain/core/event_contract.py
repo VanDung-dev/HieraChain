@@ -24,6 +24,13 @@ def secure_event_id(sender: str, nonce: str) -> str:
     return "secure:" + sha256(identity).hexdigest()
 
 
+def event_timestamp(event: Mapping[str, object]) -> float:
+    timestamp = event.get("timestamp", 0)
+    if not isinstance(timestamp, (int, float)):
+        raise TypeError("Event timestamp must be numeric")
+    return timestamp
+
+
 def canonical_event_content(event: Mapping[str, object], *, ignored_fields: tuple[str, ...] = ()) -> bytes:
     return dumps_canonical_json({
         key: value for key, value in event.items()

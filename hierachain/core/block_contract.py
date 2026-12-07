@@ -1,11 +1,20 @@
 from __future__ import annotations
 
 import hashlib
-from typing import Any
+from typing import TypedDict
 
 from hierachain.serialization import dumps_canonical_json
 
 BLOCK_CONTRACT_VERSION = 1
+
+
+class BlockHeader(TypedDict):
+    index: int
+    timestamp: float
+    previous_hash: str
+    nonce: int
+    merkle_root: str
+    creator_id: str | None
 
 
 def block_header(
@@ -16,7 +25,7 @@ def block_header(
     nonce: int,
     merkle_root: str,
     creator_id: str | None,
-) -> dict[str, Any]:
+) -> BlockHeader:
     return {
         "index": index,
         "timestamp": timestamp,

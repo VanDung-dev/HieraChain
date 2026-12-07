@@ -12,8 +12,9 @@ import os
 import threading
 import time
 import uuid
+from collections.abc import Mapping
 from pathlib import Path
-from typing import Any
+from typing import SupportsFloat, SupportsIndex, TypedDict, cast
 
 import pyarrow as pa
 import pyarrow.parquet as pq
@@ -24,9 +25,16 @@ _lock = threading.Lock()
 _SCHEMA = pa.schema([("timestamp", pa.float64()), ("data", pa.string())])
 _ROW_GROUP_ROWS = 128
 _SEGMENT_ROWS = 1024
+
+
+class _LogRow(TypedDict):
+    timestamp: float
+    data: str
+
+
 # Each active segment is published as a complete, durable snapshot before ACK.
 # Only this bounded segment is rewritten; sealed segments are never rewritten.
-_writers: dict[Path, tuple[Path, list[dict[str, Any]]]] = {}
+_writers: dict[Path, tuple[Path, list[_LogRow]]] = {}
 
 
 def _normalize_path(path: str | Path) -> Path:
@@ -51,15 +59,16 @@ def _finish(path: Path) -> None:
     _writers.pop(path, None)
 
 
-def write_parquet_log(path: str | Path, record: dict[str, Any]) -> None:
+def write_parquet_log(path: str | Path, record: Mapping[str, object]) -> None:
     """Publish a complete segment snapshot and fsync it before returning.
 
     A failed append can have been published if directory fsync failed. In that
     case the segment is sealed, so later appends cannot overwrite uncertain data.
     """
     p = _normalize_path(path)
-    row = {
-        "timestamp": float(record.get("timestamp", time.time())),
+    timestamp = cast(str | bytes | bytearray | SupportsFloat | SupportsIndex, record.get("timestamp", time.time()))
+    row: _LogRow = {
+        "timestamp": float(timestamp),
         "data": dumps_json(record, default=str),
     }
     with _lock:
@@ -108,7 +117,7 @@ def read_parquet_log(path: str | Path) -> pa.Table:
 class ParquetLogHandler(logging.Handler):
     def __init__(self, parquet_path: str | Path) -> None:
         super().__init__()
-        self.parquet_path = _normalize_path(parquet_path)
+        self.parquet_path: Path = _normalize_path(parquet_path)
 
     def emit(self, record: logging.LogRecord) -> None:
         try:

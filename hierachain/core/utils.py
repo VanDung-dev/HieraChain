@@ -5,12 +5,20 @@ This module provides common utility functions used throughout the Ledger,
 including cryptographic utilities, validation helpers, and data processing functions.
 """
 
+from __future__ import annotations
+
 import re
 import time
 import uuid
-from typing import Any
+from collections.abc import Iterable, Mapping, Sequence
+from typing import TYPE_CHECKING, TypeVar, cast, overload
 
 from hierachain.core.merkle_tree import generate_hash
+
+if TYPE_CHECKING:
+    from hierachain.core.block import Block
+
+_Value = TypeVar("_Value")
 
 
 def generate_entity_id(prefix: str = "ENTITY") -> str:
@@ -28,7 +36,7 @@ def generate_entity_id(prefix: str = "ENTITY") -> str:
     return f"{prefix}-{timestamp}-{unique_id}"
 
 
-def generate_proof_hash(block_hash: str, metadata: dict[str, Any]) -> str:
+def generate_proof_hash(block_hash: str, metadata: dict[str, _Value]) -> str:
     """
     Generate a proof hash for Main Chain submission.
     
@@ -46,13 +54,13 @@ def generate_proof_hash(block_hash: str, metadata: dict[str, Any]) -> str:
     return generate_hash(proof_data)
 
 
-def _check_required_fields(event: dict[str, Any]) -> bool:
+def _check_required_fields(event: Mapping[str, object]) -> bool:
     """Check if all required fields are present in the event."""
     required_fields = ["event", "timestamp", "entity_id"]
     return all(field in event for field in required_fields)
 
 
-def _check_field_types(event: dict[str, Any]) -> bool:
+def _check_field_types(event: Mapping[str, object]) -> bool:
     """Check if basic fields have correct data types."""
     if not isinstance(event["event"], str):
         return False
@@ -65,7 +73,7 @@ def _check_field_types(event: dict[str, Any]) -> bool:
     return True
 
 
-def validate_event_structure(event: dict[str, Any]) -> bool:
+def validate_event_structure(event: object) -> bool:
     """
     Validate event structure according to Ledger guidelines.
     
@@ -96,7 +104,7 @@ def validate_event_structure(event: dict[str, Any]) -> bool:
     return True
 
 
-def _check_forbidden_fields(metadata: dict[str, Any]) -> bool:
+def _check_forbidden_fields(metadata: Mapping[str, object]) -> bool:
     """Check for forbidden detailed fields in metadata."""
     forbidden_detailed_fields = [
         "full_details", "raw_data", "complete_record",
@@ -105,7 +113,7 @@ def _check_forbidden_fields(metadata: dict[str, Any]) -> bool:
     return any(field in metadata for field in forbidden_detailed_fields)
 
 
-def _check_nested_structures(value: Any) -> bool:
+def _check_nested_structures(value: object) -> bool:
     """Check if nested structures (dict/list) exceed summary size limits."""
     if isinstance(value, dict):
         if len(value) > 5:  # More than 5 keys is considered detailed
@@ -119,7 +127,7 @@ def _check_nested_structures(value: Any) -> bool:
     return True
 
 
-def validate_proof_metadata(metadata: Any) -> bool:
+def validate_proof_metadata(metadata: object) -> bool:
     """
     Validate proof metadata for Main Chain submission.
     
@@ -146,9 +154,9 @@ def validate_proof_metadata(metadata: Any) -> bool:
 
 def create_event(
     entity_id: str, event_type: str,
-    details: dict[str, Any] | None = None,
+    details: dict[str, _Value] | None = None,
     timestamp: float | None = None
-) -> dict[str, Any]:
+) -> dict[str, object]:
     """
     Create a properly structured event following Ledger guidelines.
     
@@ -161,7 +169,7 @@ def create_event(
     Returns:
         Properly structured event dictionary
     """
-    event: dict[str, Any] = {
+    event: dict[str, object] = {
         "entity_id": entity_id,  # Metadata field, not block identifier
         "event": event_type,
         "timestamp": timestamp or time.time()
@@ -173,7 +181,7 @@ def create_event(
     return event
 
 
-def _is_summary_value(value: Any) -> bool:
+def _is_summary_value(value: object) -> bool:
     """Check if a value is brief enough to be considered summary-level."""
     if isinstance(value, (str, int, float, bool)):
         return True
@@ -187,7 +195,7 @@ def _is_summary_value(value: Any) -> bool:
 _OMIT_METADATA_VALUE = object()
 
 
-def _sanitize_summary_value(value: Any) -> Any:
+def _sanitize_summary_value(value: object) -> object:
     if isinstance(value, dict):
         if len(value) > 5:
             return _OMIT_METADATA_VALUE
@@ -200,7 +208,7 @@ def _sanitize_summary_value(value: Any) -> Any:
     return value if _is_summary_value(value) else _OMIT_METADATA_VALUE
 
 
-def sanitize_metadata_for_main_chain(metadata: dict[str, Any]) -> dict[str, Any]:
+def sanitize_metadata_for_main_chain(metadata: Mapping[str, object]) -> dict[str, object]:
     """
     Sanitize metadata for Main Chain submission by removing detailed data.
     
@@ -244,7 +252,7 @@ _FORBIDDEN_CRYPTO_PATTERN = re.compile(
 )
 
 
-def validate_no_cryptocurrency_terms(data: Any) -> bool:
+def validate_no_cryptocurrency_terms(data: object) -> bool:
     """Validate that data doesn't contain standalone cryptocurrency terminology."""
     if isinstance(data, dict):
         for key, value in data.items():
@@ -262,35 +270,44 @@ def validate_no_cryptocurrency_terms(data: Any) -> bool:
     return _FORBIDDEN_CRYPTO_PATTERN.search(str(data).lower()) is None
 
 
-def get_block_events(block: Any) -> list[dict[str, Any]]:
+@overload
+def get_block_events(block: Block) -> list[dict[str, object]]: ...
+
+
+@overload
+def get_block_events(block: object) -> Sequence[object]: ...
+
+
+def get_block_events(block: object) -> Sequence[object]:
     """
     Extract events from a block, handling plain lists, PyArrow objects,
     and blocks that expose a ``to_event_list()`` helper.
     """
-    if hasattr(block, 'to_event_list'):
-        return block.to_event_list()
+    to_event_list: object = getattr(block, "to_event_list", None)
+    if callable(to_event_list):
+        return cast(Sequence[object], to_event_list())
 
-    events_obj = getattr(block, 'events', [])
+    events_obj: object = getattr(block, 'events', [])
 
     if isinstance(events_obj, list):
         return events_obj
 
     # PyArrow path
-    if hasattr(events_obj, 'to_pylist'):
+    to_pylist: object = getattr(events_obj, "to_pylist", None)
+    if callable(to_pylist):
         try:
-            raw = events_obj.to_pylist()
-            return [
-                ev.as_py() if hasattr(ev, 'as_py') and not isinstance(ev, dict) else ev
-                for ev in raw
-            ]
+            raw = cast(Iterable[object], to_pylist())
+            return [event if isinstance(event, dict) else _decode_block_event(event) for event in raw]
         except (AttributeError, TypeError, ValueError):
             pass
 
     # Fallback: iterate
     try:
-        return [
-            ev.as_py() if hasattr(ev, 'as_py') else ev
-            for ev in events_obj
-        ]
+        return [_decode_block_event(event) for event in cast(Iterable[object], events_obj)]
     except (AttributeError, TypeError):
         return []
+
+
+def _decode_block_event(event: object) -> object:
+    as_py: object = getattr(event, "as_py", None)
+    return as_py() if callable(as_py) else event

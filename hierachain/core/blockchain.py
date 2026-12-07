@@ -12,19 +12,36 @@ import hashlib
 import logging
 import threading
 import time
-from collections.abc import Callable
+from _thread import RLock
+from collections.abc import Callable, Iterable, Mapping, Sequence
 from copy import deepcopy
 from itertools import islice
-from typing import Any, cast
+from typing import TypedDict, cast
 
-from hierachain.core.block import Block
-from hierachain.core.event_query import select_event_page
+from hierachain.core.block import Block, BlockSnapshot
+from hierachain.core.event_query import EventPageRow, IndexedEvent, select_event_page
 from hierachain.core.utils import validate_event_structure
 from hierachain.security.identity_loader import NodeIdentity, block_signer, require_block_identity
 from hierachain.security.verify.block_verifier import get_block_verifier, sign_block
 from hierachain.serialization import dumps_canonical_json
 
 logger = logging.getLogger(__name__)
+
+
+class BlockchainStats(TypedDict):
+    name: str
+    total_blocks: int
+    total_events: int
+    pending_events: int
+    latest_block_hash: str
+    chain_valid: bool
+    event_types: dict[str, int]
+
+
+class BlockchainSnapshot(TypedDict):
+    name: str
+    chain: list[BlockSnapshot]
+    pending_events: list[dict[str, object]]
 
 
 class Blockchain:
@@ -50,6 +67,8 @@ class Blockchain:
         'total_events',
         'trusted_public_keys',
     )
+    node_identity: NodeIdentity
+    trusted_public_keys: dict[str, bytes]
 
     def __init__(
         self,
@@ -61,15 +80,15 @@ class Blockchain:
             node_identity, trusted_public_keys
         )
         self.name: str = name
-        self.lock = threading.RLock()
+        self.lock: RLock = threading.RLock()
         self.chain: list[Block] = []
-        self.pending_events: list[dict[str, Any]] = []
+        self.pending_events: list[dict[str, object]] = []
         self.total_events: int = 0
         self.event_type_counts: dict[str, int] = {}
         self.event_type_index: dict[str, list[int]] = {}
-        self.entity_event_index: dict[str, list[dict[str, Any]]] = {}
-        self._event_query_type_index: dict[str, list[dict[str, Any]]] = {}
-        self.query_engine = BlockchainQueryEngine(self)
+        self.entity_event_index: dict[str, list[IndexedEvent]] = {}
+        self._event_query_type_index: dict[str, list[IndexedEvent]] = {}
+        self.query_engine: BlockchainQueryEngine = BlockchainQueryEngine(self)
         with self.lock:
             self.create_genesis_block()
 
@@ -113,6 +132,8 @@ class Blockchain:
             seen_types: set[str] = set()
             for event_index, event in enumerate(events):
                 etype = event.get("event", "unknown")
+                if not isinstance(etype, str):
+                    raise TypeError("Block event type must be a string")
                 self.event_type_counts[etype] = self.event_type_counts.get(etype, 0) + 1
                 if etype not in seen_types:
                     seen_types.add(etype)
@@ -120,7 +141,7 @@ class Blockchain:
                         self.event_type_index[etype] = []
                     self.event_type_index[etype].append(block.index)
 
-                entry = {
+                entry: IndexedEvent = {
                     "block_index": block.index,
                     "event_index": event_index,
                     "event": event,
@@ -159,7 +180,7 @@ class Blockchain:
         with self.lock:
             return self.chain[-1]
     
-    def add_event(self, event: dict[str, Any]) -> str:
+    def add_event(self, event: Mapping[str, object]) -> str:
         """
         Add an event to the pending events list.
         
@@ -183,17 +204,20 @@ class Blockchain:
             if not validate_event_structure(event):
                 raise ValueError("Invalid event structure")
             
-            self.pending_events.append(event)
-            event_id = event.get("event_id")
-            if not event_id:
+            event_id: object = event.get("event_id")
+            if event_id:
+                if not isinstance(event_id, str):
+                    raise ValueError("Event ID must be a string")
+            else:
                 try:
-                    event_bytes = dumps_canonical_json(event)
+                    event_bytes: bytes = dumps_canonical_json(event)
                 except (TypeError, ValueError):
                     event_bytes = str(sorted(event.items())).encode()
                 event_id = f"evt-{hashlib.sha256(event_bytes).hexdigest()[:16]}"
+            self.pending_events.append(event)
             return event_id
     
-    def create_block(self, events: list[dict[str, Any]] | None = None) -> Block:
+    def create_block(self, events: Sequence[Mapping[str, object]] | None = None) -> Block:
         """
         Create a new block with the given events or pending events.
         
@@ -331,21 +355,21 @@ class Blockchain:
                 ).is_valid
             )
     
-    def get_events_by_entity(self, entity_id: str) -> list[dict[str, Any]]:
+    def get_events_by_entity(self, entity_id: str) -> list[dict[str, object]]:
         """Get all events for a specific entity across the entire chain."""
         return self.query_engine.get_events_by_entity(entity_id)
 
-    def get_indexed_entity_events(self, entity_id: str) -> list[dict[str, Any]]:
+    def get_indexed_entity_events(self, entity_id: str) -> list[IndexedEvent]:
         """Get indexed events with block metadata for a specific entity."""
         return self.query_engine.get_indexed_entity_events(entity_id)
     
-    def get_events_by_type(self, event_type: str) -> list[dict[str, Any]]:
+    def get_events_by_type(self, event_type: str) -> list[dict[str, object]]:
         """Get all events of a specific type across the entire chain."""
         return self.query_engine.get_events_by_type(event_type)
 
     def get_events_by_filter(
-        self, filter_func: Callable[[dict[str, Any]], bool]
-    ) -> list[dict[str, Any]]:
+        self, filter_func: Callable[[dict[str, object]], bool]
+    ) -> list[dict[str, object]]:
         """Get all events that match a custom filter function."""
         return self.query_engine.get_events_by_filter(filter_func)
 
@@ -353,10 +377,10 @@ class Blockchain:
         self, *, entity_id: str | None = None, event_type: str | None = None,
         from_timestamp: float | None = None, to_timestamp: float | None = None,
         limit: int = 100, after: tuple[int, int] | None = None,
-    ) -> list[dict[str, Any]]:
+    ) -> list[EventPageRow]:
         """Read finalized events with ledger positions, using the narrowest available index."""
         with self.lock:
-            candidates = None
+            candidates: list[IndexedEvent] | None = None
             if entity_id:
                 candidates = self.entity_event_index.get(entity_id, [])
             if event_type:
@@ -369,7 +393,7 @@ class Blockchain:
                 from_timestamp=from_timestamp, to_timestamp=to_timestamp, limit=limit, after=after,
             )
     
-    def get_chain_stats(self) -> dict[str, Any]:
+    def get_chain_stats(self) -> BlockchainStats:
         """
         Get statistics about the blockchain.
         
@@ -386,7 +410,7 @@ class Blockchain:
             "event_types": self.event_type_counts.copy()
         }
     
-    def to_dict(self) -> dict[str, Any]:
+    def to_dict(self) -> BlockchainSnapshot:
         """
         Convert blockchain to dictionary representation.
         
@@ -402,7 +426,7 @@ class Blockchain:
     @classmethod
     def from_dict(
         cls,
-        data: dict[str, Any],
+        data: Mapping[str, object],
         trusted_public_keys: dict[str, bytes] | None = None,
         node_identity: NodeIdentity | None = None,
     ) -> 'Blockchain':
@@ -418,7 +442,7 @@ class Blockchain:
             Blockchain instance
         """
         blockchain = cls(
-            name=data["name"],
+            name=cast(str, data["name"]),
             node_identity=node_identity,
             trusted_public_keys=trusted_public_keys,
         )
@@ -426,7 +450,7 @@ class Blockchain:
         # Clear genesis block and rebuild from data
         blockchain.chain.clear()
         
-        for block_data in data["chain"]:
+        for block_data in cast(Iterable[Mapping[str, object]], data["chain"]):
             block = Block.from_dict(block_data)
             blockchain.chain.append(block)
         
@@ -435,7 +459,7 @@ class Blockchain:
                 f"Chain integrity check failed after loading '{data['name']}'"
             )
 
-        blockchain.pending_events = data.get("pending_events", [])
+        blockchain.pending_events = cast(list[dict[str, object]], data.get("pending_events", []))
         blockchain._rebuild_event_indexes()
         return blockchain
     
@@ -461,7 +485,7 @@ class BlockchainQueryEngine:
     def __init__(self, blockchain: Blockchain) -> None:
         self.blockchain: Blockchain = blockchain
 
-    def get_events_by_entity(self, entity_id: str) -> list[dict[str, Any]]:
+    def get_events_by_entity(self, entity_id: str) -> list[dict[str, object]]:
         """Get all events for a specific entity across the entire chain."""
         with self.blockchain.lock:
             if (
@@ -476,14 +500,14 @@ class BlockchainQueryEngine:
                 events.extend(block.get_events_by_entity(entity_id))
             return events
 
-    def get_indexed_entity_events(self, entity_id: str) -> list[dict[str, Any]]:
+    def get_indexed_entity_events(self, entity_id: str) -> list[IndexedEvent]:
         """Get indexed events with block metadata for a specific entity."""
         with self.blockchain.lock:
             if hasattr(self.blockchain, 'entity_event_index'):
                 return deepcopy(self.blockchain.entity_event_index.get(entity_id, []))
             return []
 
-    def get_events_by_type(self, event_type: str) -> list[dict[str, Any]]:
+    def get_events_by_type(self, event_type: str) -> list[dict[str, object]]:
         """Get all events of a specific type across the entire chain."""
         with self.blockchain.lock:
             idx = self.blockchain.event_type_index
@@ -500,8 +524,8 @@ class BlockchainQueryEngine:
             return []
 
     def get_events_by_filter(
-        self, filter_func: Callable[[dict[str, Any]], bool]
-    ) -> list[dict[str, Any]]:
+        self, filter_func: Callable[[dict[str, object]], bool]
+    ) -> list[dict[str, object]]:
         """Get all events that match a custom filter function."""
         with self.blockchain.lock:
             events = []
