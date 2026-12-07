@@ -3,8 +3,6 @@
 Create channels and manage private data collections within channels.
 """
 
-from typing import Any
-
 from fastapi import APIRouter, Depends, HTTPException, status
 
 from hierachain.api.business.schemas import (
@@ -31,7 +29,7 @@ api_logger = SecureLogger("hierachain.api.business")
 )
 async def create_channel(
     channel_request: ChannelCreateRequest,
-    auth_context: dict[str, Any] = Depends(require_chain_access),
+    auth_context: dict[str, object] = Depends(require_chain_access),
     manager: HierarchyManager = Depends(get_hierarchy_manager),
 ) -> ChannelResponse:
     if not ResourcePermissionChecker.has_permission(auth_context, "channels:manage"):
@@ -124,7 +122,7 @@ async def get_channel(
 async def create_private_collection(
     channel_id: str,
     collection_request: PrivateCollectionCreateRequest,
-    auth_context: dict[str, Any] = Depends(require_chain_access),
+    auth_context: dict[str, object] = Depends(require_chain_access),
     manager: HierarchyManager = Depends(get_hierarchy_manager),
 ) -> ChannelResponse:
     if not ResourcePermissionChecker.has_permission(auth_context, "channels:manage"):

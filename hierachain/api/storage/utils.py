@@ -7,7 +7,8 @@ backward compatibility handling.
 """
 
 import re
-from typing import Any
+from collections.abc import Mapping
+from typing import NotRequired, TypedDict, TypeGuard, cast
 
 # CID Patterns
 CID_V0_PATTERN = re.compile(r'^Qm[1-9A-HJ-NP-Za-km-z]{44,}$')
@@ -46,7 +47,7 @@ def is_valid_cid(cid: str) -> bool:
     return False
 
 
-def is_cid_string(value: Any) -> bool:
+def is_cid_string(value: object) -> TypeGuard[str]:
     """
     Check if a value is a string that looks like a CID.
 
@@ -72,7 +73,20 @@ def is_cid_string(value: Any) -> bool:
     return value.startswith('Qm') or value.startswith('b')
 
 
-def _has_any_cid_field(data: dict[str, Any], cid_field: str) -> bool:
+class CIDFields(TypedDict):
+    cid: str
+    nonce: str | None
+    metadata: Mapping[str, object] | None
+
+
+class CIDReference(TypedDict):
+    cid: str
+    nonce: str
+    encrypted: bool
+    metadata: NotRequired[Mapping[str, object]]
+
+
+def _has_any_cid_field(data: Mapping[str, object], cid_field: str) -> bool:
     """Check if the data contains any valid CID fields."""
     if cid_field in data and is_cid_string(data[cid_field]):
         return True
@@ -80,7 +94,7 @@ def _has_any_cid_field(data: dict[str, Any], cid_field: str) -> bool:
     return bool(cid_fields and any(is_cid_string(data[f]) for f in cid_fields))
 
 
-def _has_onchain_fields(data: dict[str, Any], cid_field: str) -> bool:
+def _has_onchain_fields(data: Mapping[str, object], cid_field: str) -> bool:
     """Check if the data contains on-chain-specific non-CID fields."""
     standard_fields = {
         'entity_id', 'event', 'timestamp', 'data',
@@ -95,7 +109,7 @@ def _has_onchain_fields(data: dict[str, Any], cid_field: str) -> bool:
     return any(data.get(f) for f in data_fields)
 
 
-def detect_data_location(data: dict[str, Any], cid_field: str = "cid") -> str:
+def detect_data_location(data: Mapping[str, object], cid_field: str = "cid") -> str:
     """
     Detect whether data is stored on-chain or off-chain (IPFS).
 
@@ -117,7 +131,7 @@ def detect_data_location(data: dict[str, Any], cid_field: str = "cid") -> str:
     return "unknown"
 
 
-def extract_cid_info(data: dict[str, Any], prefix: str = "details") -> dict[str, Any] | None:
+def extract_cid_info(data: Mapping[str, object], prefix: str = "details") -> CIDFields | None:
     """
     Extract CID-related information from a data dictionary.
 
@@ -146,16 +160,16 @@ def extract_cid_info(data: dict[str, Any], prefix: str = "details") -> dict[str,
 
     return {
         "cid": cid,
-        "nonce": data.get(nonce_field),
-        "metadata": data.get(metadata_field)
+        "nonce": cast(str | None, data.get(nonce_field)),
+        "metadata": cast(Mapping[str, object] | None, data.get(metadata_field))
     }
 
 
 def normalize_data_field(
-    data: dict[str, Any],
+    data: Mapping[str, object],
     field_name: str,
     prefer_offchain: bool = True
-) -> tuple[Any | None, dict[str, Any] | None]:
+) -> tuple[object, CIDFields | None]:
     """
     Normalize a data field that can be either on-chain or off-chain.
 
@@ -198,8 +212,8 @@ def normalize_data_field(
 def build_cid_reference(
     cid: str,
     nonce: str,
-    metadata: dict[str, Any] | None = None
-) -> dict[str, Any]:
+    metadata: Mapping[str, object] | None = None
+) -> CIDReference:
     """
     Build a CID reference dictionary.
 
@@ -215,7 +229,7 @@ def build_cid_reference(
         >>> build_cid_reference("QmXx...", "abc123")
         {'cid': 'QmXx...', 'nonce': 'abc123', 'encrypted': True}
     """
-    ref: dict[str, Any] = {
+    ref: CIDReference = {
         "cid": cid,
         "nonce": nonce,
         "encrypted": True
@@ -227,7 +241,7 @@ def build_cid_reference(
     return ref
 
 
-def is_backward_compatible_data(data: dict[str, Any]) -> bool:
+def is_backward_compatible_data(data: Mapping[str, object]) -> bool:
     """
     Check if data structure is backward compatible (has inline data).
 

@@ -7,9 +7,10 @@ including ping/pong handling and dead connection detection.
 
 import asyncio
 import logging
-from collections.abc import Awaitable, Callable
+from collections.abc import Awaitable, Callable, Mapping
 from datetime import datetime
 
+from hierachain.api.websocket.registry import WebSocketConnection, WebSocketTransport
 from hierachain.serialization import dumps_json
 
 logger = logging.getLogger(__name__)
@@ -26,7 +27,7 @@ class ConnectionHealthHandler:
         self.ping_interval: int = ping_interval
         self.ping_timeout: int = ping_timeout
     
-    async def ping_connection(self, websocket, connection_id: str) -> bool:
+    async def ping_connection(self, websocket: WebSocketTransport, connection_id: str) -> bool:
         """
         Ping a single connection.
         
@@ -47,7 +48,7 @@ class ConnectionHealthHandler:
             return False
     
     async def _check_single_connection(
-        self, connection_id: str, conn
+        self, connection_id: str, conn: WebSocketConnection
     ) -> bool:
         """Check if a single connection is dead."""
         if conn.is_closed:
@@ -58,7 +59,7 @@ class ConnectionHealthHandler:
 
     @staticmethod
     async def _disconnect_dead_connections(
-        dead_connections: list,
+        dead_connections: list[str],
         disconnect_callback: Callable[[str], Awaitable[None]]
     ) -> None:
         """Disconnect all dead connections."""
@@ -70,9 +71,9 @@ class ConnectionHealthHandler:
 
     async def check_dead_connections(
         self,
-        active_connections: dict,
+        active_connections: Mapping[str, WebSocketConnection],
         disconnect_callback: Callable[[str], Awaitable[None]]
-    ) -> list:
+    ) -> list[str]:
         """
         Check all connections and identify dead ones.
         
@@ -101,12 +102,12 @@ class PingLoopRunner:
     
     def __init__(self, health_handler: ConnectionHealthHandler) -> None:
         self._health_handler: ConnectionHealthHandler = health_handler
-        self._running = False
-        self._task: asyncio.Task | None = None
+        self._running: bool = False
+        self._task: asyncio.Task[None] | None = None
     
     async def start(
         self,
-        active_connections_getter: Callable[[], dict],
+        active_connections_getter: Callable[[], Mapping[str, WebSocketConnection]],
         disconnect_callback: Callable[[str], Awaitable[None]]
     ) -> None:
         """Start the ping loop."""
@@ -116,7 +117,7 @@ class PingLoopRunner:
         )
     
     @property
-    def task(self) -> asyncio.Task | None:
+    def task(self) -> asyncio.Task[None] | None:
         """Get the current ping task."""
         return self._task
     
@@ -132,7 +133,7 @@ class PingLoopRunner:
     
     async def _run_loop(
         self,
-        active_connections_getter: Callable[[], dict],
+        active_connections_getter: Callable[[], Mapping[str, WebSocketConnection]],
         disconnect_callback: Callable[[str], Awaitable[None]]
     ) -> None:
         """Background task to ping connections and detect dead connections."""

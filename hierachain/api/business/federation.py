@@ -1,5 +1,5 @@
 from collections.abc import Callable
-from typing import Annotated, Any, TypeVar
+from typing import Annotated, TypeVar
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, HTTPException, Request, Response
@@ -30,7 +30,7 @@ async def _principal(request: Request, permission: str) -> str:
     verifier = _get_active_verifier(request)
     if verifier is None or not verifier.enabled:
         raise HTTPException(401, "Federation requires authentication", headers=NO_STORE)
-    context: dict[str, Any] = await verifier(request)
+    context: dict[str, object] = await verifier(request)
     user_id = authenticated_user_id(context)
     if user_id is None or not ResourcePermissionChecker.has_permission(context, permission):
         raise HTTPException(403, "Federation permission required", headers=NO_STORE)

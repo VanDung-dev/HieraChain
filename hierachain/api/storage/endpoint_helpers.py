@@ -6,7 +6,8 @@ in FastAPI endpoints with BackgroundTasks support.
 """
 
 import asyncio
-from typing import Any
+from collections.abc import Mapping
+from typing import TYPE_CHECKING, cast
 
 from fastapi import BackgroundTasks
 
@@ -15,9 +16,13 @@ from hierachain.api.storage.ipfs_client import (
     IPFSError,
     create_ipfs_client_from_env,
 )
-from hierachain.api.storage.utils import is_cid_string
+from hierachain.api.storage.utils import CIDFields, is_cid_string
 from hierachain.config.settings import settings
 from hierachain.security.secure_logging import SecureLogger
+from hierachain.serialization import JSONValue
+
+if TYPE_CHECKING:
+    from hierachain.api.ledger.schemas import EventRequest
 
 logger = SecureLogger("hierachain.storage.endpoint_helpers")
 
@@ -54,11 +59,15 @@ def is_ipfs_enabled() -> bool:
     return settings.IPFS_ENABLED
 
 
+class UploadedCID(CIDFields):
+    size: int
+
+
 async def upload_to_ipfs_background(
-    data: dict[str, Any],
-    metadata: dict[str, Any] | None = None,
+    data: Mapping[str, object],
+    metadata: Mapping[str, object] | None = None,
     background_tasks: BackgroundTasks | None = None
-) -> dict[str, Any]:
+) -> UploadedCID:
     """
     Upload data to IPFS in background task.
 
@@ -110,8 +119,8 @@ async def upload_to_ipfs_background(
 async def download_from_ipfs(
     cid: str,
     nonce: str | None,
-    metadata: dict[str, Any] | None = None
-) -> dict[str, Any]:
+    metadata: Mapping[str, object] | None = None
+) -> JSONValue:
     """
     Download and decrypt data from IPFS.
 
@@ -121,7 +130,7 @@ async def download_from_ipfs(
         metadata: Optional metadata used as AAD
 
     Returns:
-        Decrypted data as dict
+        Decrypted JSON value
 
     Raises:
         IPFSError: If download or decryption fails
@@ -145,9 +154,9 @@ async def download_from_ipfs(
 
 
 def process_event_details(
-    event_request: Any,
+    event_request: "EventRequest",
     background_tasks: BackgroundTasks | None = None
-) -> tuple[dict[str, Any] | None, dict[str, Any] | None]:
+) -> tuple[dict[str, object] | None, CIDFields | None]:
     """
     Process event details - either use inline data or upload to IPFS.
 
@@ -187,9 +196,9 @@ def process_event_details(
 
 
 async def resolve_cid_field(
-    data: dict[str, Any],
+    data: dict[str, object],
     field_prefix: str
-) -> dict[str, Any]:
+) -> dict[str, object]:
     """
     Resolve CID field to actual data if present.
 
@@ -209,15 +218,16 @@ async def resolve_cid_field(
     metadata_field = f"{field_prefix}_metadata"
 
     # Check if CID exists
-    if cid_field not in data or not is_cid_string(data[cid_field]):
+    cid = data.get(cid_field)
+    if not is_cid_string(cid):
         return data
 
     # Download and decrypt
     try:
         resolved_data = await download_from_ipfs(
-            cid=data[cid_field],
-            nonce=data.get(nonce_field),
-            metadata=data.get(metadata_field)
+            cid=cid,
+            nonce=cast(str | None, data.get(nonce_field)),
+            metadata=cast(Mapping[str, object] | None, data.get(metadata_field))
         )
 
         # Add resolved data to result
@@ -243,9 +253,9 @@ async def resolve_cid_field(
 
 
 async def resolve_event_details(
-    event: dict[str, Any],
+    event: dict[str, object],
     resolve: bool = False
-) -> dict[str, Any]:
+) -> dict[str, object]:
     """
     Resolve event details from IPFS if requested.
 
@@ -263,9 +273,9 @@ async def resolve_event_details(
 
 
 async def resolve_multiple_events(
-    events: list[dict[str, Any]],
+    events: list[dict[str, object]],
     resolve: bool = False
-) -> list[dict[str, Any]]:
+) -> list[dict[str, object]]:
     """
     Resolve details for multiple events.
 

@@ -10,8 +10,10 @@ IPFS Integration:
 - Reduces WebSocket message size significantly
 """
 
+from collections.abc import Mapping
 from datetime import datetime
 from enum import Enum
+from typing import cast
 
 from hierachain.api.storage.utils import format_cid_display
 
@@ -33,7 +35,7 @@ class WebSocketMessageBuilder:
     """Helper class to build WebSocket messages."""
     
     @staticmethod
-    def _optimize_event_payload(event_data: dict) -> dict:
+    def _optimize_event_payload(event_data: Mapping[str, object]) -> dict[str, object]:
         """
         Optimize event payload for WebSocket by keeping CID references compact.
 
@@ -49,14 +51,14 @@ class WebSocketMessageBuilder:
                 # Replace with reference indicator
                 optimized['details'] = {
                     "_offchain": True,
-                    "cid": format_cid_display(event_data['details_cid']),
+                    "cid": format_cid_display(cast(str, event_data['details_cid'])),
                     "note": "Fetch via REST API with resolve_cid=true"
                 }
 
         return optimized
 
     @staticmethod
-    def _optimize_block_events(block_data: dict) -> dict:
+    def _optimize_block_events(block_data: Mapping[str, object]) -> dict[str, object]:
         """Optimize all events in a block for WebSocket transmission."""
         optimized_block = dict(block_data)
 
@@ -69,7 +71,7 @@ class WebSocketMessageBuilder:
         return optimized_block
 
     @staticmethod
-    def build_block_added(chain_name: str, block_data: dict, optimize: bool = True) -> dict:
+    def build_block_added(chain_name: str, block_data: Mapping[str, object], optimize: bool = True) -> dict[str, object]:
         """
         Build block added message.
 
@@ -94,10 +96,10 @@ class WebSocketMessageBuilder:
     @staticmethod
     def build_event(
         chain_name: str,
-        event_data: dict,
+        event_data: Mapping[str, object],
         event_type: str | None = None,
         optimize: bool = True
-    ) -> dict:
+    ) -> dict[str, object]:
         """
         Build event message.
 
@@ -112,7 +114,7 @@ class WebSocketMessageBuilder:
         """
         data = WebSocketMessageBuilder._optimize_event_payload(event_data) if optimize else event_data
 
-        message = {
+        message: dict[str, object] = {
             "type": WebSocketMessageType.EVENT,
             "chain_name": chain_name,
             "data": data,
@@ -124,11 +126,11 @@ class WebSocketMessageBuilder:
         return message
     
 # Module-level builder functions for backward compatibility
-def build_block_added(chain_name: str, block_data: dict) -> dict:
+def build_block_added(chain_name: str, block_data: Mapping[str, object]) -> dict[str, object]:
     """Build block added message."""
     return WebSocketMessageBuilder.build_block_added(chain_name, block_data)
 
 
-def build_event_message(chain_name: str, event_data: dict, event_type: str | None = None) -> dict:
+def build_event_message(chain_name: str, event_data: Mapping[str, object], event_type: str | None = None) -> dict[str, object]:
     """Build event message."""
     return WebSocketMessageBuilder.build_event(chain_name, event_data, event_type)

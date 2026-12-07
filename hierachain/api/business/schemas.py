@@ -11,7 +11,7 @@ IPFS Integration:
 - Backward compatible with existing on-chain data
 """
 
-from typing import Any, Literal
+from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field
 
@@ -36,7 +36,7 @@ class ChannelCreateRequest(BaseModel):
     organizations: list[str] = Field(
         ..., description="List of organization IDs participating in the channel"
     )
-    policy: dict[str, Any] = Field(
+    policy: dict[str, object] = Field(
         ..., description="Channel access and endorsement policies"
     )
 
@@ -77,7 +77,7 @@ class PrivateCollectionCreateRequest(BaseModel):
     members: list[str] = Field(
         ..., description="List of organization IDs that are members of this collection"
     )
-    config: dict[str, Any] = Field(
+    config: dict[str, object] = Field(
         ..., description="Collection configuration parameters"
     )
 
@@ -104,7 +104,7 @@ class OrganizationRequest(BaseModel):
     )
     
     org_id: str = Field(..., description="Unique organization identifier")
-    ca_config: dict[str, Any] = Field(
+    ca_config: dict[str, object] = Field(
         ..., description="Certificate authority configuration"
     )
 

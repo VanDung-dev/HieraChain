@@ -5,7 +5,6 @@ List chains, get chain stats, and create sub-chains.
 
 import os
 import re
-from typing import Any
 
 from fastapi import APIRouter, Depends, HTTPException, status
 from fastapi.responses import JSONResponse
@@ -51,8 +50,8 @@ def validate_chain_exists(
 )
 async def list_chains(
     manager: HierarchyManager = Depends(get_hierarchy_manager),
-    auth_context: dict[str, Any] = Depends(require_chain_access),
-):
+    auth_context: dict[str, object] = Depends(require_chain_access),
+) -> list[ChainInfoResponse]:
     try:
         chains = []
 
@@ -90,7 +89,7 @@ async def list_chains(
         ) from e
 
 
-def _calculate_basic_chain_stats(chain) -> tuple[int, int]:
+def _calculate_basic_chain_stats(chain: Blockchain) -> tuple[int, int]:
     chain_blocks = getattr(chain, 'chain', [])
     total_blocks = len(chain_blocks)
     total_events = sum(len(getattr(block, 'events', [])) for block in chain_blocks)
@@ -118,7 +117,7 @@ def _get_extended_chain_stats(
 async def get_chain_stats(
     chain_name: str,
     manager: HierarchyManager = Depends(get_hierarchy_manager)
-):
+) -> ChainStatsResponse:
     try:
         chain = get_chain_by_name(manager, chain_name)
         if not chain:
@@ -151,7 +150,7 @@ async def get_chain_stats(
 
 def _ensure_main_chain(manager: HierarchyManager) -> None:
     """Ensures the main chain is initialized in the manager."""
-    main_chain = manager.get_main_chain()
+    main_chain: MainChain = manager.get_main_chain()
     if not main_chain:
         main_chain = MainChain()
         manager.set_main_chain(main_chain)
@@ -194,7 +193,7 @@ async def create_sub_chain(
     chain_name: str,
     chain_type: str = "generic",
     manager: HierarchyManager = Depends(get_hierarchy_manager)
-):
+) -> JSONResponse:
     if not re.match(r'^[a-zA-Z0-9_\-]+$', chain_name):
         raise HTTPException(
             status_code=400,

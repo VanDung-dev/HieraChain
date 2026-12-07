@@ -6,7 +6,7 @@ Add business events to a sub-chain with optional off-chain
 
 import re
 import time
-from typing import Annotated, Any
+from typing import Annotated, cast
 
 from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Query
 from starlette.concurrency import run_in_threadpool
@@ -15,6 +15,7 @@ from hierachain.api.ledger.access import authenticated_user_id, require_chain_re
 from hierachain.api.ledger.depds import get_hierarchy_manager
 from hierachain.api.ledger.schemas import ChannelEventStatusResponse, EventRequest, EventResponse, EventStatusResponse
 from hierachain.api.storage.endpoint_helpers import process_event_details
+from hierachain.api.storage.utils import CIDFields
 from hierachain.api.websocket.manager import ws_manager
 from hierachain.config.settings import get_settings
 from hierachain.consensus.ordering.types import OrderingBackpressureError, OrderingStatus, OrderingUnavailableError
@@ -59,7 +60,7 @@ def _auth_disabled() -> bool:
         return False
 
 
-def _resolve_submitter(auth_context: dict[str, Any], fallback: str | None = None) -> str:
+def _resolve_submitter(auth_context: dict[str, object], fallback: str | None = None) -> str:
     user_id = auth_context.get("user_id")
     if isinstance(user_id, str) and user_id.strip():
         return user_id
@@ -72,17 +73,17 @@ def _resolve_submitter(auth_context: dict[str, Any], fallback: str | None = None
 
 def _build_event_data(
     event_request: EventRequest,
-    inline_details: dict | None,
-    cid_info: dict | None,
+    inline_details: dict[str, object] | None,
+    cid_info: CIDFields | None,
     submitted_by: str | None = None,
-) -> dict:
+) -> dict[str, object]:
     fields = normalize_ledger_event_fields({
         "entity_id": event_request.entity_id,
         "event_type": event_request.event_type,
         "details": inline_details,
     })
 
-    event: dict = {
+    event: dict[str, object] = {
         "entity_id": fields["entity_id"],
         "event": fields["event_type"],
         "event_type": fields["event_type"],
@@ -116,7 +117,7 @@ def _build_event_data(
 def _log_event_success(
     chain_name: str,
     safe_entity_id: str,
-    cid_info: dict | None
+    cid_info: CIDFields | None
 ) -> None:
     if cid_info:
         api_logger.info(
@@ -145,9 +146,9 @@ async def add_event(
     chain_name: str,
     event_request: EventRequest,
     background_tasks: BackgroundTasks,
-    auth_context: dict[str, Any] = Depends(require_event_access),
+    auth_context: dict[str, object] = Depends(require_event_access),
     manager: HierarchyManager = Depends(get_hierarchy_manager)
-):
+) -> EventResponse:
     if not re.match(r"^[a-zA-Z0-9_-]+$", chain_name):
         raise HTTPException(
             status_code=400,
@@ -183,7 +184,7 @@ async def add_event(
     except ValueError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
 
-    _log_event_success(chain_name, event["entity_id"], cid_info)
+    _log_event_success(chain_name, cast(str, event["entity_id"]), cid_info)
     event_id = result.event_id
     if result.newly_journaled:
         await ws_manager.broadcast_event(chain_name, {**event, "event_id": event_id})
@@ -234,14 +235,14 @@ async def add_channel_event(
     org_id: str,
     event_request: EventRequest,
     background_tasks: BackgroundTasks,
-    auth_context: dict[str, Any] = Depends(require_event_access),
+    auth_context: dict[str, object] = Depends(require_event_access),
     manager: HierarchyManager = Depends(get_hierarchy_manager),
 ) -> EventResponse:
     channel = await run_in_threadpool(manager.get_channel, channel_id)
     if channel is None:
         raise HTTPException(status_code=404, detail=f"Channel '{channel_id}' not found")
 
-    user_id = auth_context.get("user_id")
+    user_id: object = auth_context.get("user_id")
     if not (isinstance(user_id, str) and user_id.strip()):
         if _auth_disabled():
             fallback = event_request.sender
@@ -297,7 +298,7 @@ async def add_channel_event(
 def get_channel_event_status(
     channel_id: str,
     event_id: Annotated[str, Query(min_length=1)],
-    auth_context: dict[str, Any] = Depends(require_chain_access),
+    auth_context: dict[str, object] = Depends(require_chain_access),
     manager: HierarchyManager = Depends(get_hierarchy_manager),
 ) -> ChannelEventStatusResponse:
     channel = manager.get_channel(channel_id)

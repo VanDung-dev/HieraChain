@@ -7,7 +7,7 @@ import threading
 import time
 import uuid
 from collections.abc import Callable
-from typing import Any
+from typing import TYPE_CHECKING
 
 from fastapi import APIRouter, Depends, HTTPException, Request, status
 from starlette.concurrency import run_in_threadpool
@@ -32,6 +32,9 @@ from hierachain.security.verify.api_key_verifier import require_chain_access
 from hierachain.security.verify.signature_verifier import SignatureVerifier
 from hierachain.serialization import loads_json
 
+if TYPE_CHECKING:
+    from hierachain.adapters.database.auth_state import RedisApiStateStore, SQLiteApiStateStore
+
 logger = SecureLogger("hierachain.api.admin")
 router = APIRouter(prefix="/api/admin", tags=["HieraChain-admin (System & Admin)"])
 
@@ -46,12 +49,12 @@ _seen_nonces: dict[str, tuple[float, str]] = {}
 _nonce_lock = threading.Lock()
 _trusted_senders: tuple[str, float, frozenset[str]] | None = None
 _trusted_senders_lock = threading.Lock()
-_api_state_store: Any = None
+_api_state_store: "RedisApiStateStore | SQLiteApiStateStore | None" = None
 _api_state_config: tuple[str, str] | None = None
 _api_state_lock = threading.Lock()
 
 
-def _get_api_state_store() -> Any:
+def _get_api_state_store() -> "RedisApiStateStore | SQLiteApiStateStore | None":
     """Return the configured shared replay/rate-limit store, if any."""
     global _api_state_store, _api_state_config
     settings = get_settings()
@@ -64,7 +67,7 @@ def _get_api_state_store() -> Any:
             )
 
             if config[0]:
-                store: Any = RedisApiStateStore(config[0])
+                store: RedisApiStateStore | SQLiteApiStateStore | None = RedisApiStateStore(config[0])
             elif config[1]:
                 store = SQLiteApiStateStore(config[1])
             else:
@@ -77,7 +80,9 @@ def _get_api_state_store() -> Any:
 def _consume_nonce(nonce: str) -> Callable[[], None]:
     try:
         store = _get_api_state_store()
-        reservation = store.reserve_nonce(nonce, time.time(), _NONCE_TTL_SECONDS) if store is not None else None
+        reservation: str | None = (
+            store.reserve_nonce(nonce, time.time(), _NONCE_TTL_SECONDS) if store is not None else None
+        )
     except Exception as exc:
         logger.error("Replay protection store is unavailable", error=str(exc))
         raise HTTPException(
@@ -122,7 +127,7 @@ def _release_unjournaled_nonce(release: Callable[[], None]) -> None:
 
 
 def _admit_secure_event(
-    add_event: Callable[[dict[str, Any]], str], event_data: dict[str, Any], nonce: str,
+    add_event: Callable[[dict[str, object]], str], event_data: dict[str, object], nonce: str,
 ) -> str:
     release = _consume_nonce(nonce)
     try:
@@ -249,7 +254,7 @@ def get_current_key_provider() -> LocalKeyProvider:
 async def verify_identity(
     request: VerifyIdentityRequest,
     key_provider: LocalKeyProvider = Depends(get_current_key_provider)
-):
+) -> VerifyIdentityResponse:
     """
     Verify node identity by signing a challenge.
     Used by management tools to confirm this node is a legitimate member of the network.
@@ -276,7 +281,7 @@ async def verify_identity(
     "/status",
     response_model=NodeStatusResponse,
 )
-async def get_status(manager: HierarchyManager = Depends(get_hierarchy_manager)):
+async def get_status(manager: HierarchyManager = Depends(get_hierarchy_manager)) -> NodeStatusResponse:
     """
     Get detailed node status report.
     """
@@ -291,7 +296,7 @@ async def get_status(manager: HierarchyManager = Depends(get_hierarchy_manager))
     minutes, seconds = divmod(rem, 60)
 
     if days > 0:
-        uptime_str = f"{days}d {hours}h {minutes}m"
+        uptime_str: str = f"{days}d {hours}h {minutes}m"
     else:
         uptime_str = f"{hours}h {minutes}m {seconds}s"
 
@@ -316,7 +321,7 @@ async def add_secure_event(
     chain_name: str,
     request: SecureEventRequest,
     manager: HierarchyManager = Depends(get_hierarchy_manager)
-):
+) -> SecureEventResponse:
     """
     High-integrity event submission.
     Mandates synchronous validation of signatures and data integrity.

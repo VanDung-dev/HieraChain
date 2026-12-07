@@ -3,8 +3,6 @@
 Register and query organisations with their CA configuration.
 """
 
-from typing import Any
-
 from fastapi import APIRouter, Depends, HTTPException, status
 
 from hierachain.api.business.schemas import (
@@ -36,7 +34,7 @@ api_logger = SecureLogger("hierachain.api.business")
 )
 async def register_organization(
     org_request: OrganizationRequest,
-    auth_context: dict[str, Any] = Depends(require_chain_access),
+    auth_context: dict[str, object] = Depends(require_chain_access),
     manager: HierarchyManager = Depends(get_hierarchy_manager),
 ) -> OrganizationResponse:
     if not ResourcePermissionChecker.has_permission(
@@ -107,7 +105,7 @@ async def register_organization(
 async def register_organization_member(
     org_id: str,
     member_request: OrganizationMemberRequest,
-    auth_context: dict[str, Any] = Depends(require_chain_access),
+    auth_context: dict[str, object] = Depends(require_chain_access),
     manager: HierarchyManager = Depends(get_hierarchy_manager),
 ) -> OrganizationMemberResponse:
     user_id = auth_context.get("user_id")
@@ -143,7 +141,7 @@ async def register_organization_member(
         )
 
     role = member_request.role
-    identity = {"user_id": member_id, "org_id": org_id, "role": role}
+    identity: dict[str, object] = {"user_id": member_id, "org_id": org_id, "role": role}
     try:
         manager.register_organization_member(org_id, member_id, identity, role, actor_user_id=user_id)
     except PermissionError as e:

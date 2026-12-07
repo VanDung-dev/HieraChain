@@ -8,6 +8,7 @@ Only authorized nodes with the correct encryption keys can decrypt the data.
 
 import json
 import os
+from collections.abc import Mapping
 
 from cryptography.hazmat.backends import default_backend
 from cryptography.hazmat.primitives import hashes
@@ -15,7 +16,7 @@ from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 from cryptography.hazmat.primitives.kdf.pbkdf2 import PBKDF2HMAC
 
 from hierachain.security.secure_logging import SecureLogger
-from hierachain.serialization import dumps_canonical_json, loads_json
+from hierachain.serialization import JSONValue, dumps_canonical_json, loads_json
 
 logger = SecureLogger("hierachain.storage.encryption")
 
@@ -52,14 +53,14 @@ class AESEncryption:
             EncryptionError: If key is invalid
         """
         if encryption_key is None:
-            self._key = AESGCM.generate_key(bit_length=256)
+            self._key: bytes = AESGCM.generate_key(bit_length=256)
         else:
             self._key = encryption_key
 
         if len(self._key) != 32:
             raise EncryptionError("Encryption key must be exactly 32 bytes (256 bits)")
 
-        self._aesgcm = AESGCM(self._key)
+        self._aesgcm: AESGCM = AESGCM(self._key)
 
     @property
     def key(self) -> bytes:
@@ -172,7 +173,7 @@ class AESEncryption:
             logger.error("Decryption failed", error=str(e))
             raise EncryptionError(f"Decryption failed (data may be tampered): {e!s}")
 
-    def encrypt_json(self, data: dict, associated_data: bytes | None = None) -> tuple[bytes, bytes]:
+    def encrypt_json(self, data: Mapping[str, object], associated_data: bytes | None = None) -> tuple[bytes, bytes]:
         """
         Convenience method to encrypt JSON-serializable data.
 
@@ -194,7 +195,7 @@ class AESEncryption:
         ciphertext: bytes,
         nonce: bytes,
         associated_data: bytes | None = None
-    ) -> dict:
+    ) -> JSONValue:
         """
         Convenience method to decrypt JSON data.
 
@@ -204,7 +205,7 @@ class AESEncryption:
             associated_data: Optional AAD
 
         Returns:
-            Decrypted dictionary
+            Decrypted JSON value
         """
         plaintext = self.decrypt(ciphertext, nonce, associated_data)
         try:

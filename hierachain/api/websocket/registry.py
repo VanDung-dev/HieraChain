@@ -6,14 +6,20 @@ This module provides connection registry for tracking WebSocket connections.
 
 import asyncio
 import logging
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
 from datetime import datetime
-from typing import Any
+from typing import Protocol
 
 from hierachain.serialization import dumps_json
 
 logger = logging.getLogger(__name__)
+
+
+class WebSocketTransport(Protocol):
+    async def send_text(self, data: str, /) -> None: ...
+
+    async def close(self) -> None: ...
 
 
 @dataclass
@@ -23,21 +29,21 @@ class WebSocketSubscription:
     chain_name: str
     event_types: set[str] = field(default_factory=set)
     subscribed_at: datetime = field(default_factory=datetime.now)
-    metadata: dict[str, Any] = field(default_factory=dict)
+    metadata: dict[str, object] = field(default_factory=dict)
 
 
 class WebSocketConnection:
     """Represents a single WebSocket connection"""
     
-    def __init__(self, connection_id: str, websocket, subscription: WebSocketSubscription) -> None:
+    def __init__(self, connection_id: str, websocket: WebSocketTransport, subscription: WebSocketSubscription) -> None:
         self.connection_id: str = connection_id
-        self.websocket = websocket
+        self.websocket: WebSocketTransport = websocket
         self.subscription: WebSocketSubscription = subscription
-        self._closed = False
+        self._closed: bool = False
         self.authorize_chain: Callable[[str], bool] | None = None
         self.authorize_resource: Callable[[str, bool], bool] | None = None
         
-    async def send(self, message: dict) -> None:
+    async def send(self, message: Mapping[str, object]) -> None:
         """Send message to client"""
         if self._closed:
             return
@@ -48,7 +54,7 @@ class WebSocketConnection:
             logger.error(f"Error sending to {self.connection_id}: {e}")
             self._closed = True
             
-    async def send_json(self, data: Any) -> None:
+    async def send_json(self, data: object) -> None:
         """Send JSON data to client"""
         await self.send({"data": data, "timestamp": datetime.now().isoformat()})
         
@@ -68,11 +74,11 @@ class ConnectionRegistry:
     Handles connection lifecycle and tracking.
     """
     
-    def __init__(self, max_connections_getter=None) -> None:
+    def __init__(self, max_connections_getter: Callable[[], int] | None = None) -> None:
         # Use getter function for dynamic max_connections
-        self._max_connections_getter = max_connections_getter or (lambda: 1000)
+        self._max_connections_getter: Callable[[], int] = max_connections_getter or (lambda: 1000)
         self.active_connections: dict[str, WebSocketConnection] = {}
-        self._lock = asyncio.Lock()
+        self._lock: asyncio.Lock = asyncio.Lock()
         
     @property
     def count(self) -> int:
@@ -116,12 +122,12 @@ class ConnectionRegistry:
     
 def create_connection(
     connection_id: str,
-    websocket,
+    websocket: WebSocketTransport,
     chain_name: str,
     auth_token: str | None = None
 ) -> WebSocketConnection:
     """Create a new WebSocket connection object."""
-    metadata = {"auth_token": auth_token} if auth_token else {}
+    metadata: dict[str, object] = {"auth_token": auth_token} if auth_token else {}
     subscription = WebSocketSubscription(
         subscription_id=connection_id,
         chain_name=chain_name,

@@ -10,13 +10,21 @@ ensuring that all data stored remains within the enterprise boundary.
 
 import json
 import os
-from typing import Any
+from collections.abc import Mapping
+from typing import NotRequired, Self, TypedDict
 
 import httpx
 
 from hierachain.api.storage.encryption import AESEncryption, EncryptionError
 from hierachain.security.secure_logging import SecureLogger
-from hierachain.serialization import dumps_canonical_json, loads_json
+from hierachain.serialization import (
+    JSONObject,
+    JSONValue,
+    dumps_canonical_json,
+    loads_json,
+    require_json_object,
+    require_json_string,
+)
 
 logger = SecureLogger("hierachain.storage.ipfs_client")
 
@@ -24,6 +32,14 @@ logger = SecureLogger("hierachain.storage.ipfs_client")
 class IPFSError(Exception):
     """Base exception for IPFS-related errors."""
 
+
+
+class IPFSUploadResult(TypedDict):
+    cid: str
+    size: int
+    encrypted: bool
+    nonce: NotRequired[str | None]
+    metadata: NotRequired[Mapping[str, object]]
 
 
 def _parse_multiaddr(addr: str) -> tuple[str, int]:
@@ -50,6 +66,9 @@ class IPFSClient:
     - CIDs can be public, but underlying data remains secure
     """
 
+    _host: str
+    _port: int
+
     def __init__(
         self,
         ipfs_host: str = "/ip4/127.0.0.1/tcp/5001",
@@ -74,7 +93,7 @@ class IPFSClient:
         self._auto_pin: bool = auto_pin
 
         # Initialize encryption
-        self._encryption = AESEncryption(encryption_key)
+        self._encryption: AESEncryption = AESEncryption(encryption_key)
 
         # Lazy connection - only connect when needed
         self._client: httpx.Client | None = None
@@ -127,8 +146,8 @@ class IPFSClient:
         _ = self.client
 
     def upload_bytes(
-        self, data: bytes, encrypt: bool = True, metadata: dict[str, Any] | None = None
-    ) -> dict[str, Any]:
+        self, data: bytes, encrypt: bool = True, metadata: Mapping[str, object] | None = None
+    ) -> IPFSUploadResult:
         """
         Upload raw bytes to IPFS with optional encryption.
 
@@ -161,8 +180,8 @@ class IPFSClient:
 
                 # Encrypt data
                 ciphertext, nonce = self._encryption.encrypt(data, aad)
-                upload_data = ciphertext
-                nonce_hex = nonce.hex()
+                upload_data: bytes = ciphertext
+                nonce_hex: str | None = nonce.hex()
 
                 logger.debug(
                     "Data encrypted for IPFS upload",
@@ -182,10 +201,10 @@ class IPFSClient:
             )
             resp.raise_for_status()
             # Kubo returns NDJSON; first line has the Hash
-            result = loads_json(resp.content)
-            cid = result["Hash"]
+            result = require_json_object(loads_json(resp.content))
+            cid = require_json_string(result["Hash"])
 
-            response = {
+            response: IPFSUploadResult = {
                 "cid": cid,
                 "size": len(upload_data),
                 "encrypted": encrypt,
@@ -217,7 +236,7 @@ class IPFSClient:
         cid: str,
         encrypted: bool = True,
         nonce: str | None = None,
-        metadata: dict[str, Any] | None = None,
+        metadata: Mapping[str, object] | None = None,
     ) -> bytes:
         """
         Download and optionally decrypt data from IPFS.
@@ -285,8 +304,8 @@ class IPFSClient:
             raise IPFSError(f"Failed to download data from CID {cid}: {e!s}")
 
     def upload_json(
-        self, data: dict, encrypt: bool = True, metadata: dict[str, Any] | None = None
-    ) -> dict[str, Any]:
+        self, data: Mapping[str, object], encrypt: bool = True, metadata: Mapping[str, object] | None = None
+    ) -> IPFSUploadResult:
         """
         Upload JSON data to IPFS with optional encryption.
 
@@ -309,8 +328,8 @@ class IPFSClient:
         cid: str,
         encrypted: bool = True,
         nonce: str | None = None,
-        metadata: dict[str, Any] | None = None,
-    ) -> dict:
+        metadata: Mapping[str, object] | None = None,
+    ) -> JSONValue:
         """
         Download and optionally decrypt JSON data from IPFS.
 
@@ -321,7 +340,7 @@ class IPFSClient:
             metadata: Optional metadata used as AAD
 
         Returns:
-            Decrypted dictionary
+            Decrypted JSON value
         """
         try:
             json_bytes = self.download_bytes(
@@ -397,10 +416,10 @@ class IPFSClient:
             self._ensure_connected()
             resp = self.client.post("/api/v0/pin/ls")
             resp.raise_for_status()
-            pins = loads_json(resp.content)
+            pins = require_json_object(loads_json(resp.content))
 
             # Extract CIDs from pins dict
-            cids = list(pins["Keys"].keys()) if "Keys" in pins else []
+            cids = list(require_json_object(pins["Keys"])) if "Keys" in pins else []
 
             logger.debug("Listed pinned content", count=len(cids))
             return cids
@@ -411,7 +430,7 @@ class IPFSClient:
 
     # ---- Misc ----
 
-    def get_stats(self, cid: str) -> dict[str, Any]:
+    def get_stats(self, cid: str) -> JSONValue:
         """
         Get statistics for a CID.
 
@@ -454,7 +473,7 @@ class IPFSClient:
             logger.debug("Content not available", cid=cid)
             return False
 
-    def get_daemon_version(self) -> dict[str, Any]:
+    def get_daemon_version(self) -> JSONObject:
         """
         Get IPFS daemon version information.
 
@@ -468,7 +487,7 @@ class IPFSClient:
             self._ensure_connected()
             resp = self.client.post("/api/v0/version")
             resp.raise_for_status()
-            version = loads_json(resp.content)
+            version = require_json_object(loads_json(resp.content))
 
             # Safe access to Version key with default value
             logger.debug(
@@ -492,11 +511,11 @@ class IPFSClient:
             finally:
                 self._client = None
 
-    def __enter__(self):
+    def __enter__(self) -> Self:
         """Context manager entry."""
         return self
 
-    def __exit__(self, *exc) -> None:
+    def __exit__(self, *exc: object) -> None:
         """Context manager exit."""
         self.close()
 

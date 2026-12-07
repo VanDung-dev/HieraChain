@@ -16,9 +16,9 @@ import os
 import time
 import traceback
 import warnings
+from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from pathlib import Path
-from typing import Any, cast
 
 from fastapi import APIRouter, Depends, FastAPI, HTTPException, Request
 from fastapi.middleware.cors import CORSMiddleware
@@ -43,6 +43,7 @@ from hierachain.api.middleware import (
 from hierachain.api.websocket.manager import ws_manager
 from hierachain.config.logging import LOGGING_CONFIG
 from hierachain.config.settings import (
+    CORSConfig,
     Settings,
     _configured_database_url,
     get_settings,
@@ -81,25 +82,27 @@ def _load_production_key_manager() -> KeyManager:
         raise RuntimeError("Cannot load HRC_API_KEYS_FILE") from exc
     if not isinstance(records, dict) or not records:
         raise RuntimeError("HRC_API_KEYS_FILE must contain a nonempty key map")
+    expirations: list[int | float | None] = []
     for api_key, details in records.items():
+        if not isinstance(details, dict):
+            raise RuntimeError("HRC_API_KEYS_FILE contains an invalid key record")
+        user_id = details.get("user_id")
+        permissions = details.get("permissions")
+        expires_at = details.get("expires_at")
         if (
-            not isinstance(api_key, str)
-            or len(api_key) < 32
-            or not isinstance(details, dict)
+            len(api_key) < 32
             or set(details) - {"user_id", "permissions", "app_details", "created_at", "expires_at"}
-            or not isinstance(details.get("user_id"), str)
-            or not details["user_id"].strip()
-            or not isinstance(details.get("permissions"), list)
-            or not details["permissions"]
-            or not all(isinstance(scope, str) and scope for scope in details["permissions"])
+            or not isinstance(user_id, str)
+            or not user_id.strip()
+            or not isinstance(permissions, list)
+            or not permissions
+            or not all(isinstance(scope, str) and scope for scope in permissions)
             or not isinstance(details.get("app_details", {}), dict)
-            or (details.get("expires_at") is not None and not isinstance(details["expires_at"], (int, float)))
+            or (expires_at is not None and not isinstance(expires_at, (int, float)))
         ):
             raise RuntimeError("HRC_API_KEYS_FILE contains an invalid key record")
-    if not any(
-        details.get("expires_at") is None or details["expires_at"] > time.time()
-        for details in records.values()
-    ):
+        expirations.append(expires_at)
+    if not any(expires_at is None or expires_at > time.time() for expires_at in expirations):
         raise RuntimeError("HRC_API_KEYS_FILE contains no active API key")
     settings = get_settings()
     revocation_store = (
@@ -128,8 +131,8 @@ async def _start_p2p_network_layer(settings: Settings) -> None:
     from hierachain.security.identity_loader import load_node_identity
     node_identity = load_node_identity()
 
-    transport_secret = None
-    transport_public = None
+    transport_secret: bytes | None = None
+    transport_public: bytes | None = None
     if node_identity:
         transport_secret = node_identity.transport_secret_key
         transport_public = node_identity.transport_public_key
@@ -157,7 +160,7 @@ async def _start_p2p_network_layer(settings: Settings) -> None:
 
 
 @asynccontextmanager
-async def lifespan(_app: FastAPI):
+async def lifespan(_app: FastAPI) -> AsyncIterator[None]:
     logger.info("Starting HieraChain API server...")
 
     settings = get_settings()
@@ -287,8 +290,8 @@ def _register_websocket_router(fast_app: FastAPI) -> None:
 
 
 def _register_root_endpoint(fast_app: FastAPI) -> None:
-    @fast_app.get("/")
-    async def root():
+    @fast_app.get("/", response_model=None)
+    async def root() -> dict[str, str]:
         return {
             "name": "HieraChain Ledger API",
             "description": "REST API for enterprise blockchain applications",
@@ -324,7 +327,7 @@ def register_routers(fast_app: FastAPI) -> None:
     _register_root_endpoint(fast_app)
 
 
-def _add_cors_middleware(fast_app: FastAPI, cors_config: dict[str, Any]) -> None:
+def _add_cors_middleware(fast_app: FastAPI, cors_config: CORSConfig) -> None:
     """Configure CORS middleware on application instance."""
     fast_app.add_middleware(
         CORSMiddleware,
@@ -351,7 +354,7 @@ def create_app() -> FastAPI:
         if settings.AUTH_ENABLED else None
     )
 
-    async def auth_dependency(connection: HTTPConnection):
+    async def auth_dependency(connection: HTTPConnection) -> dict[str, object] | None:
         if not settings.AUTH_ENABLED:
             return None
         if connection.url.path in EXEMPT_PATHS:
@@ -407,7 +410,7 @@ def get_app() -> FastAPI:
     return _app
 
 
-def __getattr__(name: str) -> Any:
+def __getattr__(name: str) -> FastAPI:
     if name == "app":
         return get_app()
     raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
@@ -425,7 +428,7 @@ def run_server() -> None:
     uvicorn.run(
         "hierachain.api.server:app",
         host=api_config["host"],
-        port=cast(int, api_config["port"]),
+        port=api_config["port"],
         reload=is_debug,
         workers=1,
         log_level="info" if not is_debug else "debug",

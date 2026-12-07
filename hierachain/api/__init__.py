@@ -2,7 +2,7 @@
 API module for HieraChain Ledger
 """
 
-from typing import Any
+from typing import TYPE_CHECKING
 
 from hierachain.api import admin, business, ledger
 from hierachain.api.websocket.manager import (
@@ -12,8 +12,11 @@ from hierachain.api.websocket.manager import (
     WebSocketSubscription,
 )
 
+if TYPE_CHECKING:
+    from hierachain.api.server import app, create_app
 
-def __getattr__(name: str) -> Any:
+
+def __getattr__(name: str) -> object:
     """Load server exports only when requested, keeping client imports independent."""
     if name in {"app", "create_app"}:
         from hierachain.api import server

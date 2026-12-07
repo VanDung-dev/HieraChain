@@ -12,9 +12,9 @@ IPFS Integration:
 - Backward compatible with existing on-chain data
 """
 
-from typing import Any, Literal
+from typing import Literal
 
-from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
+from pydantic import BaseModel, ConfigDict, Field, ValidationInfo, field_validator, model_validator
 
 from hierachain.serialization import dumps_json
 
@@ -68,7 +68,7 @@ class EventRequest(BaseModel):
     )
 
     # On-chain data (traditional)
-    details: dict[str, Any] | None = Field(
+    details: dict[str, object] | None = Field(
         None,
         description="Event details stored on-chain (use for small payloads)"
     )
@@ -83,7 +83,7 @@ class EventRequest(BaseModel):
         validate_default=True,
         description="Encryption nonce (hex string) for decrypting IPFS data"
     )
-    details_metadata: dict[str, Any] | None = Field(
+    details_metadata: dict[str, object] | None = Field(
         None,
         description="Metadata used as AAD during encryption (must match for decryption)"
     )
@@ -106,7 +106,7 @@ class EventRequest(BaseModel):
 
     @field_validator('details')
     @classmethod
-    def validate_details_integrity(cls, v: dict[str, Any] | None) -> dict[str, Any] | None:
+    def validate_details_integrity(cls, v: dict[str, object] | None) -> dict[str, object] | None:
         """Prevent deeply nested structures and oversized payloads."""
         if v is None:
             return v
@@ -115,7 +115,7 @@ class EventRequest(BaseModel):
         if len(dumps_json(v).encode("utf-8")) > 1024 * 1024:
             raise ValueError("Event details exceed 1MB size limit")
 
-        stack: list[tuple[Any, int]] = [(v, 1)]
+        stack: list[tuple[object, int]] = [(v, 1)]
         while stack:
             current, depth = stack.pop()
             if depth > 10:
@@ -133,7 +133,7 @@ class EventRequest(BaseModel):
 
     @field_validator('sender', 'signature')
     @classmethod
-    def validate_crypto_fields(cls, v: str | None, info: Any) -> str | None:
+    def validate_crypto_fields(cls, v: str | None, info: ValidationInfo) -> str | None:
         """Strict validation of sender and signature fields."""
         if v is None:
             return v
@@ -167,7 +167,7 @@ class EventRequest(BaseModel):
 
     @field_validator('details_nonce')
     @classmethod
-    def validate_nonce_with_cid(cls, v: str | None, info) -> str | None:
+    def validate_nonce_with_cid(cls, v: str | None, info: ValidationInfo) -> str | None:
         """Validate that nonce is provided when CID is present."""
         if info.data.get('details_cid') and not v:
             raise ValueError('details_nonce is required when details_cid is provided')
@@ -281,7 +281,7 @@ class EntityTraceResponse(BaseModel):
     chains: list[str] = Field(
         ..., description="List of chains where the entity has events"
     )
-    events: list[dict[str, Any]] = Field(
+    events: list[dict[str, object]] = Field(
         ..., description="List of events for the entity across chains"
     )
 

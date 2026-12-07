@@ -1,5 +1,3 @@
-from typing import Any
-
 from fastapi import Depends, HTTPException
 
 from hierachain.api.ledger.depds import get_hierarchy_manager
@@ -24,21 +22,21 @@ def enforce_chain_access(
 
 
 def require_chain_read(
-    chain_name: str, context: dict[str, Any] = Depends(require_chain_access),
+    chain_name: str, context: dict[str, object] = Depends(require_chain_access),
     manager: HierarchyManager = Depends(get_hierarchy_manager),
 ) -> None:
     enforce_chain_access(manager, chain_name, context)
 
 
 def require_chain_write(
-    chain_name: str, context: dict[str, Any] = Depends(require_event_access),
+    chain_name: str, context: dict[str, object] = Depends(require_event_access),
     manager: HierarchyManager = Depends(get_hierarchy_manager),
 ) -> None:
     enforce_chain_access(manager, chain_name, context, "write")
 
 
 def require_chain_proof(
-    chain_name: str, context: dict[str, Any] = Depends(require_proof_access),
+    chain_name: str, context: dict[str, object] = Depends(require_proof_access),
     manager: HierarchyManager = Depends(get_hierarchy_manager),
 ) -> None:
     enforce_chain_access(manager, chain_name, context, "proofs")

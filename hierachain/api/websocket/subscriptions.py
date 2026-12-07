@@ -4,7 +4,14 @@ Subscription Manager
 This module provides subscription management for WebSocket connections.
 """
 
+from typing import TypedDict
+
 from hierachain.api.websocket.registry import WebSocketSubscription
+
+
+class SubscriptionStats(TypedDict):
+    chains: dict[str, int]
+    event_types_count: int
 
 
 class SubscriptionManager:
@@ -18,7 +25,7 @@ class SubscriptionManager:
         self.chain_subscribers: dict[str, set[str]] = {}
         
         # Event type subscribers: (chain_name, event_type) -> set of connection_ids
-        self.event_type_subscribers: dict[tuple, set[str]] = {}
+        self.event_type_subscribers: dict[tuple[str, str], set[str]] = {}
         
         # All subscribers (for broadcast)
         self.all_subscribers: set[str] = set()
@@ -51,27 +58,27 @@ class SubscriptionManager:
             self.event_type_subscribers[key] = set()
         self.event_type_subscribers[key].add(connection_id)
     
-    def unsubscribe_from_all_event_types(self, connection_id: str, chain_name: str, event_types: set) -> None:
+    def unsubscribe_from_all_event_types(self, connection_id: str, chain_name: str, event_types: set[str]) -> None:
         """Unsubscribe connection from all event types."""
         for event_type in event_types:
             key = (chain_name, event_type)
             if key in self.event_type_subscribers:
                 self.event_type_subscribers[key].discard(connection_id)
     
-    def get_chain_subscribers(self, chain_name: str) -> list:
+    def get_chain_subscribers(self, chain_name: str) -> list[str]:
         """Get subscribers for a chain."""
         if chain_name not in self.chain_subscribers:
             return []
         return list(self.chain_subscribers[chain_name])
     
-    def get_event_type_subscribers(self, chain_name: str, event_type: str) -> list:
+    def get_event_type_subscribers(self, chain_name: str, event_type: str) -> list[str]:
         """Get subscribers for an event type."""
         key = (chain_name, event_type)
         if key not in self.event_type_subscribers:
             return []
         return list(self.event_type_subscribers[key])
     
-    def get_all_subscribers(self) -> list:
+    def get_all_subscribers(self) -> list[str]:
         """Get all subscribers."""
         return list(self.all_subscribers)
     
@@ -79,7 +86,7 @@ class SubscriptionManager:
         """Check if there are any all subscribers."""
         return bool(self.all_subscribers)
     
-    def get_stats(self) -> dict:
+    def get_stats(self) -> SubscriptionStats:
         """Get subscription statistics."""
         return {
             "chains": {

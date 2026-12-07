@@ -13,15 +13,15 @@ from hierachain.hierarchical.hierarchy_manager import HierarchyManager
 router = APIRouter(tags=["HieraChain"])
 
 
-@router.get("/health")
-async def health_check():
+@router.get("/health", response_model=None)
+async def health_check() -> dict[str, str | float]:
     return {"status": "healthy", "timestamp": time.time()}
 
 
 @router.get("/ready")
 async def readiness_check(
     manager: HierarchyManager = Depends(get_hierarchy_manager),
-):
+) -> JSONResponse:
     """Report ready only after every registered ordering service finishes recovery."""
     ready = all(
         getattr(getattr(chain, "ordering_service", None), "status", None)
@@ -38,8 +38,8 @@ async def readiness_check(
     )
 
 
-@router.get("/network/ping/{target_id}")
-async def network_ping(target_id: str):
+@router.get("/network/ping/{target_id}", response_model=None)
+async def network_ping(target_id: str) -> JSONResponse | dict[str, bool | str | float]:
     from hierachain.api.context import get_p2p_client
 
     p2p_client = get_p2p_client()
