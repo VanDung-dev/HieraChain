@@ -3,7 +3,10 @@
 import json
 import math
 from collections.abc import Callable
-from typing import Any, NoReturn
+from typing import NoReturn, TypeAlias, cast
+
+JSONObject: TypeAlias = dict[str, "JSONValue"]
+JSONValue: TypeAlias = str | int | float | bool | None | list["JSONValue"] | JSONObject
 
 
 def dumps_json(
@@ -31,9 +34,21 @@ def _parse_float(value: str) -> float:
     return number
 
 
-def loads_json(value: str | bytes | bytearray) -> Any:
+def loads_json(value: str | bytes | bytearray) -> JSONValue:
     """Decode JSON, preserving Python integers and rejecting non-finite floats."""
-    return json.loads(value, parse_constant=_reject_constant, parse_float=_parse_float)
+    return cast(JSONValue, json.loads(value, parse_constant=_reject_constant, parse_float=_parse_float))
+
+
+def require_json_object(value: JSONValue) -> JSONObject:
+    if not isinstance(value, dict):
+        raise TypeError("Expected a JSON object")
+    return value
+
+
+def require_json_string(value: object) -> str:
+    if not isinstance(value, str):
+        raise TypeError("Expected a JSON string")
+    return value
 
 
 def dumps_canonical_json(value: object, *, default: Callable[[object], object] | None = None) -> bytes:
