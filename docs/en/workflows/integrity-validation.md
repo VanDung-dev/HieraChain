@@ -29,7 +29,7 @@ flowchart TD
 
 ## Health report
 
-`get_system_integrity_report()` returns:
+`get_system_integrity_report()` returns a `SystemIntegrityReport`.
 
 | Field | Meaning |
 |:------|:--------|
@@ -45,9 +45,9 @@ This result has no `proof_consistency` field. A healthy chain report does not es
 
 ## Cross-chain consistency report
 
-`validate_cross_chain_consistency()` returns `timestamp`, `main_chain_valid`, `overall_consistent`, `sub_chain_validation`, `block_verification` and `proof_consistency`. Block verification uses `BlockVerifier.verify_chain(chain.chain, chain.trusted_public_keys)` for the MainChain and each registered Sub-Chain.
+`validate_cross_chain_consistency()` returns a `CrossChainConsistency` report with `timestamp`, `main_chain_valid`, `overall_consistent`, `sub_chain_validation`, `block_verification` and `proof_consistency`. Block verification uses `BlockVerifier.verify_chain(chain.chain, chain.trusted_public_keys)` for the MainChain and each registered Sub-Chain.
 
-Each proof result contains `consistent`, `pending`, `reason`, `chain_height` and `last_block_index`. When a proof exists, it also reports `latest_proof_hash`, `latest_block_hash` and `latest_proof_block_index`. Consistency means the stored proof hash equals the current Sub-Chain tip hash.
+Each `ProofConsistency` record contains `consistent`, `tip_anchored`, `pending`, `reason`, `chain_height` and `last_block_index`. When a proof exists, the record also includes `latest_proof_hash`, `latest_block_hash` and `latest_proof_block_index`. `tip_anchored` checks for an exact hash match with the current tip. `consistent` also accepts an earlier matching anchor when the subsequent blocks contain only proof acknowledgements and consensus metadata.
 
 `pending=True` explains a missing or older anchor when the next submission is not due under the chain's configured proof schedule. It still sets `consistent=False` and makes `overall_consistent=False`. A scheduled delay is not, by itself, evidence of tampering.
 

@@ -1,6 +1,6 @@
 ---
 title: "Kiến trúc phân cấp (chi tiết)"
-description: "Quan hệ Main Chain/Sub-Chain/HierarchyManager, channel/đa tổ chức, dữ liệu riêng tư, giao dịch liên chuỗi, neo bằng chứng và cân bằng lại."
+description: "Quan hệ Main Chain/Sub-Chain/HierarchyManager, channel/đa tổ chức, dữ liệu riêng tư, giao dịch liên chuỗi, và neo proof."
 icon: material/sitemap
 ---
 
@@ -8,11 +8,11 @@ icon: material/sitemap
 
 ## Mục đích
 
-Phần này giải thích cách HieraChain tổ chức phân cấp. Nó bao gồm cách Sub-Chain tương tác với Main Chain qua `HierarchyManager`, cách channel và mô hình multi-org vận hành, cách xử lý private data, cách giao dịch liên chuỗi dùng 2PC, cách neo proof và cách cân bằng lại Sub-Chain.
+`HierarchyManager` điều phối tương tác giữa Sub-Chain và Main Chain. Hệ phân cấp hỗ trợ channel đa tổ chức, bộ sưu tập dữ liệu riêng tư, giao dịch liên chuỗi qua cơ chế commit hai pha (2PC) và neo proof.
 
 ## Thành phần và khái niệm
 
-* Main Chain: `hierachain/hierarchical/main_chain/base.py` lưu proof từ Sub-Chain và tổng hợp báo cáo toàn vẹn.
+* Main Chain ghi đăng ký Sub-Chain và tiếp nhận proof trong `hierachain/hierarchical/main_chain/base.py`. `main_chain/proofs.py` lập chỉ mục biên nhận proof đã xác nhận.
 * Sub-Chain (Domain Chain): `hierachain/hierarchical/sub_chain/base.py` xử lý event theo domain, sắp xếp và đóng block, tạo proof.
 * Hierarchy Manager: `hierachain/hierarchical/hierarchy_manager/base.py` là composition root điều phối hệ thống chuỗi, quản lý vòng đời Sub-Chain, giao dịch liên chuỗi và thống kê hệ thống; các module trách nhiệm như `chain_ops.py`, `storage_factory.py`, `bootstrap.py`, `state_ops.py` và `transaction_ops.py` nằm cạnh đó.
 * Channel: `hierachain/hierarchical/channel/channel.py` cung cấp không gian giao tiếp riêng cho nhóm organization và giữ policy tạo channel.

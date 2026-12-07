@@ -16,7 +16,7 @@ Các thành phần được tổ chức trong các gói chuyên biệt dưới `
 
 ### 2.1 Chuỗi chính Main Chain (`main_chain/base.py`)
 
-* Lưu trữ các bằng chứng khối mật mã thay vì dữ liệu sự kiện thô.
+* Lưu đăng ký Sub-Chain và proof mật mã của block. Sub-Chain lưu event nghiệp vụ.
 * Lọc đệ quy metadata đăng ký Sub-Chain trước khi lưu vào registry, authority đồng thuận hoặc event đăng ký; bản tóm tắt chỉ trả bản đã lọc.
 * Tuần tự hóa `register_sub_chain()`: nếu append event đăng ký thất bại, hàm gỡ membership, metadata và authority entry, trả `False`, không để lại đăng ký dở dang.
 * Cung cấp hook xác thực ZK; tạo và xác minh proof production chưa được triển khai.
@@ -38,7 +38,9 @@ Khởi động đọc header block và event theo thứ tự bằng một truy v
 * Quản lý các kênh trao đổi (channel), bộ sưu tập dữ liệu riêng tư và giao dịch Two-Phase Commit (2PC).
 * Tổng hợp báo cáo tính toàn vẹn hệ thống trên toàn bộ các chuỗi đã đăng ký.
 
-`HierarchyManager` vẫn là coordinator công khai, sở hữu tài nguyên, trạng thái chung và lock. `base.py` là composition root cho `ChainOperationsMixin`, `OrganizationOperationsMixin`, `StateOperationsMixin`, `SystemOperationsMixin` và `TransactionCoordinationMixin`. `storage_factory.py` chọn storage backend, `chain_ops.py` sở hữu việc tạo/đăng ký Sub-Chain, `bootstrap.py` nối cross-level sync, storage và recovery lúc khởi động, `state_ops.py` cung cấp delegate registry/recovery, còn `transaction_ops.py` sở hữu vòng đời coordinator liên chuỗi (tạo lười). `recovery.py` replay và xác thực lịch sử chuỗi bền vững; `registry.py` xử lý snapshot quyền truy cập, migration, ghi có điều kiện, refresh và rollback. `organization.py` tạo view thành viên/channel, còn `validation.py` tạo báo cáo tính toàn vẹn. Các helper dùng chung trạng thái của coordinator, không tạo registry hay storage owner thứ hai. Signature method, thứ tự recovery, hook cleanup và hợp đồng storage hiện có được giữ lại.
+`HierarchyManager` vẫn là coordinator công khai, sở hữu tài nguyên, trạng thái chung và lock. `base.py` là composition root cho `ChainOperationsMixin`, `OrganizationOperationsMixin`, `StateOperationsMixin`, `SystemOperationsMixin` và `TransactionCoordinationMixin`. `storage_factory.py` chọn storage backend, `chain_ops.py` sở hữu việc tạo/đăng ký Sub-Chain, `bootstrap.py` nối cross-level sync, storage và recovery lúc khởi động, `state_ops.py` cung cấp delegate registry/recovery, còn `transaction_ops.py` sở hữu vòng đời coordinator liên chuỗi (tạo lười). `recovery.py` replay và xác thực lịch sử chuỗi bền vững; `registry.py` xử lý snapshot quyền truy cập, migration, ghi có điều kiện, refresh và rollback. `organization.py` tạo view thành viên/channel, còn `validation.py` tạo báo cáo tính toàn vẹn. Các helper dùng chung trạng thái của coordinator, không tạo registry hay storage owner thứ hai.
+
+`get_system_integrity_report()` trả về `SystemIntegrityReport` gồm trạng thái chung, chiều cao chuỗi, tình trạng từng Sub-Chain và danh sách vấn đề. `validate_cross_chain_consistency()` trả về `CrossChainConsistency`, gồm kết quả xác minh block và bản ghi `ProofConsistency` cho từng Sub-Chain. Các kiểu báo cáo được định nghĩa trong `hierarchy_manager/validation.py`.
 
 #### Ranh giới hỗ trợ tính năng
 

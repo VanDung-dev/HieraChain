@@ -19,6 +19,7 @@ Module `adapters` cung cấp lớp lưu trữ bền vững cho HieraChain. Hệ 
 ## 2. Các adapter cơ sở dữ liệu hiện có
 
 Toàn bộ adapter lưu trữ nằm tại `hierachain/adapters/database/`.
+Giao diện chung của các adapter được định nghĩa trong `contract.py`. Tệp `sql_types.py` mô tả các thao tác adapter cần ở trình điều khiển SQL và cấu trúc block, chain đã lưu. Tệp `redis_types.py` mô tả các lệnh Redis đồng bộ mà adapter sử dụng.
 
 ### 2.1 SQLite Database Adapter (`sqlite_adapter.py`)
 
@@ -26,38 +27,36 @@ Adapter được chọn rõ ràng cho triển khai cục bộ. PostgreSQL lỗi 
 
 * Công nghệ: SQLite3 qua `sqlite3` và `hierachain/adapters/database/base/sql_adapter.py` (`SQLBase`).
 * Lược đồ dữ liệu: Khởi tạo qua `sqlite_schema.py`, tạo các bảng `chains`, `blocks`, `events`, `proofs` và `chain_state`.
-* Điểm mạnh: Không phụ thuộc dịch vụ ngoài, đảm bảo ACID, sao lưu dễ dàng bằng file đơn.
-* Chỉ mục: Tạo sẵn trên `entity_id`, `event_type`, `block_number` và `timestamp`.
+* Điểm mạnh: Lưu trong tệp và ghi nguyên tử mà không cần dịch vụ cơ sở dữ liệu riêng.
+* Chỉ mục: Bao phủ ID event, ID thực thể, loại event, thời điểm, tên chuỗi và hash của block. Block còn có ràng buộc duy nhất trên `(chain_name, index)`.
 
 ### 2.2 PostgreSQL Database Adapter (`postgres_adapter.py`)
 
 Adapter cơ sở dữ liệu quan hệ cho các triển khai đa node và doanh nghiệp.
 
 * Công nghệ: PostgreSQL với cơ chế connection pooling.
-* Lược đồ dữ liệu: Khởi tạo qua `postgres_schema.py` với cấu trúc tương thích hoàn toàn với SQLite.
+* Lược đồ dữ liệu: Khởi tạo qua `postgres_schema.py` cho cùng các bản ghi ledger như SQLite, dùng kiểu cột và chỉ mục của PostgreSQL.
+* Điểm mạnh: Khả năng ghi đồng thời lớn, quản lý kết nối hiệu quả, hỗ trợ công cụ sao lưu doanh nghiệp.
 * `_execute_get_proof_history` được override với placeholder `%s` của PostgreSQL; dạng `?` kiểu SQLite kế thừa sẽ lỗi trên driver này.
 * `__str__`/`__repr__` che password nhúng trong `database_url`.
-* Điểm mạnh: Khả năng ghi đồng thời lớn, quản lý kết nối hiệu quả, hỗ trợ công cụ sao lưu doanh nghiệp.
 * Truy vấn dùng index event SQL; adapter không tự cấu hình partitioning.
 
 ### 2.3 Redis Database Adapter (`redis_adapter.py`)
 
-Adapter trên bộ nhớ phục vụ đọc dữ liệu tốc độ cao và tra cứu trạng thái thực thể tức thời.
+Có hai adapter Redis. `RedisStorageAdapter` hỗ trợ tra cứu phụ và thao tác registry. HieraChain chọn `RedisLedgerAdapter` trong `redis_ledger.py` cho `HRC_STORAGE_BACKEND=redis`.
 
 * Công nghệ: Redis qua thư viện `redis-py`.
-* Cấu trúc dữ liệu: Hash lưu block header và dữ liệu sự kiện, sorted set lưu thứ tự sự kiện theo thời gian và dải chỉ mục khối, set lưu danh sách chuỗi duy nhất.
-* Điểm mạnh: Độ trễ cực thấp khi tra cứu theo khóa và truy vết nhanh thực thể.
-* Tính bền vững: Phụ thuộc vào cấu hình snapshot RDB và nhật ký AOF của Redis.
+* Dữ liệu phụ dùng hash cho metadata chuỗi, bản ghi JSON cho event được lập chỉ mục và danh sách cho lịch sử proof.
+* Adapter ledger thêm block có chữ ký vào danh sách riêng của từng chuỗi và đọc event từ các block đó. Adapter kiểm tra cấu hình AOF, fsync, chính sách thu hồi bộ nhớ và phục hồi trên Redis primary trước khi chấp nhận ghi. Xem [điều kiện Redis ledger](./storage.md#redis-ledger).
 
 ## 3. So sánh các adapter
 
-| Đặc điểm | SQLiteAdapter | PostgresAdapter | RedisStorageAdapter |
+| Đặc điểm | SQLiteAdapter | PostgresAdapter | RedisLedgerAdapter |
 | :--- | :--- | :--- | :--- |
 | Loại lưu trữ | File quan hệ | Máy chủ quan hệ | Key-value trong bộ nhớ |
-| Môi trường phù hợp | Phát triển, kiểm thử, node biên | Môi trường sản xuất, cụm đa node | Truy vấn trạng thái độ trễ thấp, cache |
-
-| Độ linh hoạt truy vấn | Toàn bộ SQL | Toàn bộ SQL | Tra cứu khóa và chỉ mục |
-| Tính bền vững | ACID trên file cục bộ | ACID trên máy chủ doanh nghiệp | Snapshot RDB / AOF |
+| Triển khai phổ biến | Lưu trữ cục bộ trên một máy | Lưu trữ quan hệ dùng chung | Lưu ledger trên Redis primary đã cấu hình ghi bền |
+| Cách truy vấn | SQL | SQL | Duyệt danh sách block chính thức |
+| Tính bền vững | Commit của SQLite | Commit của PostgreSQL | AOF với fsync sau mỗi lần ghi |
 | Dịch vụ bên ngoài | Không | PostgreSQL | Redis |
 
 ## 4. Cấu hình và sử dụng
@@ -112,10 +111,7 @@ print(f"Total blocks: {stats['total_blocks']}")
 
 ### Ngăn chặn lỗi Path Traversal
 
-Các adapter kiểm tra nghiêm ngặt đường dẫn và tên chuỗi:
-
-* Tên chỉ cho phép ký tự chữ cái, chữ số, gạch dưới `_` và gạch ngang `-`.
-* Các ký tự duyệt thư mục (`..`, `/`, `\`) bị từ chối trước khi thao tác trên hệ thống tệp hoặc truy vấn.
+API tạo chuỗi giới hạn tên chuỗi ở chữ cái, chữ số, dấu gạch dưới và dấu gạch ngang. `SQLiteAdapter` từ chối đường dẫn cơ sở dữ liệu chứa `..`. Hãy cấu hình vị trí cơ sở dữ liệu qua phần thiết lập triển khai đáng tin cậy.
 
 ### Ghi log an toàn
 
@@ -132,4 +128,4 @@ Adapter ghi nhận truy vấn và sự kiện kết nối qua `SecureLogger`, t�
 * [Tham chiếu cấu hình](../reference/config.md)
 * [Tổng quan bảo mật](./security.md)
 
-`RedisStorageAdapter` phục vụ indexing/truy vấn phụ trợ. `RedisLedgerAdapter` lưu block hierarchy đã ký theo kiểu append-only trên primary có cấu hình AOF bền dữ liệu; xem [điều kiện Redis ledger](./storage.md#redis-ledger). Khi dùng adapter trực tiếp, caller quản lý vòng đời kết nối.
+Khi dùng adapter trực tiếp, bên gọi quản lý kết nối và gọi `close()` sau khi dùng xong.

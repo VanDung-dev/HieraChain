@@ -16,7 +16,7 @@ Components reside in dedicated packages under `hierachain/hierarchical/`.
 
 ### 2.1 Main Chain (`main_chain/base.py`)
 
-* Stores cryptographic block proofs rather than raw business event records.
+* Stores Sub-Chain registrations and cryptographic block proofs. Sub-Chains store business events.
 * Recursively sanitizes Sub-Chain registration metadata before storing it in the registry, consensus authority, or registration event; summaries expose only the sanitized copy.
 * Serializes `register_sub_chain()`: if appending the registration event fails, it removes the membership, metadata and authority entry, returns `False`, and leaves no partial registration.
 * Exposes a ZK verification hook; production proving and verification are not implemented.
@@ -38,7 +38,9 @@ Startup loads block headers and ordered events with one SQL range query, while r
 * Manages communication channels, private data collections, and two-phase commit (2PC) transactions.
 * Compiles system-wide integrity reports across all registered chains.
 
-`HierarchyManager` remains the public coordinator and owns resources, shared state, and locks. `base.py` is a composition root for `ChainOperationsMixin`, `OrganizationOperationsMixin`, `StateOperationsMixin`, `SystemOperationsMixin` and `TransactionCoordinationMixin`. `storage_factory.py` selects the storage backend, `chain_ops.py` owns Sub-Chain creation/registration, `bootstrap.py` wires cross-level sync, storage and startup recovery, `state_ops.py` exposes registry/recovery delegates, and `transaction_ops.py` owns the lazy cross-chain coordinator lifecycle. `recovery.py` replays and verifies durable chain history; `registry.py` handles access snapshots, migration, conditional persistence, refresh, and rollback. `organization.py` builds member/channel views, and `validation.py` produces integrity reports. These helpers share the coordinator's state without creating another registry or storage owner. Existing method signatures, recovery order, cleanup hooks, and storage contracts remain available.
+`HierarchyManager` remains the public coordinator and owns resources, shared state, and locks. `base.py` is a composition root for `ChainOperationsMixin`, `OrganizationOperationsMixin`, `StateOperationsMixin`, `SystemOperationsMixin` and `TransactionCoordinationMixin`. `storage_factory.py` selects the storage backend, `chain_ops.py` owns Sub-Chain creation/registration, `bootstrap.py` wires cross-level sync, storage and startup recovery, `state_ops.py` exposes registry/recovery delegates, and `transaction_ops.py` owns the lazy cross-chain coordinator lifecycle. `recovery.py` replays and verifies durable chain history; `registry.py` handles access snapshots, migration, conditional persistence, refresh, and rollback. `organization.py` builds member/channel views, and `validation.py` produces integrity reports. These helpers share the coordinator's state without creating another registry or storage owner.
+
+`get_system_integrity_report()` returns a `SystemIntegrityReport` with overall status, chain heights, Sub-Chain health, and issues. `validate_cross_chain_consistency()` returns `CrossChainConsistency`, with block verification and per-Sub-Chain `ProofConsistency` records. The report types are defined in `hierarchy_manager/validation.py`.
 
 #### Feature support boundary
 

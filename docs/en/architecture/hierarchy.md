@@ -1,6 +1,6 @@
 ---
 title: "Hierarchical Architecture (Detailed)"
-description: "Main Chain/Sub-Chain/HierarchyManager relationships, channels/multi-org, private data, cross-chain transactions, proof anchoring, and rebalancing."
+description: "Main Chain/Sub-Chain/HierarchyManager relationships, channels/multi-org, private data, cross-chain transactions, and proof anchoring."
 icon: material/sitemap
 ---
 
@@ -8,11 +8,11 @@ icon: material/sitemap
 
 ## Purpose
 
-This page explains how HieraChain organizes its hierarchy. It covers how Sub-Chains interact with the Main Chain through `HierarchyManager`, how channels and the multi-org model work, how private data is handled, how cross-chain transactions use 2PC, how proofs are anchored, and how Sub-Chains are rebalanced.
+`HierarchyManager` coordinates how Sub-Chains interact with the Main Chain. The hierarchy supports multi-organization channels, private data collections, cross-chain transactions through two-phase commit (2PC), and proof anchoring.
 
 ## Components and concepts
 
-* Main Chain: `hierachain/hierarchical/main_chain/base.py` stores proofs from Sub-Chains and aggregates integrity reports.
+* The Main Chain records Sub-Chain registrations and accepts proof submissions in `hierachain/hierarchical/main_chain/base.py`. `main_chain/proofs.py` indexes the confirmed proof receipts.
 * Sub-Chain (Domain Chain): `hierachain/hierarchical/sub_chain/base.py` processes domain events, orders and closes blocks, and generates proofs.
 * Hierarchy Manager: `hierachain/hierarchical/hierarchy_manager/base.py` is the composition root that coordinates the chain system, manages Sub-Chain lifecycle, cross-chain transactions and system statistics; responsibility modules such as `chain_ops.py`, `storage_factory.py`, `bootstrap.py`, `state_ops.py` and `transaction_ops.py` sit beside it.
 * Channel: `hierachain/hierarchical/channel/channel.py` provides a private communication space for groups of organizations and holds channel creation policies.

@@ -19,6 +19,7 @@ The `adapters` module provides the persistence layer for HieraChain. The core sy
 ## 2. Available database adapters
 
 All storage adapters reside in `hierachain/adapters/database/`.
+The shared adapter interfaces are defined in `contract.py`. `sql_types.py` describes SQL driver capabilities and stored block and chain shapes. `redis_types.py` describes the synchronous Redis commands consumed by the adapters.
 
 ### 2.1 SQLite Database Adapter (`sqlite_adapter.py`)
 
@@ -26,15 +27,15 @@ An explicitly selected adapter for local deployments. PostgreSQL failure does no
 
 * Technology: SQLite3 via `sqlite3` and `hierachain/adapters/database/base/sql_adapter.py` (`SQLBase`).
 * Schema: Initialized through `sqlite_schema.py`, creating tables for `chains`, `blocks`, `events`, `proofs`, and `chain_state`.
-* Strengths: Zero external service dependencies, ACID guarantees, single-file backups.
-* Indexes: Built on `entity_id`, `event_type`, `block_number`, and `timestamp`.
+* Strengths: File-based storage and atomic writes without a separate database service.
+* Indexes: Cover event IDs, entity IDs, event types, timestamps, chain names, and block hashes. Blocks also have a uniqueness constraint on `(chain_name, index)`.
 
 ### 2.2 PostgreSQL Database Adapter (`postgres_adapter.py`)
 
 The relational database adapter for multi-node and enterprise deployments.
 
 * Technology: PostgreSQL with connection pooling.
-* Schema: Initialized through `postgres_schema.py` using identical schema semantics to SQLite.
+* Schema: Initialized through `postgres_schema.py` for the same ledger records as SQLite, using PostgreSQL column types and indexes.
 * Strengths: High concurrent write capacity, connection pooling, enterprise backup tooling.
 * `_execute_get_proof_history` is overridden with PostgreSQL `%s` placeholders; the inherited SQLite-style `?` form would fail on this driver.
 * `__str__`/`__repr__` mask the password embedded in `database_url`.
@@ -42,22 +43,20 @@ The relational database adapter for multi-node and enterprise deployments.
 
 ### 2.3 Redis Database Adapter (`redis_adapter.py`)
 
-An in-memory adapter designed for high-throughput reads and real-time entity state lookups.
+There are two Redis adapters. `RedisStorageAdapter` supports auxiliary lookup and registry operations. HieraChain selects `RedisLedgerAdapter` in `redis_ledger.py` for `HRC_STORAGE_BACKEND=redis`.
 
 * Technology: Redis via `redis-py`.
-* Data structures: Hashes for block headers and event payloads, sorted sets for chronological event ordering and block index ranges, and sets for unique chain identifiers.
-* Strengths: Low-latency point lookups and fast entity tracing.
-* Persistence: Dependent on Redis RDB snapshots and AOF configuration.
+* Auxiliary layouts use hashes for chain metadata, JSON records for indexed events, and lists for proof history.
+* The ledger adapter appends signed blocks to per-chain lists and reads events from those blocks. It checks the primary's AOF, fsync, eviction, and recovery configuration before accepting writes. See [Redis ledger requirements](./storage.md#redis-ledger).
 
 ## 3. Adapter comparison
 
-| Feature | SQLiteAdapter | PostgresAdapter | RedisStorageAdapter |
+| Feature | SQLiteAdapter | PostgresAdapter | RedisLedgerAdapter |
 | :--- | :--- | :--- | :--- |
 | Storage type | Relational file | Relational server | In-memory key-value |
-| Recommended use | Development, testing, edge nodes | Production, multi-node clusters | Low-latency state queries, caches |
-
-| Query flexibility | Full SQL | Full SQL | Key and index lookups |
-| Persistence | ACID local file | ACID enterprise server | RDB / AOF snapshot |
+| Typical deployment | Local storage on one host | Shared relational storage | Ledger storage on a Redis primary configured for durability |
+| Query path | SQL | SQL | Scan canonical block lists |
+| Persistence | SQLite commits | PostgreSQL commits | AOF with fsync on each write |
 | External service | None | PostgreSQL | Redis |
 
 ## 4. Configuration and usage
@@ -112,10 +111,7 @@ print(f"Total blocks: {stats['total_blocks']}")
 
 ### Path traversal protection
 
-Adapters validating file paths or chain names enforce strict pattern matching:
-
-* Names allow alphanumeric characters, underscores `_`, and hyphens `-`.
-* Path traversal sequences (`..`, `/`, `\`) are rejected before executing filesystem or query commands.
+The chain-creation API restricts chain names to letters, digits, underscores, and hyphens. `SQLiteAdapter` rejects database paths containing `..`. Configure database locations through trusted deployment settings.
 
 ### Secure logging
 
@@ -132,4 +128,4 @@ Adapters log queries and connection events through `SecureLogger`, redacting dat
 * [Configuration Reference](../reference/config.md)
 * [Security Overview](./security.md)
 
-`RedisStorageAdapter` serves auxiliary indexing/queries. `RedisLedgerAdapter` stores append-only signed hierarchy blocks on a primary with durable AOF configuration; see [Redis ledger requirements](./storage.md#redis-ledger). Direct adapter callers manage connection lifetime.
+Direct adapter callers manage connection lifetime and call `close()` when finished.

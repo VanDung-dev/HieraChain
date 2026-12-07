@@ -23,7 +23,7 @@ Components are organized into three sub-packages under `hierachain/domains/`:
 ### 2.2 Enterprise events (`events/base_event.py`, `events/event_creators.py`)
 
 * `BaseEvent`: Base class for structured business events with schema validation.
-* `event_creators.py`: Helper factories producing event objects for operations: `create_quality_check`, `create_approval`, `create_resource_allocation`, and `create_status_update`.
+* `event_creators.py`: Helper factories producing event objects for operations: `create_quality_check`, `create_approval`, `create_resource_allocation`, `create_status_update`, and `create_compliance_check`.
 
 ### 2.3 Integrity utilities (`utils/entity_tracer.py`)
 
@@ -83,7 +83,7 @@ After the durable COMMIT decision, a missing participant ACK leaves the operatio
 
 ## 5. Cross-chain entity tracing
 
-`EntityTracer` aggregates events for an entity across all Sub-Chains:
+`EntityTracer` aggregates events for an entity across all Sub-Chains. Use `found` to check whether the result includes `chain_details`.
 
 ```python
 from hierachain.domains.utils.entity_tracer import EntityTracer
@@ -92,8 +92,9 @@ tracer = EntityTracer(hierarchy_manager)
 trace_results = tracer.trace_entity("ORDER-789")
 
 print(f"Total events found: {trace_results['total_events']}")
-for chain_name, summary in trace_results.get("chain_details", {}).items():
-    print(f"Activity at {chain_name}: {summary['total_events']} events")
+if trace_results["found"]:
+    for chain_name, summary in trace_results["chain_details"].items():
+        print(f"Activity at {chain_name}: {summary['total_events']} events")
 ```
 
 ## 6. Standardized operation types
@@ -101,9 +102,9 @@ for chain_name, summary in trace_results.get("chain_details", {}).items():
 | Operation Type | Business Role | Required Fields |
 | :--- | :--- | :--- |
 | `quality_check` | Quality inspection | `check_type`, `check_result` |
-| `approval` | Management approval | `approval_type`, `approver_id` |
+| `approval` | Management approval | `approval_type`, `approval_status`, `approver_id` |
 | `resource_allocation` | Resource assignment | `resource_type`, `resource_id` |
-| `compliance_check` | Regulatory verification | `compliance_type` |
+| `compliance_check` | Regulatory verification | `compliance_type`, `compliance_status` |
 
 ## Related
 

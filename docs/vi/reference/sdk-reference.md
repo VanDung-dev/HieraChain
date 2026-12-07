@@ -6,7 +6,7 @@ icon: material/language-python
 
 # Python SDK Reference
 
-Python SDK của HieraChain cung cấp client đồng bộ và bất đồng bộ để gửi event và đọc dữ liệu. Mã nguồn: `hierachain/sdk/client.py`.
+Python SDK của HieraChain cung cấp client đồng bộ và bất đồng bộ để gửi event và đọc dữ liệu. Mã triển khai nằm trong `hierachain/sdk/client.py` và `hierachain/sdk/async_client.py`. Các kiểu phản hồi được định nghĩa trong `hierachain/sdk/types.py`.
 
 ### 1. Khởi tạo Client
 
@@ -14,7 +14,7 @@ SDK cung cấp 2 phương thức theo nhu cầu: **Chạy Đồng bộ (Sync)** 
 Tất cả đều nhận Object `HieraChainClientConfig` làm profile.
 
 ```python
-from hierachain.sdk.client import HieraChainClientConfig, HieraChainClient
+from hierachain.sdk import HieraChainClient, HieraChainClientConfig
 
 # Client Configuration
 config = HieraChainClientConfig(
@@ -26,21 +26,31 @@ config = HieraChainClientConfig(
 
 ### Các phương thức chính
 
-#### `submit_event(chain_name: str, event_data: dict[str, Any]) -> EventResult`
+#### `submit_event(chain_name: str, event_data: dict[str, T]) -> EventResult`
 
-Gửi event mới vào một Sub-Chain. Với production, chuẩn bị [request có chữ ký](api-ledger.md#signing-event-requests). `event_id` trả về định danh event đã được tiếp nhận. Biên nhận của ordering chưa xác nhận block đã hoàn tất.
+Gửi event mới vào một Sub-Chain. Dictionary có thể chứa các trường với nhiều kiểu giá trị mã hóa được thành JSON. Trong production, hãy chuẩn bị [request có chữ ký](api-ledger.md#signing-event-requests).
 
-*   **Ví dụ**: `client.submit_event("supply_chain", {"entity_id": "P001", "event_type": "check"})`
+`EventResult.event_id` định danh event đã được tiếp nhận. Phản hồi gửi event của Ledger không có trường `status`, nên `EventResult.status` mặc định là `"unknown"`. Dùng [endpoint trạng thái của Ledger](api-ledger.md#event-status-and-proof-receipts) để xác nhận event đã đạt `ordered`.
 
-#### `get_block(chain_name: str, index_or_hash: str | int, resolve_cid: bool = False) -> dict`
+*   **Ví dụ**: `client.submit_event("supply_chain", signed_event)`
 
-Lấy thông tin chi tiết của một khối.
+#### `get_block(chain_name: str, index_or_hash: str | int, resolve_cid: bool = False) -> JSONObject`
+
+Lấy chi tiết một block dưới dạng đối tượng JSON. `JSONObject` được định nghĩa trong `hierachain/serialization.py`.
 
 *   **resolve_cid**: Nếu `True`, SDK yêu cầu API giải quyết `details_cid`. API cần bật IPFS; nếu không, CID vẫn ở trạng thái chưa được giải quyết.
 
 #### `get_node_status() -> NodeStatus`
 
 Lấy trạng thái hệ thống từ API Admin. Trả về đối tượng chứa `version`, `uptime`, `chains_active`, v.v.
+
+#### `get_chain_stats(chain_name: str) -> ChainStats`
+
+Đọc số block và event của một chuỗi. Phản hồi có thể có thêm `proof_count` và `registered_sub_chains`.
+
+#### `submit_proof(chain_name: str) -> JSONObject`
+
+Gửi proof của một Sub-Chain và trả biên nhận JSON gồm hash block và các chỉ số block đã xác minh.
 
 #### `trace_entity(entity_id: str, chain_name: str | None = None, resolve_cid: bool = False) -> EntityTrace`
 
@@ -58,20 +68,30 @@ Client kiểm tra digest của artifact và gửi challenge mới đến bên ph
 
 ### Ví dụ: Lưu trữ Off-chain (IPFS)
 
-Khi gửi sự kiện với dữ liệu lớn hoặc nhạy cảm, HieraChain khuyến khích sử dụng IPFS. SDK hỗ trợ truy vấn minh bạch:
+Ví dụ này tải JSON đã mã hóa lên IPFS rồi gửi CID, nonce và metadata tới node phát triển chấp nhận event chưa ký. Trong production, hãy [ký request](api-ledger.md#signing-event-requests) trước khi gửi. Khi đọc với `resolve_cid=True`, API server tải và giải mã dữ liệu được tham chiếu. Bên tải lên và server phải dùng cùng khóa mã hóa IPFS.
 
 ```python
-# 1. Submit event with CID from IPFS (uploaded beforehand)
-client.submit_event("supply_chain", {
-    "entity_id": "LARGE-DOC-001",
-    "event_type": "document_notarization",
-    "details_cid": "QmXoypizjW3WknFiJnKLwHCnL72vedxjQkDDP1mXWo6uco",
-    "details_nonce": "00112233445566778899aabb"
-})
+from hierachain.api.storage import create_ipfs_client_from_env
 
-# 2. Query and auto-decrypt data
-block = client.get_block("supply_chain", 100, resolve_cid=True)
-# The 'details' field in the event will contain data loaded from IPFS
+with create_ipfs_client_from_env() as ipfs:
+    upload = ipfs.upload_json(
+        {"document_id": "LARGE-DOC-001", "pages": 24},
+        metadata={"content_type": "application/json"},
+    )
+
+nonce = upload.get("nonce")
+if nonce is None:
+    raise RuntimeError("Encrypted upload did not return a nonce")
+
+with HieraChainClient(config) as client:
+    result = client.submit_event("supply_chain", {
+        "entity_id": "LARGE-DOC-001",
+        "event_type": "document_notarization",
+        "details_cid": upload["cid"],
+        "details_nonce": nonce,
+        "details_metadata": dict(upload.get("metadata", {})),
+    })
+    print(result.event_id)
 ```
 
 ### Xử lý lỗi (Error Handling)
@@ -87,7 +107,7 @@ from hierachain.sdk.exceptions import (
 )
 
 try:
-    client.submit_event(...)
+    client.submit_event("supply_chain", signed_event)
 except LockdownError:
     # Logic to handle when system is temporarily halted for maintenance/security
     pass
@@ -103,7 +123,7 @@ with HieraChainClient(config) as client:
 
 Với web server hoặc ứng dụng FastAPI, dùng client bất đồng bộ:
 ```python
-from hierachain.sdk.client import HieraChainAsyncClient
+from hierachain.sdk import HieraChainAsyncClient
 
 async def read_node_status(config: HieraChainClientConfig) -> None:
     async with HieraChainAsyncClient(config) as async_client:
@@ -129,8 +149,10 @@ Nếu Node server trả header `X-Lockdown-Mode: true` hoặc HTTP `503 Service 
 
 ### 3. Tương tác Dữ liệu
 
+Ví dụ dưới đây giả định node phát triển chấp nhận event chưa ký.
+
 ```python
-# Submit Event for transaction
+# Submit an event
 result = client.submit_event("supply_chain", {
     "entity_id": "user_sysadmin",
     "event_type": "update_config"

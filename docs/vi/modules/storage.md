@@ -25,7 +25,7 @@ HieraChain chia storage thành các lớp để cân bằng giữa độ bền v
     __File__: `hierachain/state/world_state.py` (`WorldState.get_entity_state()`)
 
     * Lưu trạng thái hiện tại của entity suy ra từ block đã finalize.
-    * Cập nhật khi block được commit và có hỗ trợ cache. Codebase không định nghĩa sẵn các loại event `creation/update/status_change`.
+    * Cập nhật khi áp dụng các block đã chốt. Áp dụng lại block có cùng chỉ số và hash giữ nguyên trạng thái chiếu. Merkle root của trạng thái chiếu dùng để chẩn đoán.
     * `get_entity_state()` và `get_all_states()` trả snapshot sâu có thể sửa. Sửa dictionary trả về hoặc `last_details` lồng bên trong không cập nhật state nội bộ hay Merkle root; cần event đã finalize để đổi state.
 
 *   :material-database-sync:{ .lg .middle } __Persistence Layer (Adapters)__
@@ -45,7 +45,7 @@ HieraChain chia storage thành các lớp để cân bằng giữa độ bền v
     __File__: `api/storage/ipfs_client.py`
 
     * Lưu payload lớn như tài liệu và chi tiết event.
-    * Chỉ lưu CID trên chain để tiết kiệm chỗ.
+    * Lưu CID, nonce mã hóa và metadata xác thực tùy chọn trong event trên chuỗi để server có thể tải và giải mã chi tiết ngoài chuỗi.
     * Mã hóa bằng AES-256-GCM trước khi upload.
 
 </div>

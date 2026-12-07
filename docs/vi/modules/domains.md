@@ -23,7 +23,7 @@ Các thành phần được tổ chức thành ba gói con dưới `hierachain/d
 ### 2.2 Sự kiện doanh nghiệp (`events/base_event.py`, `events/event_creators.py`)
 
 * `BaseEvent`: Lớp cơ sở cho các sự kiện nghiệp vụ có cấu trúc kèm kiểm tra lược đồ.
-* `event_creators.py`: Các hàm tiện ích tạo đối tượng sự kiện cho các thao tác: `create_quality_check`, `create_approval`, `create_resource_allocation` và `create_status_update`.
+* `event_creators.py`: Các hàm tiện ích tạo đối tượng sự kiện cho các thao tác: `create_quality_check`, `create_approval`, `create_resource_allocation` `create_status_update` và `create_compliance_check`.
 
 ### 2.3 Tiện ích toàn vẹn (`utils/entity_tracer.py`)
 
@@ -83,7 +83,7 @@ Sau khi ghi bền quyết định COMMIT, nếu thiếu ACK từ participant th�
 
 ## 5. Truy vết thực thể liên chuỗi
 
-`EntityTracer` tổng hợp các sự kiện của một thực thể trên toàn bộ Sub-Chain:
+`EntityTracer` tổng hợp event của một thực thể trên các Sub-Chain. Dùng `found` để kiểm tra kết quả có `chain_details` hay không.
 
 ```python
 from hierachain.domains.utils.entity_tracer import EntityTracer
@@ -92,8 +92,9 @@ tracer = EntityTracer(hierarchy_manager)
 trace_results = tracer.trace_entity("ORDER-789")
 
 print(f"Total events found: {trace_results['total_events']}")
-for chain_name, summary in trace_results.get("chain_details", {}).items():
-    print(f"Activity at {chain_name}: {summary['total_events']} events")
+if trace_results["found"]:
+    for chain_name, summary in trace_results["chain_details"].items():
+        print(f"Activity at {chain_name}: {summary['total_events']} events")
 ```
 
 ## 6. Các loại thao tác chuẩn hóa
@@ -101,9 +102,9 @@ for chain_name, summary in trace_results.get("chain_details", {}).items():
 | Loại thao tác | Vai trò nghiệp vụ | Các trường bắt buộc |
 | :--- | :--- | :--- |
 | `quality_check` | Kiểm tra chất lượng | `check_type`, `check_result` |
-| `approval` | Phê duyệt quản lý | `approval_type`, `approver_id` |
+| `approval` | Phê duyệt quản lý | `approval_type`, `approval_status`, `approver_id` |
 | `resource_allocation` | Phân bổ tài nguyên | `resource_type`, `resource_id` |
-| `compliance_check` | Kiểm tra tuân thủ | `compliance_type` |
+| `compliance_check` | Kiểm tra tuân thủ | `compliance_type`, `compliance_status` |
 
 ## Liên quan
 

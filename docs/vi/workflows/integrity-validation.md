@@ -29,7 +29,7 @@ flowchart TD
 
 ## Báo cáo sức khỏe
 
-`get_system_integrity_report()` trả về:
+`get_system_integrity_report()` trả về `SystemIntegrityReport`.
 
 | Trường | Ý nghĩa |
 |:------|:--------|
@@ -45,9 +45,9 @@ Kết quả này không có trường `proof_consistency`. Báo cáo chuỗi kh�
 
 ## Báo cáo nhất quán liên chuỗi
 
-`validate_cross_chain_consistency()` trả về `timestamp`, `main_chain_valid`, `overall_consistent`, `sub_chain_validation`, `block_verification` và `proof_consistency`. Việc xác minh khối dùng `BlockVerifier.verify_chain(chain.chain, chain.trusted_public_keys)` cho MainChain và từng Sub-Chain đã đăng ký.
+`validate_cross_chain_consistency()` trả về báo cáo `CrossChainConsistency` gồm `timestamp`, `main_chain_valid`, `overall_consistent`, `sub_chain_validation`, `block_verification` và `proof_consistency`. Việc xác minh khối dùng `BlockVerifier.verify_chain(chain.chain, chain.trusted_public_keys)` cho MainChain và từng Sub-Chain đã đăng ký.
 
-Mỗi kết quả bằng chứng chứa `consistent`, `pending`, `reason`, `chain_height` và `last_block_index`. Khi có bằng chứng, kết quả còn có `latest_proof_hash`, `latest_block_hash` và `latest_proof_block_index`. Nhất quán nghĩa là hash bằng chứng đã lưu bằng hash khối cuối Sub-Chain hiện tại.
+Mỗi bản ghi `ProofConsistency` chứa `consistent`, `tip_anchored`, `pending`, `reason`, `chain_height` và `last_block_index`. Khi có proof, bản ghi còn có `latest_proof_hash`, `latest_block_hash` và `latest_proof_block_index`. `tip_anchored` kiểm tra hash có khớp chính xác với block cuối hiện tại hay không. `consistent` cũng chấp nhận một điểm neo khớp với block trước đó nếu các block tiếp theo chỉ chứa xác nhận proof và metadata đồng thuận.
 
 `pending=True` giải thích trường hợp neo bị thiếu hoặc cũ khi chưa đến lần gửi tiếp theo theo lịch bằng chứng của chuỗi. Nó vẫn đặt `consistent=False` và khiến `overall_consistent=False`. Bản thân độ trễ theo lịch không phải bằng chứng dữ liệu bị sửa trái phép.
 

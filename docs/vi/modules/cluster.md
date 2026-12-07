@@ -50,4 +50,6 @@ object Sub-Chain, không phải khóa phân tán giữa các process.
 
 ## Trạng thái đồng bộ song song
 
-`CrossLevelSyncManager.get_status()` giữ trạng thái đang chạy khi còn bất kỳ sync hoặc xử lý conflict nào trong nhóm tác vụ chồng lấn. Khi nhóm hoàn tất, trạng thái là `failed` nếu có tác vụ thất bại, ngược lại là `complete`. Tác vụ độc lập tiếp theo mở nhóm mới. `get_stats()` có `active_operations`; `reset()` gây `RuntimeError` khi còn công việc. Lỗi callback hoàn tất được ghi log và không đảo ngược proof đã commit.
+`CrossLevelSyncManager.get_status()` giữ trạng thái đang chạy khi còn bất kỳ sync hoặc xử lý conflict nào trong nhóm tác vụ chồng lấn. Khi nhóm hoàn tất, trạng thái là `failed` nếu có tác vụ thất bại, ngược lại là `complete`. Tác vụ độc lập tiếp theo mở nhóm mới. `get_stats()` trả về `SyncStats`, trong đó có `active_operations`; `reset()` gây `RuntimeError` khi còn công việc. Lỗi callback hoàn tất được ghi log và không đảo ngược proof đã commit.
+
+`SyncResult.to_dict()` trả về `SyncResultSnapshot` gồm trạng thái, bộ đếm, thời gian thực hiện và state root trước và sau khi đồng bộ. Khi gọi `HierarchyManager.cross_level_sync_subchain()`, hãy đọc `success` và `error_message` trước. Khi tắt đồng bộ xuyên cấp, manager chỉ trả về hai trường này.

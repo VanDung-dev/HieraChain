@@ -49,9 +49,22 @@ The proof endpoint uses the chain name in the URL and returns `ProofSubmissionRe
 
 Use either inline `details` or an off-chain `details_cid`. A request with both receives HTTP 422. For signed events, sign the canonical REST fields before submission. With API authentication enabled, the verified API-key identity supplies `submitted_by`, and `sender` identifies the signing key.
 
+## Python data contracts
+
+| Contract | Source | Purpose |
+| --- | --- | --- |
+| `JSONValue`, `JSONObject` | `hierachain/serialization.py` | Describe JSON scalars, lists, and objects at serialization boundaries. |
+| `BlockSnapshot` | `hierachain/core/block.py` | Describes the exported block header, hash, signature, and event snapshot. |
+| `EventPageRow` | `hierachain/core/event_query.py` | Describes an event payload and its cursor position in a finalized page. |
+| `StoredBlock`, `StoredChain` | `hierachain/adapters/database/sql_types.py` | Describe the rows returned by the SQLite and PostgreSQL adapters after decoding. |
+| `EntityState` | `hierachain/state/world_state.py` | Describes the latest known event, details, timestamp, and count for an entity. |
+| `HierarchyRegistrySnapshot` | `hierachain/hierarchical/hierarchy_manager/contracts.py` | Describes organizations, channels, and optional access, revision, and migration fields. |
+
+The snapshot and row types use `TypedDict` to describe ordinary dictionaries for static checking. Payload fields annotated as `object` must be narrowed or validated before type-specific operations. Validation at the API, decoding, persistence, and proof boundaries still runs when the program executes.
+
 ## Block representation
 
-`Block` is a Python class with an Arrow `events` table. `to_dict()` emits `index`, `events`, `timestamp`, `previous_hash`, `nonce`, `merkle_root`, `hash`, `creator_id` and `signature`. There is no separate `BLOCK_HEADER_SCHEMA` or event table for another operation type.
+`Block` is a Python class with an Arrow `events` table. `to_dict()` returns a `BlockSnapshot` with `index`, `events`, `timestamp`, `previous_hash`, `nonce`, `merkle_root`, `hash`, `creator_id` and `signature`.
 
 This construction example demonstrates payload conversion only:
 

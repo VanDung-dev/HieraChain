@@ -64,7 +64,9 @@ sequenceDiagram
 * GET `/api/ledger/chains`: Liệt kê Main Chain và các Sub-Chain mà bên gọi có quyền đọc.
 * POST `/api/ledger/chains/{chain_name}/create`: Tạo Sub-Chain với query parameter tùy chọn `chain_type` (mặc định `generic`). Khi bật xác thực, key cần có `chains` và `chains:manage`. Trả về `201` nếu tạo mới hoặc `200` nếu chain đã tồn tại.
 * POST `/api/ledger/chains/{chain_name}/events`: Thêm sự kiện vào Sub-Chain. Yêu cầu quyền `events`; `user_id` từ API key đã xác thực trở thành `submitted_by`, cặp `sender`/`signature` nếu có được xác minh trên payload canonical của request. Production từ chối event không ký bằng HTTP 422.
+* GET `/api/ledger/chains/{chain_name}/events/status?event_id={event_id}`. Đọc trạng thái ordering của một event trên Sub-Chain. API key cần quyền `chains` và bên gọi cần quyền đọc Sub-Chain.
 * POST `/api/ledger/channels/{channel_id}/organizations/{org_id}/events`: Thêm sự kiện vào channel bằng user của API key đã xác thực và role ghi đã đăng ký trong organization.
+* GET `/api/ledger/channels/{channel_id}/events/status?event_id={event_id}`. Đọc trạng thái event trên channel. API key cần quyền `chains` và bên gọi cần quyền đọc channel.
 * POST `/api/ledger/chains/{chain_name}/submit-proof`: Gửi proof từ Sub-Chain lên Main Chain.
 * GET `/api/ledger/chains/{chain_name}/stats`: Lấy thống kê chuỗi.
 * GET `/api/ledger/chains/{chain_name}/blocks?limit=10&offset=0&resolve_cid=false`: Lấy danh sách block (có phân trang). Nếu `resolve_cid=true`, tự động tải dữ liệu chi tiết từ IPFS.
@@ -90,6 +92,16 @@ Channel không tồn tại trả về `404`; thiếu user đã xác thực hoặ
 
 Gửi `event_id` để retry event vào channel. Cùng user đã xác thực và organization có thể gửi lại cùng event và nhận lại ID ban đầu. Bản ghi ledger mới kích hoạt thông báo WebSocket. Channel gán timestamp tiếp nhận khi lưu. Dùng lại ID với nội dung lưu khác trả về `409`.
 
+## Trạng thái event và xác nhận proof {#event-status-and-proof-receipts}
+
+Phản hồi trạng thái Sub-Chain gồm `chain_name`, `event_id` và `status`. `pending`, `processing` và `certified` là các bước trước khi block được lưu bền vững. `ordered` xác nhận event nằm trong block đã lưu. Endpoint trả `rejected` khi quyết định từ chối đã được ghi bền vững.
+
+Phản hồi trạng thái channel gồm `channel_id`, `event_id` và `status`. `pending` nghĩa là channel đã tiếp nhận event và đang chờ chốt block. `ordered` nghĩa là event nằm trong block đã chốt. Với lưu trữ channel bền vững, block đó đã được ký và ghi vào kho lưu trữ.
+
+Cả hai endpoint trạng thái trả HTTP 404 nếu không tìm thấy event. Nếu quá trình khôi phục hoặc lưu trữ khiến trạng thái chưa thể xác định, API có thể trả HTTP 503.
+
+Khi gửi proof thành công, phản hồi gồm hash của block Sub-Chain được neo (`proof_hash`), chỉ số block Main Chain ghi proof (`main_chain_block_index`) và chỉ số block Sub-Chain được neo (`sub_chain_block_index`). Nếu proof neo bị xung đột, endpoint trả HTTP 409.
+
 ## Schema chính (trích từ `hierachain/api/ledger/schemas.py`)
 
 * `EventRequest`
@@ -98,10 +110,10 @@ Gửi `event_id` để retry event vào channel. Cùng user đã xác thực và
     * `event_type: str`
     * `event_id: str | None` (Khóa idempotency do client cung cấp; gửi lại nội dung không đổi để tái sử dụng)
     * `timestamp: float | None` (Thời gian event do client cung cấp; gửi lại giá trị gốc khi retry kèm `event_id`)
-    * `details: dict[str, Any] | None` (On-chain data)
+    * `details: dict[str, object] | None` (On-chain data)
     * `details_cid: str | None` (Off-chain CID reference)
-    * `details_nonce: str | None` (Encryption nonce)
-    * `details_metadata: dict[str, Any] | None`
+    * `details_nonce: str | None` (24 ký tự hex, bắt buộc khi có `details_cid`)
+    * `details_metadata: dict[str, object] | None`
     * `sender: str | None`
     * `signature: str | None`
 
@@ -123,12 +135,15 @@ Gửi `event_id` để retry event vào channel. Cùng user đã xác thực và
     * `success: bool`
     * `message: str`
     * `proof_id: str | None`
+    * `proof_hash: str | None`
+    * `main_chain_block_index: int | None`
+    * `sub_chain_block_index: int | None`
 
 * `EntityTraceResponse`
 
     * `entity_id: str`
     * `chains: list[str]`
-    * `events: list[dict[str, Any]]`
+    * `events: list[dict[str, object]]`
 
 * `ChainStatsResponse`
 
@@ -151,7 +166,7 @@ from hierachain.security.security_utils import KeyPair
 from hierachain.security.verify.signature_verifier import SignatureVerifier
 
 
-def build_signed_event(signing_key: KeyPair) -> dict:
+def build_signed_event(signing_key: KeyPair) -> dict[str, object]:
     request = EventRequest(
         entity_id="PRODUCT-2024-001",
         event_type="quality_check",
@@ -228,13 +243,16 @@ curl -X POST http://localhost:2661/api/ledger/chains/supply_chain/submit-proof
 
 Phản hồi:
 
-Ví dụ phản hồi này giả định chain có hai block; hậu tố của proof ID là độ dài chain.
+Ví dụ này neo block `1` của Sub-Chain vào block `5` trên Main Chain. Main Chain gán proof ID theo số thứ tự proof của chuỗi chính.
 
 ```json
 {
   "success": true,
   "message": "Proof submitted from 'supply_chain' to main chain",
-  "proof_id": "supply_chain_2"
+  "proof_id": "PROOF-2",
+  "proof_hash": "4f4bb59f98bfce90b00534973d9186742cafc746a39e12ef15ed52dff03d67d6",
+  "main_chain_block_index": 5,
+  "sub_chain_block_index": 1
 }
 ```
 
@@ -266,13 +284,13 @@ Hoặc giới hạn trong một chuỗi:
 curl -s "http://localhost:2661/api/ledger/entities/PROD-001/trace?chain_name=supply_chain"
 ```
 
-### 6. Lấy thống kê chuỗi
+### 7. Lấy thống kê chuỗi
 
 ```bash
 curl -s http://localhost:2661/api/ledger/chains/supply_chain/stats
 ```
 
-### 7. Lấy block theo trang
+### 8. Lấy block theo trang
 
 ```bash
 curl -s "http://localhost:2661/api/ledger/chains/supply_chain/blocks?limit=5&offset=0"
@@ -284,7 +302,8 @@ curl -s "http://localhost:2661/api/ledger/chains/supply_chain/blocks?limit=5&off
 * 201 Created: Tạo Sub-Chain thành công.
 * 400 Bad Request: `chain_name` không hợp lệ khi tạo (chỉ cho phép `[a-zA-Z0-9_\-]`).
 * 403 Forbidden. Bên gọi thiếu quyền với tài nguyên hoặc tổ chức.
-* 404 Not Found. Không tìm thấy chain hoặc channel được yêu cầu.
+* 404 Not Found. Không tìm thấy chain, channel hoặc event được yêu cầu.
+* 409 Conflict. ID event được dùng lại với nội dung khác, hoặc proof đã lưu xung đột với block mới nhất được yêu cầu của Sub-Chain.
 * 422 Unprocessable Entity. Event không qua xác thực request hoặc chữ ký.
 * 503 Service Unavailable. Ordering hoặc storage của channel chưa thể tiếp nhận request.
 * 500 Internal Server Error: Lỗi xử lý nội bộ (ví dụ lỗi khi liệt kê chuỗi, khi thêm sự kiện, gửi proof, thống kê, truy xuất blocks).
@@ -294,7 +313,7 @@ curl -s "http://localhost:2661/api/ledger/chains/supply_chain/blocks?limit=5&off
 * DI lười (lazy DI): dùng các singleton nhẹ `get_hierarchy_manager()` và `get_entity_tracer()` cho request lifecycle.
 * `POST /api/ledger/chains/{chain_name}/events`: dùng `timestamp` do client cung cấp, nếu không có thì đặt `time.time()`; chuyển `event_id` do client cung cấp thành khóa idempotency của ordering; event nội tuyến không có chữ ký và thiếu `details` dùng `{}`. Request có chữ ký giữ lại các trường gốc để xác minh về sau.
 * `POST /api/ledger/chains/{chain_name}/submit-proof`: gọi `HierarchyManager.submit_proof_to_main_chain()`; thành công nghĩa là block proof MainChain đã ký được hoàn tất và kiểm tra lại sau khi đọc từ SQLite, PostgreSQL hoặc `RedisLedgerAdapter`. Thiếu storage hoặc backend chưa hỗ trợ sẽ trả lỗi.
-* `GET /api/ledger/chains/{chain_name}/blocks`: khi `Block` không có `to_event_list`, có fallback chuyển đổi từ Arrow Table (`to_pylist`) để an toàn.
+* `GET /api/ledger/chains/{chain_name}/blocks`: dùng `Block.to_event_list()` để trả các payload event độc lập. Tùy chọn phân giải CID chỉ áp dụng cho dữ liệu phản hồi.
 
 ## Liên quan
 

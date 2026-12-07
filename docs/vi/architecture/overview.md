@@ -8,7 +8,7 @@ icon: material/eye
 
 ## Mục đích
 
-HieraChain dùng kiến trúc phân cấp. Main Chain là gốc và chỉ giữ proof từ Sub-Chain. Sub-Chain xử lý dữ liệu nghiệp vụ (event) theo từng domain. Phần này mô tả từng thành phần làm gì và các luồng chính vận hành thế nào.
+Main Chain ghi đăng ký Sub-Chain và các lượt gửi proof. Mỗi Sub-Chain giữ event của miền nghiệp vụ và dựng trạng thái hiện tại của entity từ các block đã chốt.
 
 ## Kiến trúc & khái niệm
 
@@ -27,12 +27,12 @@ graph BT
 ```
 
 * Sub-Chain ghi nhận event theo domain, sắp xếp thành block và giữ world state riêng.
-* Main Chain không giữ dữ liệu domain chi tiết. Nó chỉ giữ proof mật mã để bảo đảm tính toàn vẹn toàn hệ thống.
+* Main Chain ghi hash block và metadata proof dùng để xác minh điểm neo của từng Sub-Chain.
 * HierarchyManager lo việc tạo và đăng ký Sub-Chain, gửi proof và các tác vụ đa chuỗi khác.
 
 ### Thành phần chính
 
-* `hierachain/hierarchical/main_chain/base.py` là Main Chain. Nó lưu và xác minh proof từ Sub-Chain và tổng hợp báo cáo toàn vẹn.
+* `hierachain/hierarchical/main_chain/base.py` xử lý đăng ký và xác thực proof. `hierachain/hierarchical/main_chain/proofs.py` xác minh dữ liệu đọc lại từ lưu trữ và cập nhật chỉ mục proof.
 * `hierachain/hierarchical/sub_chain/base.py` là Sub-Chain. Nó ghi nhận event theo domain, sắp xếp thành block, tạo proof và gửi lên Main Chain.
 * `hierachain/hierarchical/hierarchy_manager/base.py` là composition root của HierarchyManager. Nó điều phối hệ thống đa chuỗi, quản lý vòng đời Sub-Chain, gửi proof tự động và kiểm tra tính nhất quán liên chuỗi; phần nối storage, vòng đời chuỗi, bootstrap/recovery, trạng thái registry và điều phối liên chuỗi nằm trong các module mixin cùng thư mục `hierarchy_manager/`.
 * `hierachain/api/storage/ipfs_client.py` cung cấp lưu trữ IPFS off-chain. Chi tiết nghiệp vụ lớn hoặc nhạy cảm được giữ ngoài chuỗi; event trong sổ cái lưu `details_cid`, `details_nonce`, `details_metadata` tùy chọn và các trường event thông thường.
@@ -57,8 +57,8 @@ sequenceDiagram
 ```
 
 1. Ghi event và tạo block trên Sub-Chain. `SubChain.add_event()` nhận event và đưa qua khâu sắp xếp nội bộ. Event được gom thành block và `finalize_block()` chạy khi đủ điều kiện.
-2. Gửi proof lên Main Chain. `SubChain.submit_proof_to_main()` tạo proof từ Merkle root hoặc block hash và gọi `MainChain.add_proof()` để neo lại.
-3. Báo cáo toàn cục. Main Chain tổng hợp kết quả từ `get_main_chain_stats()` và thống kê theo từng Sub-Chain.
+2. Gửi proof lên Main Chain. `SubChain.submit_proof_to_main()` dùng hash block mới nhất làm `proof_hash` và đưa Merkle root của các event trong block vào metadata proof. Phương thức xác nhận điểm neo bằng cách đọc lại block có chữ ký của Main Chain từ lưu trữ.
+3. Báo cáo toàn cục. `HierarchyManager.get_system_integrity_report()` tổng hợp kết quả xác thực và thống kê của Main Chain cùng các Sub-Chain. `get_main_chain_stats()` trả thống kê của Main Chain.
 4. Điều phối hệ thống. `HierarchyManager` xử lý gửi proof định kỳ bằng `configure_auto_proof_submission`, đồng bộ và kiểm tra tính nhất quán liên chuỗi.
 
 ## Liên quan

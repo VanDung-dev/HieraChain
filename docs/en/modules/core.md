@@ -59,6 +59,23 @@ The Arrow table has metadata columns for filtering and a binary `data` column fo
 entity_events = block.get_events_by_entity("PROD-123")
 ```
 
+## Reading finalized event pages {#finalized-event-pages}
+
+`Blockchain.get_event_page()` returns finalized events in ledger order. It supports an entity ID, an event type, inclusive timestamp bounds, and a page size. Each row contains `block_index`, `event_index`, and an independent `event` payload. Pass the last row's `(block_index, event_index)` as `after` to continue from that position.
+
+```python
+page = chain.get_event_page(entity_id="PROD-123", limit=20)
+if page:
+    last = page[-1]
+    next_page = chain.get_event_page(
+        entity_id="PROD-123",
+        limit=20,
+        after=(last["block_index"], last["event_index"]),
+    )
+```
+
+The chain uses the narrowest available entity or event-type index. Reads without an index filter Arrow metadata before decoding event payloads. Pending events are outside the finalized sequence.
+
 ## Blockchain locking
 
 `Blockchain.lock` is a reentrant lock, which allows methods such as `finalize_block()` to call other locked methods in the same thread. Internal `with self.lock` blocks wait for acquisition without a configured timeout. There is no `safe_lock(timeout)`, deadlock detector or contention callback in this class. `get_events_by_filter()` scans the chain without acquiring the lock; callers that need a consistent view during concurrent writes must coordinate access.

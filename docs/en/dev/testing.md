@@ -60,6 +60,8 @@ uv run --frozen --extra dev python -m scripts.check_types --prune-baseline
 
 Use the first command to reproduce CI. Strict mode prints all findings. After resolving findings, prune their baseline entries so CI rejects them if they return.
 
+The checked-in baseline has no entries under `hierachain/`. Add annotations to function signatures and instance fields, and let the checker infer local types where it can. Use `TypedDict` for named record fields and `Protocol` for an interface shared by different implementations. Narrow values read as `object` at the boundary before working with them.
+
 ### Durable Throughput Benchmark in Docker
 
 Run the benchmark from the current source tree with PostgreSQL 16, 1 CPU,
@@ -248,10 +250,10 @@ The Bandit CI job also stores a full JSON report, including medium- and low-seve
 
 ### Storage Verification
 
-* **Verify Storage Persistence** (Test local storage durability):
+* **Verify Storage Persistence** (Check block and event readback after reopening a temporary SQLite database):
 
     ```bash
-    python scripts/verify_storage.py
+    python -m scripts.verify_storage
     ```
 
 ## Pytest Configuration (excerpt from `pyproject.toml`)

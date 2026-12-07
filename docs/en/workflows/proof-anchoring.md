@@ -8,7 +8,7 @@ icon: material/anchor
 
 ## Overview
 
-After a block is finalized on a Sub-Chain, the Sub-Chain submits a cryptographic proof (hash and optional ZK proof) to the Main Chain. The Main Chain stores only the proof, never raw event data. Submission succeeds after finalization of the signed MainChain block and verification on readback from SQLite, PostgreSQL or `RedisLedgerAdapter`. Startup verifies the stored chain and initializes a checkpoint. Later submissions verify that checkpoint block, the newly appended suffix and the requested anchor if it predates the checkpoint. SQLite uses WAL with `synchronous=FULL` for these commits. An unavailable or unsupported storage backend causes submission to fail.
+Proof submission anchors the latest finalized Sub-Chain block by its hash. The Main Chain records the hash, the anchor metadata including the event Merkle root, and optional ZK proof bytes. The business events stay on the Sub-Chain. Submission succeeds after finalization of the signed MainChain block and verification on readback from SQLite, PostgreSQL or `RedisLedgerAdapter`. Startup verifies the stored chain and initializes a checkpoint. Later submissions verify that checkpoint block, the newly appended suffix and the requested anchor if it predates the checkpoint. SQLite uses WAL with `synchronous=FULL` for these commits. An unavailable or unsupported storage backend causes submission to fail.
 
 Automatic submission runs after a Sub-Chain block is finalized when the configured time interval has elapsed and a newer block has not yet been submitted. The authenticated REST endpoint can also trigger submission.
 

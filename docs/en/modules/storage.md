@@ -25,7 +25,7 @@ HieraChain splits storage into layers to balance durability and query speed:
     __File__: `hierachain/state/world_state.py` (`WorldState.get_entity_state()`)
 
     * Holds current entity state derived from finalized blocks.
-    * Updated when a block commits and supports caching. The codebase does not define implicit `creation/update/status_change` event types.
+    * Updates when finalized blocks are applied. Reapplying a block with the same index and hash leaves the projection unchanged. Its Merkle root summarizes the projection for diagnostics.
     * `get_entity_state()` and `get_all_states()` return mutable deep snapshots. Editing a returned dictionary or nested `last_details` does not update internal state or its Merkle root; use finalized events to change state.
 
 *   :material-database-sync:{ .lg .middle } __Persistence Layer (Adapters)__
@@ -45,7 +45,7 @@ HieraChain splits storage into layers to balance durability and query speed:
     __File__: `api/storage/ipfs_client.py`
 
     * Holds large payloads such as documents and detailed event data.
-    * Stores only the CID on chain to save space.
+    * Stores the CID, encryption nonce, and optional authenticated metadata in the on-chain event so the server can retrieve and decrypt the off-chain details.
     * Encrypts data with AES-256-GCM before upload.
 
 </div>

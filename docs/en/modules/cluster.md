@@ -50,4 +50,6 @@ local to one Sub-Chain object; it is not a distributed lock between processes.
 
 ## Concurrent status
 
-`CrossLevelSyncManager.get_status()` remains active while any overlapping sync or conflict resolution runs. When the group finishes, it reports `failed` if any operation failed, otherwise `complete`. A later independent operation starts a new group. `get_stats()` includes `active_operations`; `reset()` raises `RuntimeError` while work is active. Completion callback errors are logged and do not reverse an already committed proof.
+`CrossLevelSyncManager.get_status()` remains active while any overlapping sync or conflict resolution runs. When the group finishes, it reports `failed` if any operation failed, otherwise `complete`. A later independent operation starts a new group. `get_stats()` returns `SyncStats`, which includes `active_operations`; `reset()` raises `RuntimeError` while work is active. Completion callback errors are logged and do not reverse an already committed proof.
+
+`SyncResult.to_dict()` returns a `SyncResultSnapshot` with status, counts, elapsed time, and state roots before and after the sync. Callers of `HierarchyManager.cross_level_sync_subchain()` should always read `success` and `error_message` first. When cross-level sync is disabled, the manager returns those two keys only.

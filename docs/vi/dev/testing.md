@@ -60,6 +60,8 @@ uv run --frozen --extra dev python -m scripts.check_types --prune-baseline
 
 Dùng lệnh đầu để chạy cùng phép kiểm tra với CI. Chế độ strict hiển thị toàn bộ lỗi. Sau khi xử lý một lỗi cũ, dùng chế độ prune để xóa mục tương ứng khỏi danh sách, giúp CI chặn lỗi đó nếu tái xuất hiện.
 
+Baseline lưu trong Git không có mục nào thuộc `hierachain/`. Khai báo kiểu cho chữ ký hàm và thuộc tính của đối tượng, đồng thời để trình kiểm tra suy luận kiểu biến cục bộ khi có thể. Dùng `TypedDict` cho bản ghi có trường định danh và `Protocol` cho giao diện có nhiều triển khai. Thu hẹp kiểu của giá trị đọc dưới dạng `object` ngay tại nơi tiếp nhận trước khi xử lý.
+
 ### Benchmark throughput bền vững bằng Docker
 
 Chạy benchmark từ source hiện tại với PostgreSQL 16, giới hạn 1 CPU, 1 GiB RAM
@@ -246,10 +248,10 @@ Job Bandit trong CI còn lưu báo cáo JSON đầy đủ, gồm cả các phát
 
 ### Xác minh Lưu trữ (Storage Verification)
 
-* **Xác minh tính Bền vững Lưu trữ** (Kiểm tra độ bền lưu trữ cục bộ):
+* **Xác minh tính bền vững lưu trữ** (Kiểm tra đọc lại khối và sự kiện sau khi mở lại cơ sở dữ liệu SQLite tạm):
 
     ```bash
-    python scripts/verify_storage.py
+    python -m scripts.verify_storage
     ```
 
 ## Cấu hình Pytest (trích xuất từ `pyproject.toml`)

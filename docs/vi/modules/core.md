@@ -59,6 +59,23 @@ Bảng Arrow có các cột metadata để lọc và cột nhị phân `data` ch
 entity_events = block.get_events_by_entity("PROD-123")
 ```
 
+## Đọc theo trang các event đã chốt {#finalized-event-pages}
+
+`Blockchain.get_event_page()` trả các event đã chốt theo thứ tự ledger. Có thể lọc theo ID entity, loại event, khoảng thời gian tính cả hai đầu mút và kích thước trang. Mỗi dòng có `block_index`, `event_index` và payload `event` độc lập. Truyền cặp `(block_index, event_index)` của dòng cuối vào `after` để đọc tiếp từ vị trí đó.
+
+```python
+page = chain.get_event_page(entity_id="PROD-123", limit=20)
+if page:
+    last = page[-1]
+    next_page = chain.get_event_page(
+        entity_id="PROD-123",
+        limit=20,
+        after=(last["block_index"], last["event_index"]),
+    )
+```
+
+Chuỗi chọn chỉ mục theo entity hoặc loại event có tập bản ghi nhỏ nhất. Khi không có chỉ mục phù hợp, quá trình đọc lọc metadata Arrow trước khi giải mã payload event. Event đang chờ nằm ngoài danh sách đã chốt.
+
 ## Cơ chế khóa của Blockchain
 
 `Blockchain.lock` là khóa tái nhập, cho phép phương thức như `finalize_block()` gọi phương thức khác cũng dùng khóa trong cùng một luồng. Các khối `with self.lock` nội bộ chờ lấy khóa mà không đặt timeout. Lớp này không có `safe_lock(timeout)`, bộ phát hiện deadlock hay callback báo tranh chấp khóa. `get_events_by_filter()` duyệt chuỗi mà không lấy khóa; bên gọi cần phối hợp truy cập nếu muốn có góc nhìn nhất quán trong lúc ghi đồng thời.
