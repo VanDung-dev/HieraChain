@@ -18,6 +18,7 @@ import sys
 import time
 import uuid
 from pathlib import Path
+from typing import TypedDict
 
 import pytest
 
@@ -28,7 +29,11 @@ _TESTS_DIR = os.path.dirname(__file__)
 if _TESTS_DIR not in sys.path:
     sys.path.insert(0, _TESTS_DIR)
 
-from test_infra import (  # noqa: E402
+_PROJECT_ROOT = os.path.abspath(os.path.join(_TESTS_DIR, os.pardir))
+if _PROJECT_ROOT not in sys.path:
+    sys.path.insert(0, _PROJECT_ROOT)
+
+from tests.test_infra import (  # noqa: E402
     cleanup_container,
     create_temp_postgres_db,
     drop_postgres_db,
@@ -36,7 +41,15 @@ from test_infra import (  # noqa: E402
     resolve_postgres_base_url,
 )
 
-_infra_state: dict[str, object] = {}
+
+class InfrastructureState(TypedDict, total=False):
+    done: bool
+    pg_base: str
+    shared_redis: str
+    ledger_redis: str
+
+
+_infra_state: InfrastructureState = {}
 
 
 def _provision_test_infrastructure() -> None:
@@ -50,9 +63,9 @@ def _provision_test_infrastructure() -> None:
         os.environ.setdefault("HRC_P2_TEST_POSTGRES_URL", pg_base)
 
     if not os.getenv("HRC_P2_TEST_REDIS_URL") or not os.getenv("HRC_TEST_REDIS_PORT"):
-        result = ensure_durable_redis("hrc-test-redis-shared")
-        if result:
-            url, port, name = result
+        shared_redis = ensure_durable_redis("hrc-test-redis-shared")
+        if shared_redis:
+            url, port, name = shared_redis
             _infra_state["shared_redis"] = name
             os.environ.setdefault("HRC_P2_TEST_REDIS_URL", url)
             os.environ.setdefault("HRC_TEST_REDIS_PORT", str(port))
@@ -60,9 +73,9 @@ def _provision_test_infrastructure() -> None:
     if not os.getenv("HRC_REDIS_LEDGER_TEST_URL") or not os.getenv(
         "HRC_REDIS_LEDGER_TEST_CONTAINER"
     ):
-        result = ensure_durable_redis(f"hrc-ledger-test-{uuid.uuid4().hex[:8]}")
-        if result:
-            url, port, name = result
+        ledger_redis = ensure_durable_redis(f"hrc-ledger-test-{uuid.uuid4().hex[:8]}")
+        if ledger_redis:
+            url, _, name = ledger_redis
             _infra_state["ledger_redis"] = name
             os.environ.setdefault("HRC_REDIS_LEDGER_TEST_URL", url)
             os.environ.setdefault("HRC_REDIS_LEDGER_TEST_CONTAINER", name)
@@ -116,11 +129,6 @@ def _isolated_postgres_test_db(
         yield
     finally:
         drop_postgres_db(pg_base, db_name)
-
-# Compute project root (parent of this tests directory)
-_PROJECT_ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), os.pardir))
-if _PROJECT_ROOT not in sys.path:
-    sys.path.insert(0, _PROJECT_ROOT)
 
 # Data directory containing journal files
 _DATA_DIR = os.path.join(_PROJECT_ROOT, "data")

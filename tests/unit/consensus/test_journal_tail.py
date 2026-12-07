@@ -3,7 +3,7 @@
 import os
 from pathlib import Path
 from types import SimpleNamespace
-from typing import Any
+from typing import BinaryIO
 
 import pytest
 
@@ -18,13 +18,13 @@ def _record(index: int) -> dict:
 
 
 class _PartialFailureWriter:
-    def __init__(self, handle: Any, write_limit: int = 2) -> None:
+    def __init__(self, handle: BinaryIO, write_limit: int = 2) -> None:
         self.handle = handle
         self.write_limit: int = write_limit
-        self.write_calls = 0
-        self.fail_next = True
+        self.write_calls: int = 0
+        self.fail_next: bool = True
 
-    def write(self, data: Any) -> int:
+    def write(self, data: bytes) -> int:
         self.write_calls += 1
         if self.fail_next and self.write_calls == 2:
             self.fail_next = False
@@ -104,6 +104,7 @@ def test_partial_append_is_removed_before_later_durable_append(
     journal = TransactionJournal(storage_dir="partial-append")
     assert journal.log_event(_record(0))
     start_size = journal.active_log_file.stat().st_size
+    assert journal._journal_file is not None
     partial_writer = _PartialFailureWriter(journal._journal_file)
     journal._journal_file = partial_writer
 
@@ -131,6 +132,7 @@ def test_failed_append_rollback_poisons_writer_until_reopen(
     monkeypatch.chdir(tmp_path)
     journal = TransactionJournal(storage_dir="poisoned-append")
     assert journal.log_event(_record(0))
+    assert journal._journal_file is not None
     partial_writer = _PartialFailureWriter(journal._journal_file)
     journal._journal_file = partial_writer
     failing_operation = "ftruncate" if rollback_failure == "truncate" else "fsync"

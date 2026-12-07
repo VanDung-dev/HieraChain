@@ -6,7 +6,7 @@ import threading
 from pathlib import Path
 from queue import Queue
 from types import SimpleNamespace
-from typing import Any
+from typing import BinaryIO, cast
 
 import pytest
 
@@ -14,6 +14,7 @@ import hierachain.consensus.ordering.lifecycle as lifecycle_module
 import hierachain.consensus.ordering.service as service_module
 import hierachain.error_mitigation.journal as journal_module
 from hierachain.consensus.ordering.block_builder import BlockBuilder
+from hierachain.consensus.ordering.lifecycle import OrderingLifecycleHost
 from hierachain.consensus.ordering.processor import OrderingProcessor
 from hierachain.consensus.ordering.recovery import OrderingRecovery
 from hierachain.consensus.ordering.types import OrderingStatus
@@ -56,7 +57,7 @@ def test_wait_for_active_stops_on_processor_failure_or_shutdown(stopped: bool, s
     assert service.wait_for_active(timeout=None) is False
 
 
-def _event(event_id: str) -> dict[str, Any]:
+def _event(event_id: str) -> dict[str, object]:
     return {
         "event_id": event_id,
         "entity_id": event_id,
@@ -70,7 +71,7 @@ def test_journal_does_not_acknowledge_a_failed_disk_write(tmp_path: Path, monkey
     monkeypatch.chdir(tmp_path)
     journal = journal_module.TransactionJournal(storage_dir="journal")
 
-    def failed_write(_event_data):
+    def failed_write(_event_data: dict[str, object]) -> bool:
         return False
 
     monkeypatch.setattr(journal, "_write_event_to_file", failed_write)
@@ -91,11 +92,11 @@ def test_journal_handles_short_or_stalled_writes(
     journal = journal_module.TransactionJournal(storage_dir="journal")
 
     class PartialWriter:
-        def __init__(self, handle: Any) -> None:
+        def __init__(self, handle: BinaryIO) -> None:
             self.handle = handle
-            self.write_calls = 0
+            self.write_calls: int = 0
 
-        def write(self, data: Any) -> int | None:
+        def write(self, data: bytes) -> int | None:
             self.write_calls += 1
             return self.handle.write(data[:write_limit])
 
@@ -108,6 +109,7 @@ def test_journal_handles_short_or_stalled_writes(
         def close(self) -> None:
             self.handle.close()
 
+    assert journal._journal_file is not None
     partial_writer = PartialWriter(journal._journal_file)
     journal._journal_file = partial_writer
 
@@ -152,7 +154,7 @@ def test_replay_error_does_not_activate_ordering_service() -> None:
         status=OrderingStatus.MAINTENANCE,
     )
     recovery_worker = SimpleNamespace(block_manager=BlockManager())
-    recovery = OrderingRecovery(service, recovery_worker)
+    recovery = OrderingRecovery(cast(OrderingLifecycleHost, service), cast(OrderingProcessor, recovery_worker))
     processor = OrderingProcessor.__new__(OrderingProcessor)
     processor.service = service
     processor.recovery = recovery
@@ -179,7 +181,7 @@ def test_startup_repairs_torn_active_tail_and_future_appends_replay(
     fsync_calls = []
     original_fsync = journal_module.os.fsync
 
-    def track_fsync(fd):
+    def track_fsync(fd: int) -> None:
         fsync_calls.append(fd)
         return original_fsync(fd)
 
@@ -240,7 +242,10 @@ def test_corrupt_complete_frame_keeps_ordering_in_maintenance(
         storage_handler=SimpleNamespace(storage=Storage(), processed_events={}),
         status=OrderingStatus.ACTIVE,
     )
-    recovery = OrderingRecovery(service, SimpleNamespace(block_manager=BlockManager()))
+    recovery = OrderingRecovery(
+        cast(OrderingLifecycleHost, service),
+        cast(OrderingProcessor, SimpleNamespace(block_manager=BlockManager())),
+    )
     processor = OrderingProcessor.__new__(OrderingProcessor)
     processor.service = service
     processor.recovery = recovery
@@ -345,7 +350,7 @@ def test_replay_preserves_user_data_and_ids_for_jsonb_recovery(
 
 
 def test_replay_decodes_legacy_packed_extra_fields() -> None:
-    row = {
+    row: dict[str, object] = {
         "entity_id": "account-1",
         "event": "transfer",
         "timestamp": 1.0,

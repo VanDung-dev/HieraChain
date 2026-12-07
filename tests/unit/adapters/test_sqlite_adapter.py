@@ -3,18 +3,19 @@ Unit tests for SQLite adapter.
 """
 
 import os
+from collections.abc import Iterator
 from pathlib import Path
 
 import pytest
 
-from hierachain.adapters.database import SQLiteAdapter
+from hierachain.adapters.database.sqlite_adapter import SQLiteAdapter
 from hierachain.consensus.ordering.storage import _block_from_dict
 from hierachain.core import Blockchain
 from hierachain.core.block import Block
 
 
 @pytest.fixture
-def test_db_path(tmp_path: Path):
+def test_db_path(tmp_path: Path) -> Iterator[str]:
     path = tmp_path / "test_hierachain.db"
     yield str(path)
     base = str(path)
@@ -28,7 +29,7 @@ def test_db_path(tmp_path: Path):
 
 
 @pytest.fixture
-def adapter(test_db_path):
+def adapter(test_db_path: str) -> SQLiteAdapter:
     return SQLiteAdapter(test_db_path)
 
 
@@ -300,7 +301,8 @@ def test_json_event_survives_database_restart_without_changing_values(tmp_path: 
         fetched = reopened.get_block_by_index(1, chain.name)
         assert fetched is not None
         assert fetched["events"] == [event]
-        assert isinstance(fetched["events"][0]["data"]["large"], int)
+        data = fetched["events"][0]["data"]
+        assert isinstance(data, dict) and isinstance(data["large"], int)
         restored = _block_from_dict(fetched, chain.trusted_public_keys)
         assert restored.calculate_merkle_root() == block.merkle_root
         assert restored.hash == block.hash

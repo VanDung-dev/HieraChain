@@ -6,7 +6,7 @@ import os
 import shutil
 import tempfile
 import time
-from typing import Any, Generator
+from typing import Generator, cast
 from unittest.mock import patch
 
 import pytest
@@ -17,7 +17,7 @@ from hierachain.error_mitigation.journal import TransactionJournal
 
 
 # Create a test node factory function to ensure fresh heartbeat
-def create_test_node():
+def create_test_node() -> OrderingNode:
     """Create a fresh test node with current timestamp for heartbeat."""
     return OrderingNode(
         node_id="test-node",
@@ -32,7 +32,7 @@ def create_test_node():
 node = create_test_node()
 
 
-def create_test_temp_dir():
+def create_test_temp_dir() -> str:
     """Create a temporary directory within the project's data directory to satisfy security constraints."""
     data_root = os.path.join(os.getcwd(), "data", "test_temp")
     os.makedirs(data_root, exist_ok=True)
@@ -56,11 +56,11 @@ def get_test_config(temp_dir):
 def test_init_with_defaults() -> None:
     """Test initialization with default parameters"""
     temp_dir = create_test_temp_dir()
-    service = None
+    service: OrderingService | None = None
     replay_count = 0
     original_replay = TransactionJournal.replay
 
-    def counted_replay(journal: TransactionJournal) -> Generator[dict[str, Any], None, None]:
+    def counted_replay(journal: TransactionJournal) -> Generator[dict[str, object], None, None]:
         nonlocal replay_count
         if journal.active_log_file.name.endswith("_journal.arrow"):
             replay_count += 1
@@ -89,7 +89,7 @@ def test_init_with_defaults() -> None:
 def test_init_with_params() -> None:
     """Test initialization with custom parameters"""
     temp_dir = create_test_temp_dir()
-    service = None
+    service: OrderingService | None = None
     try:
         config = get_test_config(temp_dir)
         config.update({"block_size": 1000, "batch_timeout": 5.0})
@@ -112,7 +112,7 @@ def test_init_with_params() -> None:
 def test_event_pool_uses_configured_limit() -> None:
     """Test that the event pool applies the configured hard limit."""
     temp_dir = create_test_temp_dir()
-    service = None
+    service: OrderingService | None = None
     try:
         service = OrderingService(nodes=[node], config=get_test_config(temp_dir))
         assert service.event_pool.maxsize == Settings.EVENT_POOL_MAX_SIZE
@@ -126,7 +126,7 @@ def test_event_pool_uses_configured_limit() -> None:
 def test_receive_event_rejects_unavailable_service() -> None:
     """Test that events are rejected when recovery cannot activate the service."""
     temp_dir = create_test_temp_dir()
-    service = None
+    service: OrderingService | None = None
     try:
         service = OrderingService(nodes=[node], config=get_test_config(temp_dir))
         service.status = OrderingStatus.MAINTENANCE
@@ -151,7 +151,7 @@ def test_receive_event_rejects_unavailable_service() -> None:
 def test_receive_valid_event() -> None:
     """Test receiving a valid event"""
     temp_dir = create_test_temp_dir()
-    service = None
+    service: OrderingService | None = None
     try:
         config = get_test_config(temp_dir)
         service = OrderingService(nodes=[node], config=config)
@@ -248,7 +248,7 @@ def test_block_creation() -> None:
 def test_timeout_block_creation() -> None:
     """Test timeout-based block creation functionality"""
     temp_dir = create_test_temp_dir()
-    service = None
+    service: OrderingService | None = None
     try:
         config = get_test_config(temp_dir)
         config.update({"block_size": 10, "batch_timeout": 0.1})
@@ -269,9 +269,12 @@ def test_timeout_block_creation() -> None:
         assert block is not None
 
         # Filter out system events (if any)
-        user_events = [
-            e for e in block.to_event_list() if not e.get("event", "").startswith("$")
-        ]
+        user_events = []
+        for ordered_event in block.to_event_list():
+            event_type = ordered_event.get("event", "")
+            assert isinstance(event_type, str)
+            if not event_type.startswith("$"):
+                user_events.append(ordered_event)
 
         if len(user_events) != 1:
             print(f"DEBUG: Block events: {block.to_event_list()}")
@@ -292,7 +295,7 @@ def test_timeout_block_creation() -> None:
 def test_service_status() -> None:
     """Test service status functionality"""
     temp_dir = create_test_temp_dir()
-    service = None
+    service: OrderingService | None = None
     try:
         config = get_test_config(temp_dir)
         # Use fresh node to ensure heartbeat is not stale
@@ -316,7 +319,7 @@ def test_service_status() -> None:
 def test_custom_validation_rule() -> None:
     """Test custom validation rule functionality"""
     temp_dir = create_test_temp_dir()
-    service = None
+    service: OrderingService | None = None
     try:
         config = get_test_config(temp_dir)
         config.update({"block_size": 1, "batch_timeout": 0.1})
@@ -326,7 +329,7 @@ def test_custom_validation_rule() -> None:
         service.wait_for_active(timeout=5.0)
 
         # Add custom rules
-        def custom_rule(event_data: dict[str, Any]) -> bool:
+        def custom_rule(event_data: dict[str, object]) -> bool:
             return "custom_field" in event_data
 
         service.add_validation_rule(custom_rule)
@@ -358,7 +361,7 @@ def test_custom_validation_rule() -> None:
 def test_concurrent_event_processing() -> None:
     """Test concurrent event processing"""
     temp_dir = create_test_temp_dir()
-    service = None
+    service: OrderingService | None = None
     try:
         config = get_test_config(temp_dir)
         config.update({"worker_threads": 8, "batch_timeout": 0.1})
@@ -382,7 +385,7 @@ def test_concurrent_event_processing() -> None:
         time.sleep(0.5)
 
         # Check that all events were processed
-        ordered_count = 0
+        ordered_count: int = 0
         for event_id in event_ids:
             status = service.get_event_status(event_id)
             if status and status["status"] == "ordered":
@@ -403,7 +406,7 @@ def test_concurrent_event_processing() -> None:
 def test_unhealthy_node() -> None:
     """Test handling of unhealthy nodes"""
     temp_dir = create_test_temp_dir()
-    service = None
+    service: OrderingService | None = None
     try:
         # Create an unhealthy node (last heartbeat is old)
         unhealthy_node = OrderingNode(
@@ -449,7 +452,7 @@ def test_unhealthy_node() -> None:
 def test_service_start_stop() -> None:
     """Test service start and stop functionality"""
     temp_dir = create_test_temp_dir()
-    service = None
+    service: OrderingService | None = None
     try:
         # Create service with minimal config
         config = get_test_config(temp_dir)
@@ -484,7 +487,7 @@ def test_service_start_stop() -> None:
 def test_system_error_handling() -> None:
     """Test handling of system errors during event processing"""
     temp_dir = create_test_temp_dir()
-    service = None
+    service: OrderingService | None = None
     try:
         config = get_test_config(temp_dir)
         service = OrderingService(nodes=[node], config=config)
@@ -559,7 +562,7 @@ def test_large_volume_performance() -> None:
     """Test performance with large volume of events"""
     # Create service once and reuse for all benchmark iterations
     temp_dir = create_test_temp_dir()
-    service = None
+    service: OrderingService | None = None
     
     try:
         config = get_test_config(temp_dir)
@@ -597,7 +600,7 @@ def test_large_volume_performance() -> None:
             for evt in blk.to_event_list():
                 block_entity_ids.add(evt.get("entity_id"))
 
-        found_count = 0
+        found_count: int = 0
         for i in range(100):
             if f"LARGE-{i:03d}" in block_entity_ids:
                 found_count += 1
@@ -617,7 +620,7 @@ def test_large_volume_performance() -> None:
 def test_malformed_event_data() -> None:
     """Test handling of malformed event data"""
     temp_dir = create_test_temp_dir()
-    service = None
+    service: OrderingService | None = None
     try:
         config = get_test_config(temp_dir)
         service = OrderingService(nodes=[node], config=config)
@@ -627,7 +630,7 @@ def test_malformed_event_data() -> None:
 
         # Test with non-dictionary event data
         try:
-            bad_event: Any = "not a dict!!!"
+            bad_event = cast(dict[str, object], "not a dict!!!")
             service.receive_event(bad_event, "test-channel", "test-org")
             assert False, "Should have raised ValueError"
         except ValueError:
@@ -670,7 +673,7 @@ def test_malformed_event_data() -> None:
 def test_concurrent_edge_cases() -> None:
     """Test concurrent processing edge cases"""
     temp_dir = create_test_temp_dir()
-    service = None
+    service: OrderingService | None = None
     try:
         config = get_test_config(temp_dir)
         config.update({"block_size": 5, "batch_timeout": 0.1})
@@ -713,7 +716,7 @@ def test_concurrent_edge_cases() -> None:
             for evt in blk.to_event_list():
                 found_events.add(evt["entity_id"])
 
-        certified_count = 0
+        certified_count: int = 0
         for i in range(10):
             if f"EDGE-{i:03d}" in found_events:
                 certified_count += 1
@@ -733,7 +736,7 @@ def test_concurrent_edge_cases() -> None:
 def test_leader_election_scenarios() -> None:
     """Test leader election scenarios"""
     temp_dir = create_test_temp_dir()
-    service = None
+    service: OrderingService | None = None
     try:
         # Create multiple nodes with one leader
         leader_node = OrderingNode(
@@ -778,7 +781,7 @@ def test_leader_election_scenarios() -> None:
 def test_cleanup_on_service_stop() -> None:
     """Test proper cleanup when service is stopped"""
     temp_dir = create_test_temp_dir()
-    service = None
+    service: OrderingService | None = None
     try:
         fresh_node = create_test_node()
         service = OrderingService(nodes=[fresh_node], config=get_test_config(temp_dir))
@@ -823,7 +826,7 @@ def test_cleanup_on_service_stop() -> None:
 def test_network_failure_scenarios() -> None:
     """Test handling of network failure scenarios"""
     temp_dir = create_test_temp_dir()
-    service = None
+    service: OrderingService | None = None
     try:
         # Create nodes with different network conditions
         leader_node = OrderingNode(
@@ -868,7 +871,7 @@ def test_network_failure_scenarios() -> None:
 def test_network_partition_handling() -> None:
     """Test handling of network partition scenarios"""
     temp_dir = create_test_temp_dir()
-    service = None
+    service: OrderingService | None = None
     try:
         # Create multiple nodes
         nodes = []
@@ -930,7 +933,7 @@ def test_network_partition_handling() -> None:
 def test_leader_failover() -> None:
     """Test leader failover when leader node goes down"""
     temp_dir = create_test_temp_dir()
-    service = None
+    service: OrderingService | None = None
     try:
         # Create nodes with one leader
         base_time = time.time()
@@ -986,7 +989,7 @@ def test_leader_failover() -> None:
 def test_complex_event_data() -> None:
     """Test handling of complex event data structures"""
     temp_dir = create_test_temp_dir()
-    service = None
+    service: OrderingService | None = None
     try:
         config = get_test_config(temp_dir)
         config.update({"block_size": 1, "batch_timeout": 0.1})
@@ -1048,7 +1051,7 @@ def test_complex_event_data() -> None:
 def test_binary_data_handling() -> None:
     """Test handling of binary data in events"""
     temp_dir = create_test_temp_dir()
-    service = None
+    service: OrderingService | None = None
     try:
         # Create binary data
         binary_data = bytes([i % 256 for i in range(1000)])  # 1000 bytes of binary data
@@ -1090,7 +1093,7 @@ def test_binary_data_handling() -> None:
 def test_large_payload_handling() -> None:
     """Test handling of large payload events"""
     temp_dir = create_test_temp_dir()
-    service = None
+    service: OrderingService | None = None
     try:
         config = get_test_config(temp_dir)
         config.update({
@@ -1162,7 +1165,7 @@ def test_large_payload_handling() -> None:
 def test_very_small_block_size() -> None:
     """Test ordering service with very small block size"""
     temp_dir = create_test_temp_dir()
-    service = None
+    service: OrderingService | None = None
     try:
         config = get_test_config(temp_dir)
         config.update({"block_size": 1, "batch_timeout": 0.1})
@@ -1200,7 +1203,7 @@ def test_very_small_block_size() -> None:
 def test_very_large_block_size() -> None:
     """Test ordering service with very large block size"""
     temp_dir = create_test_temp_dir()
-    service = None
+    service: OrderingService | None = None
     try:
         # Increase timeout to avoid auto-block creation
         config = get_test_config(temp_dir)
@@ -1226,7 +1229,7 @@ def test_very_large_block_size() -> None:
         timeout = 5.0
         start_wait = time.time()
         while time.time() - start_wait < timeout:
-            all_certified = True
+            all_certified: bool = True
             for event_id in event_ids:
                 status = service.get_event_status(event_id)
                 if not status or status["status"] != "certified":
@@ -1259,8 +1262,8 @@ def test_very_large_block_size() -> None:
 def test_service_recovery_after_crash() -> None:
     """Test service recovery after simulated crash"""
     temp_dir = create_test_temp_dir()
-    service = None
-    new_service = None
+    service: OrderingService | None = None
+    new_service: OrderingService | None = None
     try:
         config = get_test_config(temp_dir)
         config.update({"block_size": 3, "batch_timeout": 0.1})
@@ -1321,7 +1324,7 @@ def test_service_recovery_after_crash() -> None:
 def test_access_control_validation() -> None:
     """Test access control validation if implemented"""
     temp_dir = create_test_temp_dir()
-    service = None
+    service: OrderingService | None = None
     try:
         service = OrderingService(nodes=[node], config=get_test_config(temp_dir))
 

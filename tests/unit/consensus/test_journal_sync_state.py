@@ -5,7 +5,6 @@ import threading
 from collections.abc import Generator
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
-from typing import Any
 
 import pytest
 
@@ -22,7 +21,7 @@ def journal(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Generator[Transa
         writer.close()
 
 
-def _event() -> dict[str, Any]:
+def _event() -> dict[str, object]:
     return {"entity_id": "probe", "event": "created", "timestamp": 1.0}
 
 
@@ -144,7 +143,7 @@ def test_read_back_cannot_finish_while_append_is_waiting_for_fsync(
             raise OSError("test sync release timeout")
         original(fd)
 
-    def read() -> list[dict[str, Any]]:
+    def read() -> list[dict[str, object]]:
         read_started.set()
         rows, _ = journal.read_since()
         read_finished.set()

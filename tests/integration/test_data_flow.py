@@ -12,7 +12,7 @@ import time
 import pyarrow as pa
 import pytest
 
-from hierachain.core.block import EVENT_SCHEMA
+from hierachain.core.block import EVENT_SCHEMA, Block
 from hierachain.hierarchical import SubChain
 
 pytestmark = pytest.mark.usefixtures("isolated_chain_storage")
@@ -64,7 +64,7 @@ def _read_first_journal_row(journal_path, schema):
     return None
 
 
-def _wait_for_latest_block(chain, max_retries=20, delay=0.1):
+def _wait_for_latest_block(chain: SubChain, max_retries: int = 20, delay: float = 0.1) -> Block:
     latest_block = chain.get_latest_block()
 
     while latest_block.index == 0 and max_retries > 0:

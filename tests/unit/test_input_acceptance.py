@@ -5,7 +5,6 @@ import socket
 import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
-from types import SimpleNamespace
 from unittest.mock import AsyncMock, Mock
 
 import pytest
@@ -15,6 +14,7 @@ from httpx import ASGITransport, AsyncClient
 
 from hierachain.adapters.database.redis_rate_limiter import RedisRateLimiter
 from hierachain.api.middleware import add_rate_limit
+from hierachain.config.settings import Settings
 from hierachain.core.blockchain import Blockchain
 from hierachain.core.utils import sanitize_metadata_for_main_chain
 from hierachain.hierarchical.main_chain.base import MainChain
@@ -28,6 +28,7 @@ from hierachain.sdk.async_client import HieraChainAsyncClient
 from hierachain.sdk.client import HieraChainClient
 from hierachain.sdk.exceptions import HieraChainAPIError
 from hierachain.sdk.types import CircuitBreaker, CircuitState, HieraChainClientConfig
+from hierachain.serialization import JSONObject
 
 
 def test_database_adapter_package_exports_remain_available() -> None:
@@ -103,7 +104,8 @@ def test_main_chain_registration_never_exposes_raw_metadata() -> None:
     metadata = {"summary": [{"safe": 1, "raw_data": "secret"}]}
     assert chain.register_sub_chain("p2-sub", metadata)
     assert chain.get_sub_chain_summary("p2-sub")["metadata"] == {"summary": [{"safe": 1}]}
-    assert chain.pending_events[-1]["details"]["metadata"] == {"summary": [{"safe": 1}]}
+    details = chain.pending_events[-1]["details"]
+    assert isinstance(details, dict) and details["metadata"] == {"summary": [{"safe": 1}]}
 
 
 @pytest.mark.asyncio
@@ -117,9 +119,14 @@ async def test_redis_rate_check_does_not_block_event_loop(monkeypatch: pytest.Mo
         return True, 1
 
     monkeypatch.setattr(RedisRateLimiter, "check", slow_check)
-    settings = SimpleNamespace(RATE_LIMIT_ENABLED=True, RATE_LIMIT_BACKEND="redis",
-                               RATE_LIMIT_REQUESTS_PER_MINUTE=2, REDIS_HOST="127.0.0.1",
-                               REDIS_PORT=1, REDIS_DB=0, TRUSTED_PROXIES="")
+    settings = Settings()
+    settings.RATE_LIMIT_ENABLED = True
+    settings.RATE_LIMIT_BACKEND = "redis"
+    settings.RATE_LIMIT_REQUESTS_PER_MINUTE = 2
+    settings.REDIS_HOST = "127.0.0.1"
+    settings.REDIS_PORT = 1
+    settings.REDIS_DB = 0
+    settings.TRUSTED_PROXIES = ""
     app = FastAPI()
     add_rate_limit(app, settings, set())
 
@@ -163,22 +170,24 @@ async def test_live_zmq_unregister_and_peer_liveness() -> None:
     try:
         assert await a.start()
         assert await b.start()
-        a.register_peer("p2-b", b._zmq_node.address)
-        b.register_peer("p2-a", a._zmq_node.address)
+        a_node, b_node = a._zmq_node, b._zmq_node
+        assert a_node is not None and b_node is not None
+        a.register_peer("p2-b", b_node.address)
+        b.register_peer("p2-a", a_node.address)
         b._peers["p2-a"]._last_activity -= PEER_TIMEOUT + 1
         assert b.get_network_status().healthy_peers == 0
 
-        async def on_message(message: dict, sender_id: str) -> None:
+        async def on_message(message: JSONObject, sender_id: str) -> None:
             await b._on_message_received(message, sender_id)
             received.set()
 
-        b._zmq_node.set_handler(on_message)
+        b_node.set_handler(on_message)
         assert await a.send_direct("p2-b", {"type": "data", "timestamp": time.time(), "nonce": "p2-live"})
         await asyncio.wait_for(received.wait(), timeout=3)
         assert b.get_network_status().healthy_peers == 1
-        assert "p2-b" in a._zmq_node.dealer_pool
+        assert "p2-b" in a_node.dealer_pool
         a.unregister_peer("p2-b")
-        assert "p2-b" not in a._zmq_node.dealer_pool
+        assert "p2-b" not in a_node.dealer_pool
         assert not await a.send_direct("p2-b", {"type": "data", "timestamp": time.time(), "nonce": "after"})
     finally:
         await a.stop()

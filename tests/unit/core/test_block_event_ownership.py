@@ -17,7 +17,7 @@ from hierachain.security.verify.block_verifier import sign_block
 def test_input_and_export_mutations_cannot_corrupt_signed_persistence(
     tmp_path: Path, backend: str, precomputed: bool,
 ) -> None:
-    url = f"sqlite:///{tmp_path / 'blocks.db'}"
+    url: str = f"sqlite:///{tmp_path / 'blocks.db'}"
     if backend == "postgres":
         url = os.getenv("HRC_TEST_POSTGRES_URL", "")
         if not url:
@@ -32,10 +32,14 @@ def test_input_and_export_mutations_cannot_corrupt_signed_persistence(
     sign_block(block, identity.node_id, identity.signing_keypair)
     events[0]["details"]["nested"]["value"] = "changed-input"
     exported = block.to_event_list()
-    exported[0]["details"]["nested"]["value"] = "changed-export"
+    exported_details = exported[0]["details"]
+    assert isinstance(exported_details, dict)
+    exported_details["nested"]["value"] = "changed-export"
     block.to_dict()["events"].clear()
     try:
-        assert block.to_event_list()[0]["details"]["nested"]["value"] == "original"
+        current_details = block.to_event_list()[0]["details"]
+        assert isinstance(current_details, dict)
+        assert current_details["nested"]["value"] == "original"
         store.save_block(block, name)
         restored = store.get_blocks_from_db(0)
         assert len(restored) == 1

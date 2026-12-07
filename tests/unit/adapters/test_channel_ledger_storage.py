@@ -1,9 +1,10 @@
 """Durable channel migration and damaged-storage failure contracts."""
 
-from typing import Any
+from collections.abc import Mapping
 
 import pytest
 
+from hierachain.adapters.database.sql_types import SQLConnection
 from hierachain.adapters.database.sqlite_adapter import SQLiteAdapter
 
 
@@ -15,7 +16,7 @@ def test_registry_and_channel_seed_roll_back_together(monkeypatch: pytest.Monkey
         upgraded = {"_revision": "new", "_channel_ledger_version": 1,
                     "organizations": {}, "channels": {"channel": {}}}
         initialize = store._initialize_channel_ledgers
-        def fail_after_seed(conn: Any, snapshots: dict[str, Any]) -> None:
+        def fail_after_seed(conn: SQLConnection, snapshots: Mapping[str, object]) -> None:
             initialize(conn, snapshots)
             raise RuntimeError("failure before commit")
         with monkeypatch.context() as patch:

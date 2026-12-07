@@ -5,14 +5,13 @@ import uuid
 from collections.abc import Iterator
 from contextlib import contextmanager
 from pathlib import Path
-from sqlite3 import Connection as SQLiteConnection, Cursor as SQLiteCursor, Row
-from typing import LiteralString
+from typing import LiteralString, cast
 
 import pytest
-from psycopg import Connection as PostgresConnection, Cursor as PostgresCursor, ServerCursor
-from psycopg.rows import DictRow
+from psycopg import Connection as PostgresConnection
 
 from hierachain.adapters.database.postgres_adapter import PostgresAdapter
+from hierachain.adapters.database.sql_types import SQLConnection, SQLCursor, SQLRow
 from hierachain.adapters.database.sqlite_adapter import SQLiteAdapter
 from hierachain.consensus.ordering.storage import OrderingStorageHandler
 from hierachain.core.block import Block
@@ -24,7 +23,7 @@ from hierachain.security.verify.block_verifier import sign_block
 def store(
     request: pytest.FixtureRequest, tmp_path: Path
 ) -> Iterator[OrderingStorageHandler]:
-    url = f"sqlite:///{tmp_path / 'bulk.db'}"
+    url: str = f"sqlite:///{tmp_path / 'bulk.db'}"
     if request.param == "postgres":
         url = os.getenv("HRC_TEST_POSTGRES_URL", "")
         if not url:
@@ -37,7 +36,7 @@ def store(
             "trusted_public_keys": trusted,
         }
     )
-    previous_hash = "0"
+    previous_hash: str = "0"
     for index in range(12):
         block = Block(
             index,
@@ -66,19 +65,19 @@ def test_bulk_reads_use_one_statement_and_preserve_event_order(
 ) -> None:
     execute_calls: list[str] = []
     cursor_names: list[str | None] = []
-    closed_cursors: list[SQLiteCursor | PostgresCursor[DictRow] | ServerCursor[DictRow]] = []
+    closed_cursors: list[SQLCursor] = []
     assert isinstance(store.storage, (SQLiteAdapter, PostgresAdapter))
     connect = store.storage._get_connection
 
     class Cursor:
-        def __init__(self, cursor: SQLiteCursor | PostgresCursor[DictRow] | ServerCursor[DictRow]) -> None:
+        def __init__(self, cursor: SQLCursor) -> None:
             self.cursor = cursor
 
         def execute(self, query: LiteralString, params: tuple[object, ...]) -> None:
             execute_calls.append(query)
             self.cursor.execute(query, params)
 
-        def __iter__(self) -> Iterator[Row | DictRow]:
+        def __iter__(self) -> Iterator[SQLRow]:
             return iter(self.cursor)
 
         def close(self) -> None:
@@ -86,14 +85,14 @@ def test_bulk_reads_use_one_statement_and_preserve_event_order(
             closed_cursors.append(self.cursor)
 
     class Connection:
-        def __init__(self, connection: SQLiteConnection | PostgresConnection[DictRow]) -> None:
+        def __init__(self, connection: SQLConnection) -> None:
             self.connection = connection
 
         def cursor(self, *, name: str | None = None) -> Cursor:
             cursor_names.append(name)
             if name is not None:
                 assert isinstance(self.connection, PostgresConnection)
-                return Cursor(self.connection.cursor(name=name))
+                return Cursor(cast(SQLCursor, self.connection.cursor(name=name)))
             return Cursor(self.connection.cursor())
 
     @contextmanager
@@ -108,13 +107,14 @@ def test_bulk_reads_use_one_statement_and_preserve_event_order(
     assert len(cursor_names) == 1
     assert bool(cursor_names[0]) == isinstance(store.storage, PostgresAdapter)
     assert [block.index for block in blocks] == list(range(12))
-    assert [block.to_event_list()[0]["details"]["value"] for block in blocks] == list(
-        range(12)
-    )
-    assert all(
-        [event["details"]["offset"] for event in block.to_event_list()] == [0, 1, 2]
-        for block in blocks
-    )
+    values = []
+    for block in blocks:
+        details = [event["details"] for event in block.to_event_list()]
+        assert all(isinstance(item, dict) for item in details)
+        event_rows = [item for item in details if isinstance(item, dict)]
+        values.append(event_rows[0]["value"])
+        assert [item["offset"] for item in event_rows] == [0, 1, 2]
+    assert values == list(range(12))
     assert store.get_blocks_from_db(7)[0].index == 7
     assert all(
         len(block["events"]) == 3

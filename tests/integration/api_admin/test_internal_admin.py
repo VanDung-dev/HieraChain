@@ -36,7 +36,7 @@ def test_verify_identity() -> None:
         # Mock os.path.exists to return True for our temp path
         original_exists = os.path.exists
         
-        def mock_exists(path):
+        def mock_exists(path: str | bytes | os.PathLike[str] | os.PathLike[bytes] | int) -> bool:
             if path == temp_identity_path:
                 return True
             return original_exists(path)

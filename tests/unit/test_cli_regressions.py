@@ -4,7 +4,6 @@ import json
 import os
 from pathlib import Path
 from types import SimpleNamespace
-from typing import Any
 from unittest.mock import Mock
 
 import click
@@ -27,9 +26,9 @@ class _FakeChain:
         self.name: str = name
         self.domain_type: str = domain_type
         self.chain: list[SimpleNamespace] = []
-        self.shutdown = Mock()
+        self.shutdown: Mock = Mock()
 
-    def add_event(self, event: dict[str, Any]) -> str:
+    def add_event(self, event: dict[str, object]) -> str:
         self.chain.append(SimpleNamespace(events=[event.copy()]))
         return "synthetic-event-id"
 
@@ -39,8 +38,8 @@ class _FakeHierarchyManager:
     fail_create = False
 
     def __init__(self) -> None:
-        self.storage = _FakeStorage()
-        self.transaction_manager = SimpleNamespace(journal=Mock())
+        self.storage: _FakeStorage = _FakeStorage()
+        self.transaction_manager: SimpleNamespace = SimpleNamespace(journal=Mock())
         self.create_calls: list[tuple[str, str]] = []
 
     def get_sub_chain(self, name: str) -> _FakeChain | None:

@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 from pathlib import Path
-from typing import Any
 
 import pytest
 
@@ -14,7 +13,7 @@ from hierachain.core.block_contract import (
 )
 from hierachain.serialization import dumps_canonical_json
 
-EVENTS: list[dict[str, Any]] = [
+EVENTS: list[dict[str, object]] = [
     {
         "entity_id": "asset-1",
         "event": "created",
@@ -94,6 +93,13 @@ def test_block_event_order_is_part_of_the_digest_contract() -> None:
     reversed_block = Block(index=1, events=list(reversed(EVENTS)), timestamp=1700000002.0)
 
     assert forward.merkle_root != reversed_block.merkle_root
+
+
+def test_block_snapshot_rejects_non_object_events() -> None:
+    payload = {**_fixed_block().to_dict(), "events": [None]}
+
+    with pytest.raises(TypeError, match="Block events must contain event objects"):
+        Block.from_dict(payload)
 
 
 def test_block_survives_sqlite_persistence_round_trip(tmp_path: Path) -> None:

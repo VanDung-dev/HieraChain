@@ -2,7 +2,6 @@
 
 from collections.abc import Generator
 from pathlib import Path
-from typing import Any
 
 import pytest
 
@@ -10,7 +9,7 @@ from hierachain.consensus.ordering.service import OrderingService
 from hierachain.consensus.ordering.types import OrderingStatus
 
 
-def _event(event_id: str, label: str = "original") -> dict[str, Any]:
+def _event(event_id: str, label: str = "original") -> dict[str, object]:
     return {
         "event_id": event_id, "entity_id": event_id, "event": "created",
         "timestamp": 1.0, "details": {"label": label},
@@ -134,7 +133,7 @@ def test_replaced_replay_only_journal_keeps_the_compatibility_lookup(
     service: OrderingService,
 ) -> None:
     class LegacyJournal:
-        def replay(self) -> list[dict[str, Any]]:
+        def replay(self) -> list[dict[str, object]]:
             return [{**_event("legacy"), "channel_id": "orders"}]
 
     original = service.journal

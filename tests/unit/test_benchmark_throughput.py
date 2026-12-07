@@ -22,16 +22,20 @@ def test_signed_workload_and_committed_measurement(
     pending = PendingEvent("signed", event, "default", "org1", time.time(), EventStatus.PENDING)
     assert len(_extract_verification_items([pending])[0]) == 1
     assert EventCertifier().validate(pending)["valid"]
-    event["details"]["payload"] = "tampered"
+    details = event["details"]
+    assert isinstance(details, dict)
+    details["payload"] = "tampered"
     assert not EventCertifier().validate(pending)["valid"]
 
     result = asyncio.run(benchmark.run_benchmark(3, 2))
     assert result["events_committed"] == 3
     assert result["events_rejected"] == result["events_unfinished"] == 0
     assert result["committed_events_per_second"] == 3 / result["duration_seconds"]
-    assert 0 <= result["latency_p95_seconds"] <= result["latency_p99_seconds"]
+    p95 = result["latency_p95_seconds"]
+    p99 = result["latency_p99_seconds"]
+    assert p95 is not None and p99 is not None and 0 <= p95 <= p99
 
-    def invalid_events(count: int) -> list[dict]:
+    def invalid_events(count: int) -> list[dict[str, object]]:
         return [{"entity_id": "", "event": "created", "timestamp": time.time()} for _ in range(count)]
 
     monkeypatch.setattr(benchmark, "generate_events", invalid_events)

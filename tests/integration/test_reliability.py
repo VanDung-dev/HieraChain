@@ -44,7 +44,7 @@ def test_recovery_and_rehydration() -> None:
         
         # Wait for block finalization
         print("[Test] Waiting for block finalization...")
-        max_retries = 50
+        max_retries: int = 50
         while chain1.get_latest_block().index < 3 and max_retries > 0:
             time.sleep(0.1)
             max_retries -= 1

@@ -28,7 +28,9 @@ def test_fresh_and_reopened_subchain_apply_genesis_once(
     try:
         _assert_projection_matches_history(chain)
         genesis_id = chain.chain[0].to_event_list()[0]["entity_id"]
-        assert chain.world_state.get_entity_state(genesis_id)["event_count"] == 1
+        assert isinstance(genesis_id, str)
+        genesis = chain.world_state.get_entity_state(genesis_id)
+        assert genesis is not None and genesis["event_count"] == 1
         for index in range(event_count):
             chain.add_event({"entity_id": "entity", "event": f"update-{index}"})
             assert chain.flush_pending_and_finalize(timeout=3) is not None

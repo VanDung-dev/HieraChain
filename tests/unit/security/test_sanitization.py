@@ -72,8 +72,11 @@ class TestRecursiveSanitization:
             "number": 42,
         }
         result = sanitize_dict(data)
-        assert "<script" not in result["name"]
-        assert "<img" not in result["nested"]["value"]
+        name, nested = result["name"], result["nested"]
+        assert isinstance(name, str) and "<script" not in name
+        assert isinstance(nested, dict)
+        value = nested["value"]
+        assert isinstance(value, str) and "<img" not in value
         assert result["number"] == 42
 
     def test_sanitize_list_escapes_xss(self) -> None:
@@ -83,14 +86,16 @@ class TestRecursiveSanitization:
             123,
         ]
         result = sanitize_list(data)
-        assert "<script" not in result[0]
+        first = result[0]
+        assert isinstance(first, str) and "<script" not in first
         assert result[1] == "safe string"
         assert result[2] == 123
 
     def test_sanitize_for_output_handles_dict(self) -> None:
         data = {"key": "<script>bad</script>"}
         result = sanitize_for_output(data)
-        assert "<script" not in result["key"]
+        value = result["key"]
+        assert isinstance(value, str) and "<script" not in value
 
     def test_sanitize_for_output_handles_string(self) -> None:
         result = sanitize_for_output("<script>bad</script>")

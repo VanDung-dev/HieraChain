@@ -1,10 +1,10 @@
 """Recovery and bootstrap contract for persisted sub-chain metadata."""
 
-from collections.abc import Generator
+from collections.abc import Generator, Iterator
 from contextlib import contextmanager
 from pathlib import Path
 from types import SimpleNamespace
-from typing import Any
+from typing import cast
 from unittest.mock import Mock
 
 import pytest
@@ -13,8 +13,9 @@ from hierachain.config.settings import settings
 from hierachain.config.storage import DEFAULT_POSTGRES_URL
 from hierachain.core.block import Block
 from hierachain.hierarchical.hierarchy_manager.base import HierarchyManager
+from hierachain.hierarchical.main_chain.base import MainChain
 from hierachain.hierarchical.sub_chain import base as sub_chain_base
-from hierachain.security.identity_loader import load_node_identity
+from hierachain.security.identity_loader import NodeIdentity, load_node_identity
 
 
 @pytest.fixture(autouse=True)
@@ -25,8 +26,10 @@ def isolated_manager_journals(
     created: list[HierarchyManager] = []
     original_init = HierarchyManager.__init__
 
-    def tracked_init(manager: HierarchyManager, *args: Any, **kwargs: Any) -> None:
-        original_init(manager, *args, **kwargs)
+    def tracked_init(
+        manager: HierarchyManager, name: str = "MainChain", node_identity: NodeIdentity | None = None
+    ) -> None:
+        original_init(manager, name, node_identity)
         created.append(manager)
 
     monkeypatch.setattr(HierarchyManager, "__init__", tracked_init)
@@ -229,8 +232,8 @@ def test_restored_signed_registration_rebuilds_mainchain_registry(
         proof_count=0,
     )
     manager = HierarchyManager.__new__(HierarchyManager)
-    manager.main_chain = main
-    manager.storage = SimpleNamespace(load_chain=lambda _name: {"chain": [event_block]})
+    setattr(manager, "main_chain", main)
+    setattr(manager, "storage", SimpleNamespace(load_chain=lambda _name: {"chain": [event_block]}))
 
     monkeypatch.setattr(ordering_storage, "_block_from_dict", lambda row, _keys: row)
     monkeypatch.setattr(ordering_storage, "_verify_chain_links", lambda _blocks: None)
@@ -281,8 +284,8 @@ def test_subchain_reconnect_preserves_registration_and_connection_event() -> Non
         get_latest_block=lambda: tip,
     )
 
-    assert _connect_sub_chain_to_main(child, main)
-    assert _connect_sub_chain_to_main(child, main)
+    assert _connect_sub_chain_to_main(cast(sub_chain_base.SubChain, child), main)
+    assert _connect_sub_chain_to_main(cast(sub_chain_base.SubChain, child), main)
 
     assert child.main_chain_connection is main
     assert len(pending) == 1
@@ -303,7 +306,7 @@ def test_subchain_reconnect_preserves_registration_and_connection_event() -> Non
         ordering_service=SimpleNamespace(pending_events={}, journal=None),
         add_event=lambda event: legacy_events.append(dict(event)),
     )
-    assert _connect_sub_chain_to_main(legacy, main)
+    assert _connect_sub_chain_to_main(cast(sub_chain_base.SubChain, legacy), main)
 
 
 def test_subchain_reconnect_rejects_registered_domain_mismatch() -> None:
@@ -319,7 +322,7 @@ def test_subchain_reconnect_rejects_registered_domain_mismatch() -> None:
         name="payments", domain_type="finance", main_chain_connection=None
     )
 
-    assert not _connect_sub_chain_to_main(child, main)
+    assert not _connect_sub_chain_to_main(cast(sub_chain_base.SubChain, child), main)
     assert child.main_chain_connection is None
 
 
@@ -357,10 +360,12 @@ def test_organization_channel_registry_survives_manager_restart(
     first.create_channel("shared", ["org-a"], {"write": "ADMIN"})
 
     first.transaction_manager.journal.close()
-    first.storage.close()
+    if first.storage is not None:
+        first.storage.close()
 
     restored = HierarchyManager()
-    assert restored.get_organization("org-a").members["bob"]["role"] == "member"
+    organization = restored.get_organization("org-a")
+    assert organization is not None and organization.members["bob"]["role"] == "member"
     channel = restored.get_channel("shared")
     assert channel is not None
     assert channel.submit_event(
@@ -376,7 +381,8 @@ def test_organization_channel_registry_survives_manager_restart(
 
     assert channel.update_channel_policy({"write": "MEMBER"}, ["org-a"])
     restored.transaction_manager.journal.close()
-    restored.storage.close()
+    if restored.storage is not None:
+        restored.storage.close()
     restored_again = HierarchyManager()
     updated_channel = restored_again.get_channel("shared")
     assert updated_channel is not None
@@ -420,9 +426,11 @@ def test_create_subchain_connects_before_persisting_metadata(
         return True
 
     monkeypatch.setattr(storage, "store_chain", store_chain)
-    created: dict[str, Any] = {}
+    created: dict[str, object] = {}
 
-    def build_domain_chain(_name, _domain_type, metadata=None, **kwargs):
+    def build_domain_chain(
+        _name: str, _domain_type: str, metadata: dict[str, object] | None = None, **kwargs: object,
+    ) -> _CreatedSubChain:
         created.update(kwargs)
         return sub_chain
 
@@ -434,10 +442,8 @@ def test_create_subchain_connects_before_persisting_metadata(
 
     assert calls == ["connect", "persist"]
     assert created["node_identity"] is manager.node_identity
-    assert (
-        created["config"]["trusted_public_keys"]
-        is manager.main_chain.trusted_public_keys
-    )
+    config = created["config"]
+    assert isinstance(config, dict) and config["trusted_public_keys"] is manager.main_chain.trusted_public_keys
     assert manager.get_sub_chain("payments") is sub_chain
 
 
@@ -450,7 +456,7 @@ def test_create_subchain_stops_when_persistence_fails(
     calls: list[str] = []
     sub_chain = _CreatedSubChain("payments", "finance", calls)
 
-    def connect_and_register(main_chain: Any) -> bool:
+    def connect_and_register(main_chain: MainChain) -> bool:
         calls.append("connect")
         return main_chain.register_sub_chain(
             "payments",
@@ -461,7 +467,7 @@ def test_create_subchain_stops_when_persistence_fails(
             },
         )
 
-    sub_chain.connect_to_main_chain = connect_and_register
+    monkeypatch.setattr(sub_chain, "connect_to_main_chain", connect_and_register)
 
     def store_chain(chain: object) -> bool:
         calls.append("persist")
@@ -497,18 +503,18 @@ def test_failed_connection_does_not_persist_or_publish_subchain(
     calls: list[str] = []
     sub_chain = _CreatedSubChain("payments", "finance", calls)
 
-    def fail_connection(main_chain: Any) -> bool:
+    def fail_connection(main_chain: MainChain) -> bool:
         calls.append("connect")
         if raises:
             assert main_chain.register_sub_chain("payments", {"domain_type": "finance"})
             raise RuntimeError("Failed to connect sub-chain to main chain after registration")
         return False
 
-    sub_chain.connect_to_main_chain = fail_connection
+    monkeypatch.setattr(sub_chain, "connect_to_main_chain", fail_connection)
     monkeypatch.setattr(storage, "store_chain", lambda _chain: calls.append("persist") or True)
 
     with pytest.raises(RuntimeError, match="Failed to connect sub-chain to main chain"):
-        manager.add_sub_chain("payments", sub_chain)
+        manager.add_sub_chain("payments", cast(sub_chain_base.SubChain, sub_chain))
 
     assert calls == ["connect"]
     assert manager.get_sub_chain("payments") is None
@@ -529,23 +535,23 @@ def test_cross_level_failure_rolls_back_new_mainchain_registration(
     calls: list[str] = []
     sub_chain = _CreatedSubChain("payments", "finance", calls)
 
-    def connect_and_register(main_chain: Any) -> bool:
+    def connect_and_register(main_chain: MainChain) -> bool:
         calls.append("connect")
         return main_chain.register_sub_chain(
             "payments",
             {"sub_chain_name": "payments", "domain_type": "finance"},
         )
 
-    sub_chain.connect_to_main_chain = connect_and_register
-    manager.cross_level_sync = SimpleNamespace(
+    monkeypatch.setattr(sub_chain, "connect_to_main_chain", connect_and_register)
+    setattr(manager, "cross_level_sync", SimpleNamespace(
         connect_subchain=lambda _name, _chain: (_ for _ in ()).throw(
             RuntimeError("sync registration failed")
         ),
         disconnect_subchain=lambda name: calls.append(f"disconnect:{name}"),
-    )
+    ))
 
     with pytest.raises(RuntimeError, match="sync registration failed"):
-        manager.add_sub_chain("payments", sub_chain)
+        manager.add_sub_chain("payments", cast(sub_chain_base.SubChain, sub_chain))
 
     assert manager.get_sub_chain("payments") is None
     assert "payments" not in manager.main_chain.registered_sub_chains
@@ -561,10 +567,10 @@ def test_late_registration_failure_cleans_manager_and_sync_maps(
     calls: list[str] = []
     sub_chain = _CreatedSubChain("payments", "finance", calls)
     sync_calls: list[str] = []
-    manager.cross_level_sync = SimpleNamespace(
+    setattr(manager, "cross_level_sync", SimpleNamespace(
         connect_subchain=lambda name, _chain: sync_calls.append(f"connect:{name}"),
         disconnect_subchain=lambda name: sync_calls.append(f"disconnect:{name}"),
-    )
+    ))
     monkeypatch.setattr(storage, "store_chain", lambda _chain: True)
     monkeypatch.setattr(
         manager.transaction_manager,
@@ -572,7 +578,7 @@ def test_late_registration_failure_cleans_manager_and_sync_maps(
         lambda: (_ for _ in ()).throw(RuntimeError("retry failed")),
     )
 
-    manager.add_sub_chain("payments", sub_chain)
+    manager.add_sub_chain("payments", cast(sub_chain_base.SubChain, sub_chain))
 
     assert manager.get_sub_chain("payments") is sub_chain
     assert sync_calls == ["connect:payments"]
@@ -653,7 +659,7 @@ def test_postgres_adapter_lists_subchain_inventory_with_dict_rows(
     connection = SimpleNamespace(cursor=lambda: CursorStub())
 
     @contextmanager
-    def get_connection():
+    def get_connection() -> Iterator[SimpleNamespace]:
         yield connection
 
     monkeypatch.setattr(adapter, "_get_connection", get_connection)
@@ -665,10 +671,10 @@ def test_postgres_adapter_lists_subchain_inventory_with_dict_rows(
 
 class _OrderingServiceStub:
     def __init__(self, *, active: bool, fail_read: bool = False) -> None:
-        self.storage_handler = SimpleNamespace(save_block=lambda *_args: True)
+        self.storage_handler: SimpleNamespace = SimpleNamespace(save_block=lambda *_args: True)
         self.active: bool = active
         self.fail_read: bool = fail_read
-        self.stopped = False
+        self.stopped: bool = False
 
     def take_bootstrap_blocks(self) -> None:
         if self.fail_read:

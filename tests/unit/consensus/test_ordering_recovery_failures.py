@@ -6,11 +6,12 @@ import time
 from pathlib import Path
 from queue import Queue
 from types import SimpleNamespace
-from typing import Any, NoReturn
+from typing import NoReturn
 
 import pytest
 
 import hierachain.consensus.ordering.certifier as certifier_module
+from hierachain.adapters.database.sql_types import SQLRow, StoredBlock
 from hierachain.adapters.database.sqlite_adapter import SQLiteAdapter
 from hierachain.consensus.ordering.block_builder import BlockBuilder
 from hierachain.consensus.ordering.certifier import EventCertifier
@@ -29,7 +30,7 @@ from hierachain.security.verify.block_verifier import sign_block
 
 def _make_processor(
     tmp_path: Path,
-    journal_events: list[dict[str, Any] | None],
+    journal_events: list[dict[str, object] | None],
     block_size: int = 1,
 ) -> tuple[SimpleNamespace, OrderingProcessor, OrderingStorageHandler]:
     config = {
@@ -64,7 +65,7 @@ def _make_processor(
     return service, OrderingProcessor(service), storage_handler
 
 
-def _journal_event() -> dict[str, Any]:
+def _journal_event() -> dict[str, object]:
     return {
         "event_id": "event-1",
         "channel_id": "channel-1",
@@ -76,7 +77,7 @@ def _journal_event() -> dict[str, Any]:
 
 def test_callable_validation_rule_reports_its_class_name() -> None:
     class RejectEvent:
-        def __call__(self, _event: dict[str, Any]) -> bool:
+        def __call__(self, _event: dict[str, object]) -> bool:
             return False
 
     certifier = EventCertifier()
@@ -170,7 +171,7 @@ def test_replay_keeps_uncommitted_events_before_a_committed_block_marker(
 ) -> None:
     committed = _journal_event()
     pending = {**committed, "event_id": "event-2"}
-    journal_events = [
+    journal_events: list[dict[str, object] | None] = [
         committed,
         pending,
         {
@@ -294,7 +295,7 @@ def test_load_from_db_propagates_failure_on_nonterminal_block(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     service, _processor, storage_handler = _make_processor(tmp_path, [])
-    previous_hash = "0"
+    previous_hash: str = "0"
     for index in range(3):
         block = Block(
             index=index,
@@ -313,7 +314,7 @@ def test_load_from_db_propagates_failure_on_nonterminal_block(
         previous_hash = block.hash
     create_block_data = storage_handler.storage._create_block_data
 
-    def fail_after_first_block(row: Any, events: list[dict[str, Any]]) -> dict[str, Any]:
+    def fail_after_first_block(row: SQLRow, events: list[dict[str, object]]) -> StoredBlock:
         if row["index"] == 1:
             raise OSError("database unavailable at block 1")
         return create_block_data(row, events)
@@ -329,7 +330,7 @@ def test_load_from_db_propagates_failure_on_nonterminal_block(
 def test_list_chains_returns_sorted_subchain_metadata(tmp_path: Path) -> None:
     _service, _processor, storage_handler = _make_processor(tmp_path, [])
     with storage_handler.storage._get_connection() as conn:
-        conn.executemany(
+        conn.cursor().executemany(
             "INSERT INTO chains (name, chain_type, domain_type, created_at, updated_at) "
             "VALUES (?, ?, ?, ?, ?)",
             [
@@ -383,7 +384,7 @@ def test_runtime_processing_failure_stops_without_retrying(
     monkeypatch.setattr(processor, "_initialize_service", initialize_with_runtime_event)
     failed_saves = 0
 
-    def reject_save(_data: dict[str, Any]) -> bool:
+    def reject_save(_data: dict[str, object]) -> bool:
         nonlocal failed_saves
         failed_saves += 1
         return False
@@ -473,10 +474,10 @@ def test_stale_replay_still_runs_signature_and_required_zk_checks(
     )
     checks: list[str] = []
 
-    def check_signature(_event: PendingEvent, _certification: dict[str, Any]) -> None:
+    def check_signature(_event: PendingEvent, _certification: dict[str, object]) -> None:
         checks.append("signature")
 
-    def check_zk_proof(_event: PendingEvent) -> dict[str, Any]:
+    def check_zk_proof(_event: PendingEvent) -> dict[str, object]:
         checks.append("zk")
         return {"verified": False, "required": True, "reason": "invalid proof"}
 

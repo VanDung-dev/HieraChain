@@ -120,8 +120,8 @@ def test_selects_a_persistent_hospital_fixture(
     if environment == "k8s":
         fixture_directory.mkdir(parents=True)
         write_hospital_api_keys(fixture_directory / "hospital-test-api-keys.json")
-        fixture = fixture_directory / "hospital-k8s-test-api-keys.json"
-        provision = "configure_k8s_hospital_api_keys"
+        fixture: Path = fixture_directory / "hospital-k8s-test-api-keys.json"
+        provision: str = "configure_k8s_hospital_api_keys"
     else:
         fixture = fixture_directory / "hospital-test-api-keys.json"
         provision = f"configure_docker_hospital_api_keys {mode}"
@@ -234,7 +234,7 @@ run_tests() { echo tests >> calls; }
     result = subprocess.run(args, cwd=tmp_path, capture_output=True, text=True, timeout=10, check=False)
     assert result.returncode == 0, result.stderr
     calls = (tmp_path / "calls").read_text().splitlines()
-    expected = [] if reuse else ["fixture", "preflight", "build", "deploy"]
+    expected: list[str] = [] if reuse else ["fixture", "preflight", "build", "deploy"]
     expected += ["readiness", "swarm"]
     if command == "stress":
         expected.append("tests")

@@ -13,7 +13,7 @@ def test_store_main_chain_encodes_hset_metadata_without_none_values() -> None:
     connection = Connection()
     encoded_commands = []
 
-    def encode_command(*args, **kwargs):
+    def encode_command(*args: str | bytes | memoryview | int | float, **kwargs: object) -> int:
         encoded_commands.append((args, b"".join(connection.pack_command(*args))))
         return 1
 

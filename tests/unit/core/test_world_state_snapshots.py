@@ -1,16 +1,24 @@
 """Regression coverage for public WorldState snapshots."""
 
-from typing import Any
-
-from hierachain.state.world_state import WorldState
+from hierachain.state.world_state import EntityState, WorldState
 
 
 class _Block:
-    def __init__(self, events: list[dict[str, Any]]) -> None:
-        self.events = events
+    def __init__(self, events: list[dict[str, object]]) -> None:
+        self.events: list[dict[str, object]] = events
 
-    def to_event_list(self) -> list[dict[str, Any]]:
+    def to_event_list(self) -> list[dict[str, object]]:
         return self.events
+
+
+def _tags(snapshot: EntityState) -> list[object]:
+    details = snapshot["last_details"]
+    assert isinstance(details, dict)
+    nested = details["nested"]
+    assert isinstance(nested, dict)
+    tags = nested["tags"]
+    assert isinstance(tags, list)
+    return tags
 
 
 def test_getters_and_input_events_cannot_mutate_world_state() -> None:
@@ -27,12 +35,14 @@ def test_getters_and_input_events_cannot_mutate_world_state() -> None:
     details["nested"]["tags"].append("changed input")
     entity_snapshot = state.get_entity_state("entity-1")
     assert entity_snapshot is not None
-    entity_snapshot["last_details"]["nested"]["tags"].append("changed getter")
+    _tags(entity_snapshot).append("changed getter")
     all_snapshot = state.get_all_states()
-    all_snapshot["entity-1"]["last_details"]["nested"]["tags"].append("changed all")
+    _tags(all_snapshot["entity-1"]).append("changed all")
     all_snapshot["entity-1"]["event_count"] = 99
 
-    assert state.get_entity_state("entity-1")["last_details"] == {"nested": {"tags": ["original"]}}
+    current = state.get_entity_state("entity-1")
+    assert current is not None
+    assert current["last_details"] == {"nested": {"tags": ["original"]}}
     assert state.get_all_states()["entity-1"]["event_count"] == 1
     assert state.get_state_root() == root
 
@@ -51,8 +61,10 @@ def test_apply_block_is_idempotent_and_clear_resets_dedup() -> None:
     state = WorldState()
     state.apply_block(block)
     state.apply_block(block)
-    assert state.get_entity_state("entity-1")["event_count"] == 1
+    initial = state.get_entity_state("entity-1")
+    assert initial is not None and initial["event_count"] == 1
 
     state.clear()
     state.apply_block(block)
-    assert state.get_entity_state("entity-1")["event_count"] == 1
+    reset = state.get_entity_state("entity-1")
+    assert reset is not None and reset["event_count"] == 1

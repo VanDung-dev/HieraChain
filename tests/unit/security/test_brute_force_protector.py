@@ -13,6 +13,7 @@ from unittest.mock import Mock, patch
 import pytest
 from fastapi import HTTPException
 
+from hierachain.config.settings import AuthConfig
 from hierachain.security import BruteForceProtector
 from hierachain.security.verify import APIKeyVerifier
 
@@ -182,7 +183,7 @@ def test_failures_reset_after_lockout(strict_protector) -> None:
 
 def test_api_key_verifier_returns_429_when_locked_out() -> None:
     """APIKeyVerifier should return 429 when IP is locked out."""
-    config = {
+    config: AuthConfig = {
         "enabled": True,
         "key_location": "header",
         "key_name": "x-api-key",
@@ -222,7 +223,7 @@ def test_api_key_verifier_returns_429_when_locked_out() -> None:
 
 def test_api_key_verifier_records_failure_on_invalid_key() -> None:
     """APIKeyVerifier should record failure on invalid API key."""
-    config = {
+    config: AuthConfig = {
         "enabled": True,
         "key_location": "header",
         "key_name": "x-api-key",

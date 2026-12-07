@@ -3,12 +3,14 @@
 import threading
 import time
 from types import SimpleNamespace
+from typing import cast
 from unittest.mock import Mock
 
 import pytest
 
 from hierachain.config.settings import settings
 from hierachain.consensus.ordering.types import EventAdmission
+from hierachain.core.block import Block
 from hierachain.hierarchical.sub_chain import SubChain
 from hierachain.hierarchical.sub_chain.block import _process_and_finalize_single_block
 from hierachain.hierarchical.transaction_manager import CrossChainTransactionManager
@@ -52,7 +54,7 @@ def test_committed_blocks_remove_their_pending_events() -> None:
         auto_submit_proof_if_needed=Mock(),
     )
 
-    assert _process_and_finalize_single_block(sub_chain, block)
+    assert _process_and_finalize_single_block(cast(SubChain, sub_chain), cast(Block, block))
     assert sub_chain.pending_events == [{"event_id": "id-3"}]
 
 

@@ -28,7 +28,7 @@ def sub_chain(request: pytest.FixtureRequest) -> Iterator[SubChain]:
         chain.shutdown()
 
 
-def _build_valid_event_block(chain):
+def _build_valid_event_block(chain: SubChain) -> Block:
     latest_block = chain.get_latest_block()
     block = Block(
         index=latest_block.index + 1,
@@ -87,6 +87,7 @@ def test_sub_chain_consensus_flow(sub_chain: SubChain) -> None:
     assert len(consensus_events) == 1
 
     consensus_data = consensus_events[0]["details"]
+    assert isinstance(consensus_data, dict)
 
     # Check for signature
     assert "authority_signature" in consensus_data
@@ -112,12 +113,14 @@ def test_signature_tampering_detection(sub_chain: SubChain) -> None:
 
     # 3. Tamper with signature
     events = finalized_block.to_event_list()
-    original_signature = next(e["details"]["authority_signature"] for e in events
-                              if e.get("event") == "consensus_finalization")
+    original_details = next(e["details"] for e in events if e.get("event") == "consensus_finalization")
+    assert isinstance(original_details, dict)
+    original_signature = original_details["authority_signature"]
     for e in events:
         if e.get("event") == "consensus_finalization":
-            e["details"] = dict(e["details"]) # ensure it's a dict
-            e["details"]["authority_signature"] = "tampered_signature"
+            details: object = e["details"]
+            assert isinstance(details, dict)
+            e["details"] = {**details, "authority_signature": "tampered_signature"}
 
     # Recreate block with tampered events
     tampered_block = Block(
@@ -135,8 +138,10 @@ def test_signature_tampering_detection(sub_chain: SubChain) -> None:
     # Tamper ID to unauthorized one
     for e in events:
         if e.get("event") == "consensus_finalization":
-            e["details"]["authority_signature"] = original_signature
-            e["details"]["authority_id"] = "unauthorized_node"
+            details = e["details"]
+            assert isinstance(details, dict)
+            details["authority_signature"] = original_signature
+            details["authority_id"] = "unauthorized_node"
 
     tampered_id_block = Block(
         index=finalized_block.index,

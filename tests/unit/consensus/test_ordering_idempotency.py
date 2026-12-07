@@ -5,7 +5,7 @@ from __future__ import annotations
 import threading
 from queue import Queue
 from types import SimpleNamespace
-from typing import Any
+from typing import cast
 
 import pytest
 
@@ -13,6 +13,7 @@ from hierachain.api.ledger.events import _build_event_data, _verify_request_sign
 from hierachain.api.ledger.schemas import EventRequest
 from hierachain.api.storage.endpoint_helpers import process_event_details
 from hierachain.consensus.ordering import admission, idempotency
+from hierachain.consensus.ordering.service import OrderingService
 from hierachain.consensus.ordering.types import (
     EventStatus,
     OrderingBackpressureError,
@@ -29,11 +30,12 @@ def test_signed_ledger_event_uses_same_normalization_before_and_after_enqueue(
     details: dict[str, str] | None,
 ) -> None:
     keypair = KeyPair.generate()
-    body: dict[str, Any] = {"entity_id": "one & two", "event_type": "created", "sender": keypair.public_key}
+    body: dict[str, object] = {"entity_id": "one & two", "event_type": "created", "sender": keypair.public_key}
     if details is not None:
         body["details"] = details
     signature = keypair.sign(SignatureVerifier.get_canonical_bytes(body))
-    request = EventRequest(**body, signature=signature)
+    request = EventRequest(entity_id="one & two", event_type="created", sender=keypair.public_key,
+                           details=dict(details) if details is not None else None, signature=signature)
     _verify_request_signature(request)
     event = _build_event_data(request, *process_event_details(request))
 
@@ -140,7 +142,7 @@ def test_admission_persists_durably_before_publishing() -> None:
     event = _event()
     logged = {**event.event_data, "channel_id": event.channel_id}
 
-    admission.enqueue_event(service, event, logged)
+    admission.enqueue_event(cast(OrderingService, service), event, logged)
 
     assert service.journal_calls == [logged]
     assert service.pending_events == {event.event_id: event}
@@ -153,7 +155,7 @@ def test_admission_journal_failure_leaves_event_unpublished() -> None:
 
     with pytest.raises(RuntimeError, match="Failed to persist event event-1"):
         admission.enqueue_event(
-            service, event, {**event.event_data, "channel_id": event.channel_id}
+            cast(OrderingService, service), event, {**event.event_data, "channel_id": event.channel_id}
         )
 
     assert service.pending_events == {}
@@ -167,12 +169,12 @@ def test_full_queue_reports_whether_the_event_is_already_durable() -> None:
 
     with pytest.raises(OrderingBackpressureError) as unjournaled:
         admission.enqueue_event(
-            service, event, {**event.event_data, "channel_id": event.channel_id}
+            cast(OrderingService, service), event, {**event.event_data, "channel_id": event.channel_id}
         )
     assert unjournaled.value.journaled is False
     assert service.journal_calls == []
 
     with pytest.raises(OrderingBackpressureError) as journaled:
-        admission.enqueue_event(service, event)
+        admission.enqueue_event(cast(OrderingService, service), event)
     assert journaled.value.journaled is True
     assert service.pending_events == {}

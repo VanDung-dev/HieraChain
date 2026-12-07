@@ -5,7 +5,6 @@ import hashlib
 import json
 import os
 from pathlib import Path
-from typing import Any
 
 import httpx
 import pytest
@@ -25,7 +24,7 @@ from hierachain.serialization import dumps_canonical_json, dumps_json, loads_jso
     {"keys": {False: "no", True: "yes"}},
     {"keys": {0.00001: "small", 10.0: "large"}},
 ])
-def test_canonical_json_preserves_legacy_json_bytes(details: dict[str, Any]) -> None:
+def test_canonical_json_preserves_legacy_json_bytes(details: dict[str, object]) -> None:
     request = {"operation": {"entity_id": "asset-1", "details": details}}
     legacy = json.dumps(
         request, sort_keys=True, separators=(",", ":"), ensure_ascii=False, allow_nan=False,
@@ -43,7 +42,7 @@ def test_non_finite_values_cannot_become_null_in_request_digests(value: float) -
 def test_canonical_json_rejects_cycles_but_allows_shared_values() -> None:
     shared = {"text": "valid"}
     assert loads_json(dumps_canonical_json([shared, shared])) == [shared, shared]
-    circular: list[Any] = []
+    circular: list[object] = []
     circular.append(circular)
     with pytest.raises(ValueError, match="Circular"):
         dumps_canonical_json(circular)
@@ -71,10 +70,11 @@ def test_repeated_json_round_trips_preserve_large_integers_and_unicode() -> None
         "name": "Thiết bị 🌱", "large": 2**80 + 1, "negative": -(2**80 + 1),
         "measurements": [1e-5, 1.2345678901234567, -0.0], "values": [True, False, None],
     }
-    current = original
+    current: object = original
     for _ in range(100):
         current = loads_json(dumps_json(current).encode("utf-8"))
     assert current == original
+    assert isinstance(current, dict)
     assert isinstance(current["large"], int)
     assert dumps_canonical_json(current) == dumps_canonical_json(original)
 
@@ -92,7 +92,10 @@ def test_history_with_a_different_float_encoding_is_rejected() -> None:
         b'"event":"updated","event_id":"legacy-value","timestamp":1.0}'
     )
     event = loads_json(legacy_bytes)
-    assert event["data"]["reading"] == 1e-5
+    assert isinstance(event, dict)
+    data = event["data"]
+    assert isinstance(data, dict)
+    assert data["reading"] == 1e-5
     assert dumps_canonical_json(event) != legacy_bytes
     historical = {
         "index": 1, "timestamp": 1.0, "previous_hash": "prev", "hash": "historical-hash",

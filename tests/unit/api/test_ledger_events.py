@@ -1,7 +1,6 @@
 """Unit tests for API ledger event endpoints."""
 
 import threading
-from typing import Any
 from unittest.mock import patch
 
 import pytest
@@ -17,7 +16,7 @@ class _SubChain:
     pending_events = []
     writer_thread: int | None = None
 
-    def add_event_result(self, event: dict[str, Any]) -> EventAdmission:
+    def add_event_result(self, event: dict[str, object]) -> EventAdmission:
         self.writer_thread = threading.get_ident()
         return EventAdmission("evt-authoritative-id", True)
 

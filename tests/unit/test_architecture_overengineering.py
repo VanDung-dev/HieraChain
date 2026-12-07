@@ -3,11 +3,13 @@
 from queue import Queue
 from threading import Lock, RLock
 from types import SimpleNamespace
+from typing import cast
 from unittest.mock import Mock
 
 import pytest
 
 from hierachain.consensus.ordering.types import EventAdmission, OrderingStatus
+from hierachain.core.block import Block
 from hierachain.hierarchical.hierarchy_manager.base import HierarchyManager
 from hierachain.hierarchical.sub_chain.base import SubChain
 from hierachain.hierarchical.sub_chain.block import (
@@ -65,7 +67,7 @@ def test_proof_submission_uses_one_cross_level_path() -> None:
     sync.sync_to_mainchain.return_value = SimpleNamespace(
         success=True, error_message=None
     )
-    manager.main_chain = object()
+    setattr(manager, "main_chain", object())
     manager.cross_level_sync = sync
     manager.get_sub_chain = Mock(return_value=chain)
 
@@ -111,7 +113,7 @@ def test_rejected_committed_block_does_not_change_state_or_rewrite_storage() -> 
         auto_submit_proof_if_needed=Mock(),
     )
 
-    assert not _process_and_finalize_single_block(sub_chain, block)
+    assert not _process_and_finalize_single_block(cast(SubChain, sub_chain), cast(Block, block))
     sub_chain.ordering_service.storage_handler.save_block.assert_not_called()
     sub_chain.consensus.finalize_block.assert_not_called()
     sub_chain._sign_block.assert_not_called()
@@ -178,7 +180,7 @@ def test_idle_consumer_checks_due_proof_without_a_new_block() -> None:
         sub_chain.running = False
 
     sub_chain._shutdown_event.wait.side_effect = stop_consumer
-    _consumer_loop(sub_chain)
+    _consumer_loop(cast(SubChain, sub_chain))
 
     sub_chain.auto_submit_proof_if_needed.assert_called_once_with()
 
@@ -216,7 +218,7 @@ def test_idle_proof_skips_its_own_acknowledgement_and_backs_off_failed_submissio
 def test_configure_auto_proof_propagates_to_every_subchain() -> None:
     manager = object.__new__(HierarchyManager)
     first = SimpleNamespace(auto_proof_submission=False, proof_submission_interval=60.0)
-    manager.sub_chains = {"first": first}
+    setattr(manager, "sub_chains", {"first": first})
 
     HierarchyManager.configure_auto_proof_submission(manager, True, 15.0)
 

@@ -11,7 +11,7 @@ from collections.abc import Iterator
 from pathlib import Path
 from queue import Queue
 from types import SimpleNamespace
-from typing import Any
+from typing import cast
 from unittest.mock import AsyncMock
 
 import pytest
@@ -41,6 +41,7 @@ from hierachain.hierarchical.sub_chain.base import SubChain
 from hierachain.security.key_manager import KeyManager
 from hierachain.security.security_utils import KeyPair
 from hierachain.security.verify.api_key_verifier import APIKeyVerifier
+from tests.test_infra import require_event_status
 
 
 @pytest.fixture
@@ -147,12 +148,12 @@ def test_authenticated_http_backpressure_and_retry_broadcast(
         service.event_pool.task_done()
         asyncio.run(service.processor.block_manager.check_timeout_block_creation(force=True))
         assert service.certifier.get_certification(event_id) is not None
-        assert service.get_event_status(event_id)["status"] == "ordered"
+        assert require_event_status(service, event_id)["status"] == "ordered"
         assert client.get(status_path, params={"event_id": event_id}, headers={"x-api-key": key}).json()[
             "status"
         ] == "ordered"
-        retry = client.post("/chains/p2/events", json=body, headers={"x-api-key": key})
-        assert retry.status_code == 200 and retry.json()["event_id"] == event_id
+        ordered_retry = client.post("/chains/p2/events", json=body, headers={"x-api-key": key})
+        assert ordered_retry.status_code == 200 and ordered_retry.json()["event_id"] == event_id
         if explicit_id:
             conflict = client.post(
                 "/chains/p2/events", json={**body, "entity_id": "other"}, headers={"x-api-key": key},
@@ -279,7 +280,8 @@ def test_supplied_event_id_is_stable_and_payload_is_snapshotted(
     original["details"]["items"].append("caller-mutation")
 
     pending = service.pending_events["stable-retry-id"]
-    assert pending.event_data["details"]["items"] == ["one"]
+    details = pending.event_data["details"]
+    assert isinstance(details, dict) and details["items"] == ["one"]
     assert service.receive_event(
         {
             "event_id": "stable-retry-id",
@@ -313,31 +315,33 @@ def test_subchain_snapshots_nested_event_before_ordering_and_local_retention() -
     chain.name = "p2"
     chain.pending_events = []
     chain.lock = threading.RLock()
-    received: list[dict] = []
+    received: list[dict[str, object]] = []
 
-    def receive_event_result(event_data: dict[str, Any], channel_id: str, submitter_org: str) -> EventAdmission:
+    def receive_event_result(event_data: dict[str, object], channel_id: str, submitter_org: str) -> EventAdmission:
         assert channel_id == "p2"
         assert submitter_org == "p2"
         received.append(event_data)
         return EventAdmission("subchain-stable-id", True)
 
-    chain.ordering_service = SimpleNamespace(
+    chain.ordering_service = cast(OrderingService, SimpleNamespace(
         receive_event_result=receive_event_result,
         is_event_in_flight=lambda _event_id: True,
-    )
+    ))
+    values = [1]
     caller_event = {
         "event_id": "subchain-stable-id",
         "entity_id": "item",
         "event": "created",
         "timestamp": 1.0,
-        "details": {"values": [1]},
+        "details": {"values": values},
     }
 
     assert chain.add_event(caller_event) == "subchain-stable-id"
-    caller_event["details"]["values"].append(2)
+    values.append(2)
 
-    assert received[0]["details"]["values"] == [1]
-    assert chain.pending_events[0]["details"]["values"] == [1]
+    assert received[0]["details"] == {"values": [1]}
+    details = chain.pending_events[0]["details"]
+    assert isinstance(details, dict) and details["values"] == [1]
     assert chain.pending_events[0]["event_id"] == "subchain-stable-id"
 
 
@@ -414,7 +418,9 @@ def test_concurrent_stable_retries_only_append_one_journal_record(
     both_checked = threading.Barrier(2)
     find_stable = service._find_stable_event
 
-    def synchronized_find(event_id, channel_id, candidate):
+    def synchronized_find(
+        event_id: str, channel_id: str, candidate: dict[str, object]
+    ) -> tuple[str | None, dict[str, object] | None]:
         result = find_stable(event_id, channel_id, candidate)
         both_checked.wait(timeout=2)
         return result
@@ -480,7 +486,7 @@ def test_rejected_results_do_not_remain_in_pending_or_grow_history(
     assert not service.pending_events
     assert len(service.certifier.certified_events) == 8
     assert service.certifier.get_certification("0") is None
-    assert service.get_event_status("31")["status"] == "rejected"
+    assert require_event_status(service, "31")["status"] == "rejected"
 
 
 def test_evicted_certification_uses_persisted_event_status(
@@ -499,7 +505,7 @@ def test_evicted_certification_uses_persisted_event_status(
     )
     service.processor.block_manager.commit_block(block)
     service.certifier.certified_events.clear()
-    assert service.get_event_status("old-event")["status"] == "ordered"
+    assert require_event_status(service, "old-event")["status"] == "ordered"
     assert service.get_event_status("missing") is None
 
 
@@ -525,7 +531,7 @@ def test_restart_preserves_durable_rejections_and_recovers_pending_events(servic
         for event in (stale_event, invalid_signature):
             event_id = event["event_id"]
             assert isinstance(event_id, str)
-            assert restarted.get_event_status(event_id)["status"] == "rejected"
+            assert require_event_status(restarted, event_id)["status"] == "rejected"
             assert restarted.storage_handler.storage.get_event_by_id(event_id) is None
             assert restarted.receive_event(event, "p2", "org") == event_id
             with pytest.raises(ValueError, match="already bound"):
@@ -580,7 +586,7 @@ os._exit(0)
         restarted = OrderingService(config.copy())
         try:
             asyncio.run(restarted.processor._initialize_service())
-            assert restarted.get_event_status(event["event_id"])["status"] == "ordered"
+            assert require_event_status(restarted, event["event_id"])["status"] == "ordered"
             stored = [
                 record
                 for block in restarted.storage_handler.get_blocks_from_db(0)
@@ -605,7 +611,7 @@ def test_rejection_write_failure_keeps_event_unresolved(
         asyncio.run(service.processor.process_single_event(service.event_pool.get_nowait()))
 
     assert service.status is OrderingStatus.MAINTENANCE
-    assert service.get_event_status(event_id)["status"] == "processing"
+    assert require_event_status(service, event_id)["status"] == "processing"
     assert service.metrics.get_stats()["events_rejected"] == 0
     assert not service.rejections.contains(event_id)
     service.event_pool.task_done()
@@ -644,9 +650,9 @@ def test_watchdog_retries_identical_block_after_losing_save_confirmation(
     event_id = service.receive_event(event, "p2", "org")
     adapter = service.storage_handler.storage
     real_save = adapter.save_block
-    attempts: list[dict[str, Any]] = []
+    attempts: list[dict[str, object]] = []
 
-    def lose_confirmation(block: dict[str, Any]) -> bool:
+    def lose_confirmation(block: dict[str, object]) -> bool:
         attempts.append(block)
         if len(attempts) == 2:
             raise OSError("Storage temporarily unavailable")
@@ -691,7 +697,7 @@ def test_generated_event_id_is_deduplicated_across_commit(
         find = idempotency.is_stored_duplicate
 
         def lookup_before_first_submission_finishes(
-            orderer: OrderingService, event_id: str, channel_id: str, payload: dict[str, Any],
+            orderer: OrderingService, event_id: str, channel_id: str, payload: dict[str, object],
         ) -> bool:
             result = find(orderer, event_id, channel_id, payload)
             with monkeypatch.context() as patch:
@@ -701,7 +707,7 @@ def test_generated_event_id_is_deduplicated_across_commit(
             return result
 
         monkeypatch.setattr(idempotency, "is_stored_duplicate", lookup_before_first_submission_finishes)
-        event_id = service.receive_event(event, "p2", "org")
+        event_id: str = service.receive_event(event, "p2", "org")
     else:
         event_id = service.receive_event(event, "p2", "org")
         commit()
@@ -731,7 +737,7 @@ def test_replay_validation_dependency_failure_leaves_event_unresolved(service: O
         "event_id": "dependency-failure", "entity_id": "item", "event": "created", "timestamp": time.time(),
     }, "p2", "org")
 
-    def unavailable(_event: dict[str, Any]) -> bool:
+    def unavailable(_event: dict[str, object]) -> bool:
         raise OSError("Dependency unavailable")
 
     service.add_validation_rule(unavailable)
@@ -750,13 +756,13 @@ def test_batch_verifier_failure_does_not_record_a_terminal_rejection(
         "sender": signer.public_key, "signature": signer.sign(b"expected"), "details": {"payload": "expected"},
     }, "p2", "org")
 
-    def unavailable(_verification_items: list[dict]) -> list[bool]:
+    def unavailable(_verification_items: list[dict[str, object]]) -> list[bool]:
         raise OSError("Batch verifier unavailable")
 
     monkeypatch.setattr(processor_module, "verify_batch_signatures", unavailable)
     asyncio.run(service.processor.process_batch([service.event_pool.get_nowait()]))
 
-    assert service.get_event_status(event_id)["status"] == "certified"
+    assert require_event_status(service, event_id)["status"] == "certified"
     assert not service.rejections.contains(event_id)
 
 
@@ -782,15 +788,15 @@ def test_participant_tail_reads_new_markers_and_keeps_pending_on_missing_write(
     chain._tx_commit_lock = threading.RLock()
     chain._transaction_event_markers = None
     chain.ordering_service = service
-    chain.start_domain_operation = chain.start_operation
-    chain.complete_domain_operation = chain.complete_operation
+    setattr(chain, "start_domain_operation", chain.start_operation)
+    setattr(chain, "complete_domain_operation", chain.complete_operation)
     assert chain._load_transaction_event_markers()
     original = service.journal.read_since
     counts: list[int] = []
 
     def observed(
         cursor: tuple[int, int] | None = None,
-    ) -> tuple[list[dict], tuple[int, int]]:
+    ) -> tuple[list[dict[str, object]], tuple[int, int]]:
         rows, next_cursor = original(cursor)
         counts.append(len(rows))
         return rows, next_cursor

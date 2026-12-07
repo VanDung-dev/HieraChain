@@ -3,7 +3,6 @@
 from collections.abc import Iterator
 from pathlib import Path
 from threading import Event
-from typing import Any
 from unittest.mock import AsyncMock
 from uuid import uuid4
 
@@ -17,9 +16,12 @@ from hierachain.api.ledger.depds import get_hierarchy_manager
 from hierachain.api.ledger.events import router
 from hierachain.api.websocket import endpoints
 from hierachain.api.websocket.manager import WebSocketManager
+from hierachain.core.block import Block
 from hierachain.hierarchical.hierarchy_manager import HierarchyManager
+from hierachain.security.identity_loader import NodeIdentity
 from hierachain.security.key_manager import KeyManager
 from hierachain.security.verify.api_key_verifier import APIKeyVerifier
+from tests.test_infra import load_registry_snapshot, require_channel, require_registry_storage, synchronize_call
 
 
 @pytest.fixture(autouse=True)
@@ -29,8 +31,10 @@ def isolated_managers(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Iterat
     created: list[HierarchyManager] = []
     original_init = HierarchyManager.__init__
 
-    def tracked_init(manager: HierarchyManager, *args: Any, **kwargs: Any) -> None:
-        original_init(manager, *args, **kwargs)
+    def tracked_init(
+        manager: HierarchyManager, name: str = "MainChain", node_identity: NodeIdentity | None = None
+    ) -> None:
+        original_init(manager, name, node_identity)
         created.append(manager)
 
     monkeypatch.setattr(HierarchyManager, "__init__", tracked_init)
@@ -292,7 +296,7 @@ def test_channel_event_rest_submission_uses_restored_registry(
         "member",
     )
     initial_manager.create_channel("admin-only", ["org-a"])
-    initial_manager.storage.close()
+    require_registry_storage(initial_manager).close()
 
     manager = HierarchyManager()
     key_manager = KeyManager()
@@ -339,7 +343,7 @@ def test_channel_event_rest_submission_uses_restored_registry(
     assert channel is not None
     assert len(channel.ledger.current_block_events) == 1
     assert channel.event_statistics["events_by_org"]["org-a"] == 1
-    manager.storage.close()
+    require_registry_storage(manager).close()
 
 
 def test_channel_http_ack_survives_restart_and_finalization(
@@ -366,29 +370,28 @@ def test_channel_http_ack_survives_restart_and_finalization(
             json={"entity_id": "retained", "event_type": "created", "details": {"nested": {"value": "original"}}},
         )
         assert response.status_code == 200, response.text
-    manager.storage.close()
+    require_registry_storage(manager).close()
 
     restored = HierarchyManager()
-    channel = restored.get_channel("durable")
-    assert channel is not None
+    channel = require_channel(restored, "durable")
     assert channel.ledger.current_block_events[0]["entity_id"] == "retained"
     assert channel.ledger.current_block_events[0]["submitted_by"] == "admin"
     assert channel.event_statistics["total_events"] == 1
     block = channel.finalize_block()
     assert block is not None and block.signature
-    restored.storage.close()
+    require_registry_storage(restored).close()
 
     finalized = HierarchyManager()
-    channel = finalized.get_channel("durable")
-    assert channel is not None
-    assert not channel.ledger.current_block_events
-    assert channel.ledger.height == 1
-    assert channel.ledger.last_block_hash == block.hash
-    assert channel.query_events({"entity_id": "retained"}, "org")[0]["details"] == {
+    finalized_channel = require_channel(finalized, "durable")
+    assert not finalized_channel.ledger.current_block_events
+    assert finalized_channel.ledger.height == 1
+    assert finalized_channel.ledger.last_block_hash == block.hash
+    events = finalized_channel.query_events({"entity_id": "retained"}, "org")
+    assert events and events[0]["details"] == {
         "nested": {"value": "original"}
     }
-    assert channel.event_statistics["total_events"] == 1
-    finalized.storage.close()
+    assert finalized_channel.event_statistics["total_events"] == 1
+    require_registry_storage(finalized).close()
 
 
 def test_channel_failed_finalization_keeps_durable_pending_events(
@@ -402,18 +405,18 @@ def test_channel_failed_finalization_keeps_durable_pending_events(
     manager.create_organization("org", "Organization", ["admin"])
     channel = manager.create_channel("durable", ["org"])
     assert channel.submit_event({"entity_id": "pending", "event": "created"}, "org", submitter_user_id="admin")
-    monkeypatch.setattr(manager.storage, "append_channel_record", lambda *_args, **_kwargs: False)
+    monkeypatch.setattr(require_registry_storage(manager), "append_channel_record", lambda *_args, **_kwargs: False)
     with pytest.raises(RuntimeError, match="persist channel ledger"):
         channel.finalize_block()
     assert channel.ledger.height == 0
     assert channel.ledger.last_block_hash == "0"
     assert channel.ledger.blocks == []
     assert channel.ledger.current_block_events[0]["entity_id"] == "pending"
-    manager.storage.close()
+    require_registry_storage(manager).close()
     restored = HierarchyManager()
-    assert restored.get_channel("durable").ledger.current_block_events[0]["entity_id"] == "pending"
-    assert restored.get_channel("durable").finalize_block() is not None
-    restored.storage.close()
+    assert require_channel(restored, "durable").ledger.current_block_events[0]["entity_id"] == "pending"
+    assert require_channel(restored, "durable").finalize_block() is not None
+    require_registry_storage(restored).close()
 
 
 def test_channel_workers_refresh_pending_events_before_writing(
@@ -427,19 +430,20 @@ def test_channel_workers_refresh_pending_events_before_writing(
     first.create_organization("org", "Organization", ["admin"])
     first_channel = first.create_channel("durable", ["org"])
     second = HierarchyManager()
-    second_channel = second.get_channel("durable")
+    second_channel = require_channel(second, "durable")
     assert first_channel.submit_event({"entity_id": "first", "event": "created"}, "org", submitter_user_id="admin")
     assert second_channel.submit_event({"entity_id": "second", "event": "created"}, "org", submitter_user_id="admin")
     block = first_channel.finalize_block()
+    assert block is not None
     assert {event["entity_id"] for event in block.to_event_list()} == {"first", "second"}
-    first.storage.close()
-    second.storage.close()
+    require_registry_storage(first).close()
+    require_registry_storage(second).close()
     restored = HierarchyManager()
-    channel = restored.get_channel("durable")
+    channel = require_channel(restored, "durable")
     assert channel.event_statistics["total_events"] == 2
     assert channel.ledger.height == 1
     assert channel.ledger.current_block_events == []
-    restored.storage.close()
+    require_registry_storage(restored).close()
 
 
 def test_channel_restore_rejects_tampered_and_swapped_signed_histories(
@@ -485,21 +489,19 @@ def test_channel_conflicting_workers_ack_only_the_persisted_event(
     barrier = Barrier(2)
     original_saves = []
     for manager in (first, second):
-        save = manager.storage.append_channel_record
+        save = require_registry_storage(manager).append_channel_record
         original_saves.append(save)
 
-        def synchronized_save(*args, _save=save, **kwargs):
-            barrier.wait(timeout=5)
-            return _save(*args, **kwargs)
-
-        monkeypatch.setattr(manager.storage, "append_channel_record", synchronized_save)
+        monkeypatch.setattr(
+            require_registry_storage(manager), "append_channel_record", synchronize_call(save, barrier)
+        )
 
     def submit(manager: HierarchyManager, entity_id: str) -> bool:
         event = {"entity_id": entity_id, "event": "created"}
         if same_event:
             event.update(entity_id="shared", event_id="stable-id")
         try:
-            return manager.get_channel("durable").submit_event(
+            return require_channel(manager, "durable").submit_event(
                 event, "org", submitter_user_id="admin",
             )
         except RuntimeError:
@@ -510,15 +512,15 @@ def test_channel_conflicting_workers_ack_only_the_persisted_event(
         accepted = [future.result(timeout=10) for future in futures]
     assert sorted(accepted) == ([True, True] if same_event else [False, True])
     for manager, save in zip((first, second), original_saves):
-        monkeypatch.setattr(manager.storage, "append_channel_record", save)
-        manager.storage.close()
+        monkeypatch.setattr(require_registry_storage(manager), "append_channel_record", save)
+        require_registry_storage(manager).close()
     restored = HierarchyManager()
-    channel = restored.get_channel("durable")
+    channel = require_channel(restored, "durable")
     assert [event["entity_id"] for event in channel.ledger.current_block_events] == [
         "shared" if same_event else ("first" if accepted[0] else "second")
     ]
     assert channel.event_statistics["total_events"] == 1
-    restored.storage.close()
+    require_registry_storage(restored).close()
 
 
 def test_channel_http_retry_survives_finalization_and_restart(
@@ -528,7 +530,7 @@ def test_channel_http_retry_survives_finalization_and_restart(
         HierarchyManager, "_create_storage",
         staticmethod(lambda: SQLiteAdapter(str(tmp_path / "retry.sqlite"))),
     )
-    manager = HierarchyManager()
+    manager: HierarchyManager = HierarchyManager()
     manager.create_organization("org", "Organization", ["admin"])
     channel = manager.create_channel("retries", ["org"])
     key_manager = KeyManager()
@@ -560,17 +562,17 @@ def test_channel_http_retry_survives_finalization_and_restart(
         assert channel.finalize_block() is not None
         manager.close()
         manager = HierarchyManager()
-        channel = manager.get_channel("retries")
-        response = client.post(path, json=body, headers=headers)
-        assert response.status_code == 200, response.text
-        assert response.json()["event_id"] == "stable-id"
+        restored_channel = require_channel(manager, "retries")
+        retried = client.post(path, json=body, headers=headers)
+        assert retried.status_code == 200, retried.text
+        assert retried.json()["event_id"] == "stable-id"
         assert client.get(status_path, params=params, headers=headers).json()["status"] == "ordered"
         conflict = client.post(path, json={**body, "details": {"status": "changed"}}, headers=headers)
         assert conflict.status_code == 409, conflict.text
         invalid = client.post(path, json={**body, "event_id": " "}, headers=headers)
         assert invalid.status_code == 422, invalid.text
-        assert channel.ledger.current_block_events == []
-        assert channel.event_statistics["total_events"] == 1
+        assert restored_channel.ledger.current_block_events == []
+        assert restored_channel.event_statistics["total_events"] == 1
     broadcast.assert_awaited_once()
 
 
@@ -592,7 +594,7 @@ def test_channel_http_rejects_failed_storage_without_accepting_event(
     app.state.auth_verifier = verifier
     app.include_router(router)
     app.dependency_overrides[get_hierarchy_manager] = lambda: manager
-    monkeypatch.setattr(manager.storage, "append_channel_record", lambda *_args, **_kwargs: False)
+    monkeypatch.setattr(require_registry_storage(manager), "append_channel_record", lambda *_args, **_kwargs: False)
     with TestClient(app) as client:
         response = client.post(
             "/channels/durable/organizations/org/events", headers={"x-api-key": key},
@@ -601,10 +603,10 @@ def test_channel_http_rejects_failed_storage_without_accepting_event(
         assert response.status_code == 503, response.text
     assert channel.ledger.current_block_events == []
     assert channel.event_statistics["total_events"] == 0
-    manager.storage.close()
+    require_registry_storage(manager).close()
     restored = HierarchyManager()
-    assert restored.get_channel("durable").ledger.current_block_events == []
-    restored.storage.close()
+    assert require_channel(restored, "durable").ledger.current_block_events == []
+    require_registry_storage(restored).close()
 
 
 def test_channel_event_submission_broadcasts_to_websocket_subscribers(
@@ -624,9 +626,9 @@ def test_channel_event_submission_broadcasts_to_websocket_subscribers(
         {"enabled": True, "key_location": "header", "key_name": "x-api-key"}
     )
     verifier.key_manager = keys
-    broadcasts: list[tuple[str, dict[str, Any]]] = []
+    broadcasts: list[tuple[str, dict[str, object]]] = []
 
-    async def broadcast_event(chain_name: str, event_data: dict[str, Any]) -> None:
+    async def broadcast_event(chain_name: str, event_data: dict[str, object]) -> None:
         broadcasts.append((chain_name, event_data))
 
     monkeypatch.setattr(
@@ -671,7 +673,8 @@ def test_private_collection_data_survives_restart(
     assert channel.private_collections["records"].add_data(
         "record-1", {"value": 42}, {"endorsements": ["org"]}, "org"
     )
-    snapshot = manager.storage.load_hierarchy_registry()["channels"]["private"]["private_collections"]["records"]
+    registry = load_registry_snapshot(require_registry_storage(manager))
+    snapshot = registry["channels"]["private"]["private_collections"]["records"]
     assert "encryption_key" not in snapshot
     assert "wrapped_key" in snapshot
     manager.close()
@@ -704,19 +707,19 @@ def test_legacy_private_collection_is_rekeyed_on_restore(
     assert channel.create_private_collection("records", ["org"], {"endorsement_policy": "ANY"})
     collection = channel.private_collections["records"]
     assert collection.add_data("record-1", {"value": 42}, {"endorsements": ["org"]}, "org")
-    legacy = manager.storage.load_hierarchy_registry()
+    legacy = load_registry_snapshot(require_registry_storage(manager))
     previous_revision = legacy["_revision"]
     legacy["_revision"] = uuid4().hex
     legacy.pop("_private_collection_key_version")
     legacy["channels"]["private"]["private_collections"]["records"] = collection.snapshot()
-    assert manager.storage.save_hierarchy_registry(legacy, expected_revision=previous_revision)
+    assert require_registry_storage(manager).save_hierarchy_registry(legacy, expected_revision=previous_revision)
     manager.close()
 
     restored = HierarchyManager()
-    migrated = restored.get_channel("private").private_collections["records"]
+    migrated = require_channel(restored, "private").private_collections["records"]
     assert migrated.encryption_key != collection.encryption_key
     assert migrated.get_data("record-1", "org") == {"value": 42}
-    state = restored.storage.load_hierarchy_registry()
+    state = load_registry_snapshot(require_registry_storage(restored))
     assert state["_private_collection_key_version"] == 1
     assert "encryption_key" not in state["channels"]["private"]["private_collections"]["records"]
 
@@ -763,7 +766,7 @@ def test_channel_finalizes_below_batch_size_after_timeout(monkeypatch: pytest.Mo
     finalized = Event()
     original_finalize = channel.ledger.finalize_block
 
-    def finalize() -> Any:
+    def finalize() -> Block | None:
         block = original_finalize()
         finalized.set()
         return block
@@ -771,4 +774,5 @@ def test_channel_finalizes_below_batch_size_after_timeout(monkeypatch: pytest.Mo
     monkeypatch.setattr(channel.ledger, "finalize_block", finalize)
     assert channel.submit_event({"entity_id": "order", "event": "created"}, "org", submitter_user_id="admin")
     assert finalized.wait(5)
-    assert channel.query_events({"entity_id": "order"}, "org")[0]["event"] == "created"
+    events = channel.query_events({"entity_id": "order"}, "org")
+    assert events and events[0]["event"] == "created"

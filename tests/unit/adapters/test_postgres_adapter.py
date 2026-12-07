@@ -17,7 +17,7 @@ from hierachain.core.block import Block
 
 
 @pytest.fixture(autouse=True)
-def no_database_connection(monkeypatch: pytest.MonkeyPatch):
+def no_database_connection(monkeypatch: pytest.MonkeyPatch) -> None:
     """Keep dialect unit tests independent from a running PostgreSQL server."""
     monkeypatch.setattr(PostgresAdapter, "_init_pool", lambda self: None)
 
@@ -179,6 +179,7 @@ def test_block_event_round_trip_preserves_full_event_payload() -> None:
     }
     fetched = adapter._execute_get_block_by_index(cursor, 1, "TestPGChain")
 
+    assert fetched is not None
     assert fetched["events"] == events
     restored = _block_from_dict(fetched, chain.trusted_public_keys)
     assert restored.to_event_list() == events
@@ -306,7 +307,7 @@ def test_store_proof_through_base_contract(monkeypatch: pytest.MonkeyPatch) -> N
     connection.commit.assert_called_once()
 
 
-def test_query_events_filter_with_mock_conn() -> None:
+def test_query_events_filter_with_mock_conn(monkeypatch: pytest.MonkeyPatch) -> None:
     """Inherited event filters use the PostgreSQL dialect and shared signature."""
     adapter = PostgresAdapter(database_url="postgresql://user:pass@localhost:5432/testdb")
     
@@ -324,10 +325,10 @@ def test_query_events_filter_with_mock_conn() -> None:
     ]
 
     @contextmanager
-    def connection():
+    def connection() -> Iterator[MagicMock]:
         yield mock_conn
 
-    adapter._get_connection = connection
+    monkeypatch.setattr(adapter, "_get_connection", connection)
     events = adapter.get_entity_events("item-100", "SubChain-1")
 
     assert len(events) == 1

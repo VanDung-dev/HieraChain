@@ -1,6 +1,7 @@
 from collections.abc import Iterator
 from pathlib import Path
 from types import SimpleNamespace
+from typing import cast
 from unittest.mock import Mock
 
 import pytest
@@ -13,17 +14,21 @@ from hierachain.api.ledger import depds
 from hierachain.api.ledger.router import ledger_router
 from hierachain.api.websocket.endpoints import router as websocket_router
 from hierachain.api.websocket.manager import ws_manager
+from hierachain.consensus.ordering.service import OrderingService
 from hierachain.consensus.ordering.types import EventAdmission, OrderingStatus
 from hierachain.core.block import Block
+from hierachain.domains.chains.domain_chain import DomainChain
 from hierachain.hierarchical.hierarchy_manager import HierarchyManager
 from hierachain.security.key_manager import KeyManager
 from hierachain.security.verify.api_key_verifier import APIKeyVerifier
+
+ChainAccessSetup = tuple[FastAPI, HierarchyManager, dict[str, dict[str, str]]]
 
 
 @pytest.fixture
 def setup(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path,
-) -> Iterator[tuple[FastAPI, HierarchyManager, dict[str, dict[str, str]]]]:
+) -> Iterator[ChainAccessSetup]:
     monkeypatch.chdir(tmp_path)
     monkeypatch.setattr(HierarchyManager, "_create_storage", staticmethod(lambda: None))
     manager = HierarchyManager()
@@ -32,10 +37,10 @@ def setup(
     for name in ("private", "public"):
         block = Block(0, [{"entity_id": "item", "event": "created", "timestamp": 1.0,
                            "details": {"value": name}}], previous_hash="0")
-        manager.sub_chains[name] = SimpleNamespace(
+        manager.sub_chains[name] = cast(DomainChain, SimpleNamespace(
             name=name, chain=[block], get_latest_block=lambda block=block: block,
             add_event_result=Mock(return_value=EventAdmission("accepted", True)), shutdown=Mock(),
-        )
+        ))
     assert manager.assign_organization_to_chain("org-a", "private", permissions=["read", "write", "proofs"])
     monkeypatch.setattr(depds, "_hierarchy_manager", manager)
     keys = KeyManager()
@@ -64,14 +69,14 @@ def setup(
 
 
 @pytest.mark.parametrize("suffix", ["blocks", "blocks/0", "stats", "create", "submit-proof"])
-def test_denied_rest_paths(setup: tuple, suffix: str) -> None:
+def test_denied_rest_paths(setup: ChainAccessSetup, suffix: str) -> None:
     app, _manager, headers = setup
     with TestClient(app) as client:
         method = client.post if suffix in {"create", "submit-proof"} else client.get
         assert method(f"/api/ledger/chains/private/{suffix}", headers=headers["bob"]).status_code == 403
 
 
-def test_rest_reads_writes_and_scope_intersection(setup: tuple) -> None:
+def test_rest_reads_writes_and_scope_intersection(setup: ChainAccessSetup) -> None:
     app, manager, headers = setup
     payload = {"entity_id": "item", "event_type": "created", "details": {}}
     with TestClient(app) as client:
@@ -89,11 +94,13 @@ def test_rest_reads_writes_and_scope_intersection(setup: tuple) -> None:
         assert manager.assign_organization_to_chain("org-a", "private", permissions=["read"])
         assert client.post("/api/ledger/chains/private/events", json=payload,
                            headers=headers["alice"]).status_code == 403
-    assert manager.sub_chains["private"].add_event_result.call_count == 1
+    add_event = manager.sub_chains["private"].add_event_result
+    assert isinstance(add_event, Mock)
+    assert add_event.call_count == 1
 
 
 def test_disabled_authentication_cannot_bypass_managed_chain(
-    setup: tuple, monkeypatch: pytest.MonkeyPatch,
+    setup: ChainAccessSetup, monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     app, _manager, _headers = setup
     app.state.auth_verifier = None
@@ -106,13 +113,13 @@ def test_disabled_authentication_cannot_bypass_managed_chain(
 
 
 @pytest.mark.parametrize("event_status", ["pending", "processing", "certified", "ordered", "rejected"])
-def test_event_status_requires_chain_read_and_exposes_only_state(setup: tuple, event_status: str) -> None:
+def test_event_status_requires_chain_read_and_exposes_only_state(setup: ChainAccessSetup, event_status: str) -> None:
     app, manager, headers = setup
     ordering = SimpleNamespace(
         status=OrderingStatus.ACTIVE,
         get_event_status=Mock(return_value={"status": event_status, "certification_result": {"private": True}}),
     )
-    manager.sub_chains["private"].ordering_service = ordering
+    manager.sub_chains["private"].ordering_service = cast(OrderingService, ordering)
     path = "/api/ledger/chains/private/events/status"
     event_id = "orders/item#event"
     with TestClient(app) as client:
@@ -124,10 +131,10 @@ def test_event_status_requires_chain_read_and_exposes_only_state(setup: tuple, e
     assert response.json() == {"chain_name": "private", "event_id": event_id, "status": event_status}
 
 
-def test_event_status_distinguishes_missing_event_from_recovery(setup: tuple) -> None:
+def test_event_status_distinguishes_missing_event_from_recovery(setup: ChainAccessSetup) -> None:
     app, manager, headers = setup
     ordering = SimpleNamespace(status=OrderingStatus.ACTIVE, get_event_status=Mock(return_value=None))
-    manager.sub_chains["private"].ordering_service = ordering
+    manager.sub_chains["private"].ordering_service = cast(OrderingService, ordering)
     path = "/api/ledger/chains/private/events/status"
     params = {"event_id": "missing"}
     with TestClient(app) as client:
@@ -137,7 +144,7 @@ def test_event_status_distinguishes_missing_event_from_recovery(setup: tuple) ->
         assert client.get(path, params=params, headers=headers["alice"]).status_code == 503
 
 
-def test_lists_and_cross_chain_trace_filter_private_chain(setup: tuple) -> None:
+def test_lists_and_cross_chain_trace_filter_private_chain(setup: ChainAccessSetup) -> None:
     app, _manager, headers = setup
     with TestClient(app) as client:
         names = [entry["name"] for entry in client.get("/api/ledger/chains", headers=headers["bob"]).json()]
@@ -154,7 +161,7 @@ def test_lists_and_cross_chain_trace_filter_private_chain(setup: tuple) -> None:
                           headers=headers["bob"]).status_code == 403
 
 
-def test_management_and_last_revocation(setup: tuple) -> None:
+def test_management_and_last_revocation(setup: ChainAccessSetup) -> None:
     app, manager, headers = setup
     path = "/api/ledger/chains/private/organizations/org-b"
     with TestClient(app) as client:
@@ -171,9 +178,11 @@ def test_management_and_last_revocation(setup: tuple) -> None:
         assert not manager.can_access_chain("private", "alice", "read")
 
 
-def test_websocket_subscription_and_live_revocation(setup: tuple) -> None:
+def test_websocket_subscription_and_live_revocation(setup: ChainAccessSetup) -> None:
     app, manager, headers = setup
     with TestClient(app) as client:
+        portal = client.portal
+        assert portal is not None
         with pytest.raises(WebSocketDisconnect):
             with client.websocket_connect("/ws?chain_name=private", headers=headers["bob"]):
                 pass
@@ -183,32 +192,34 @@ def test_websocket_subscription_and_live_revocation(setup: tuple) -> None:
                 bob.receive_json()
                 bob.send_json({"type": "subscribe", "chain_name": "private"})
                 assert bob.receive_json()["type"] == "error"
-                message = {"type": "event", "chain_name": "private", "data": {"secret": 1}}
-                client.portal.call(ws_manager.broadcast_to_all, message)
+                message: dict[str, object] = {"type": "event", "chain_name": "private", "data": {"secret": 1}}
+                portal.call(ws_manager.broadcast_to_all, message)
                 assert alice.receive_json()["data"] == {"secret": 1}
                 bob.send_json({"type": "ping", "timestamp": 1})
                 assert bob.receive_json()["type"] == "pong"
                 assert manager.revoke_organization_from_chain("org-a", "private")
-                client.portal.call(ws_manager.broadcast_to_all, message)
+                portal.call(ws_manager.broadcast_to_all, message)
                 alice.send_json({"type": "ping", "timestamp": 2})
                 assert alice.receive_json()["type"] == "pong"
 
 
 def test_existing_websocket_observes_first_assignment_and_backend_failure(
-    setup: tuple, monkeypatch: pytest.MonkeyPatch,
+    setup: ChainAccessSetup, monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     app, manager, headers = setup
     with TestClient(app) as client:
+        portal = client.portal
+        assert portal is not None
         with client.websocket_connect("/ws?chain_name=public", headers=headers["bob"]) as bob:
             bob.receive_json()
             bob.send_json({"type": "subscribe", "chain_name": "public", "event_types": ["created"]})
             assert bob.receive_json()["type"] == "subscribed"
-            message = {"type": "event", "chain_name": "public", "data": {"value": 1}}
-            client.portal.call(ws_manager.broadcast_to_event_type, "public", "created", message)
+            message: dict[str, object] = {"type": "event", "chain_name": "public", "data": {"value": 1}}
+            portal.call(ws_manager.broadcast_to_event_type, "public", "created", message)
             assert bob.receive_json()["data"] == {"value": 1}
             assert manager.assign_organization_to_chain("org-a", "public", permissions=["read"])
-            client.portal.call(ws_manager.broadcast_to_chain, "public", message)
-            client.portal.call(ws_manager.broadcast_to_event_type, "public", "created", message)
+            portal.call(ws_manager.broadcast_to_chain, "public", message)
+            portal.call(ws_manager.broadcast_to_event_type, "public", "created", message)
             bob.send_json({"type": "ping"})
             assert bob.receive_json()["type"] == "pong"
             assert "public" not in client.get("/ws/status", headers=headers["bob"]).json()["stats"]["chains"]
@@ -218,6 +229,6 @@ def test_existing_websocket_observes_first_assignment_and_backend_failure(
                 raise RuntimeError("backend unavailable")
 
             monkeypatch.setattr(manager, "can_access_chain", unavailable)
-            client.portal.call(ws_manager.broadcast_to_chain, "public", message)
+            portal.call(ws_manager.broadcast_to_chain, "public", message)
             bob.send_json({"type": "ping"})
             assert bob.receive_json()["type"] == "pong"

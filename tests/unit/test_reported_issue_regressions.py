@@ -91,7 +91,10 @@ def test_hc002_database_contains_finalized_block_after_ordering_commit(
             assert chain.consensus.validate_block(block, previous)
             finalization = block.to_event_list()[-1]
             assert finalization["event"] == "consensus_finalization"
-            assert not finalization["details"]["authority_signature"].startswith("valid_")
+            details = finalization["details"]
+            assert isinstance(details, dict)
+            signature = details["authority_signature"]
+            assert isinstance(signature, str) and not signature.startswith("valid_")
             assert block.signature
         assert len(chain.chain) == 1
         assert chain.finalize_sub_chain_block()["block_index"] == 3
@@ -143,7 +146,7 @@ def test_hc004_endpoint_verifier_can_validate_key_from_app_verifier(
 
     settings = server.get_settings()
     settings.AUTH_ENABLED = True
-    settings.get_auth_config = lambda: {"enabled": True, "brute_force": {}}
+    monkeypatch.setattr(settings, "get_auth_config", lambda: {"enabled": True, "brute_force": {}})
     monkeypatch.setattr(server, "get_settings", lambda: settings)
     monkeypatch.setattr(auth_module, "get_settings", lambda: settings)
     monkeypatch.setattr(

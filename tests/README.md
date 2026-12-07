@@ -205,7 +205,6 @@ stress Job tooling.
 python -m scripts.static_analysis
 ```
 
-Static analysis does not execute the test suite. `scripts/verify_storage.py`
-currently imports the absent `hierachain.storage.sql_backend` module, so it is
-not a working persistence verification command. Use the relevant storage test
-file above for the backend being checked.
+Static analysis does not execute the test suite. Run `python -m scripts.verify_storage`
+to verify that blocks and events remain readable after reopening a temporary
+SQLite database. Use the relevant storage test file above for backend-specific coverage.

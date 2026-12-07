@@ -3,7 +3,7 @@
 import threading
 from concurrent.futures import ThreadPoolExecutor
 from types import SimpleNamespace
-from typing import Any
+from typing import cast
 
 import pytest
 
@@ -28,11 +28,12 @@ def test_terminal_status_waits_for_all_overlapping_syncs(
         assert release.wait(5)
         return True
 
-    def child(submit: object) -> SimpleNamespace:
-        return SimpleNamespace(
+    def child(submit: object) -> sync_module._SyncSubChain:
+        chain = SimpleNamespace(
             chain=[tip], get_state_root=lambda: "root", get_latest_block=lambda: tip,
             submit_proof_to_main=submit,
         )
+        return cast(sync_module._SyncSubChain, chain)
 
     sync = CrossLevelSyncManager("node")
     sync.connect_mainchain(SimpleNamespace(add_proof=lambda: None))
@@ -69,10 +70,11 @@ def test_completion_callback_failure_does_not_reverse_committed_sync(
     tip = SimpleNamespace(index=0, merkle_root="root", hash="hash")
     sync = CrossLevelSyncManager("node")
     sync.connect_mainchain(SimpleNamespace(add_proof=lambda: None))
-    sync.connect_subchain("child", SimpleNamespace(
+    child = SimpleNamespace(
         chain=[tip], get_state_root=lambda: "root", get_latest_block=lambda: tip,
         submit_proof_to_main=lambda *_a, **_k: True,
-    ))
+    )
+    sync.connect_subchain("child", cast(sync_module._SyncSubChain, child))
     monkeypatch.setattr(sync_module, "_verify_anchor_exists", lambda *_a: True)
 
     def broken_callback(_result: object) -> None:
@@ -119,7 +121,7 @@ def _sync_fixture(
     existing_root: str,
     existing_hash: str,
     strategy: ConflictResolutionStrategy,
-) -> tuple[CrossLevelSyncManager, list[bool], Any]:
+) -> tuple[CrossLevelSyncManager, list[bool], dict[str, object]]:
     tip = SimpleNamespace(
         index=3, merkle_root="new-root", hash="new-hash", timestamp=100.0
     )
@@ -141,11 +143,9 @@ def _sync_fixture(
         get_latest_block=lambda: tip,
         submit_proof_to_main=submit,
     )
-    sync = CrossLevelSyncManager(
-        "node", conflict_strategy=strategy, storage=object()
-    )
+    sync = CrossLevelSyncManager("node", conflict_strategy=strategy)
     sync.connect_mainchain(mainchain)
-    sync.connect_subchain("child", child)
+    sync.connect_subchain("child", cast(sync_module._SyncSubChain, child))
     monkeypatch.setattr(sync_module, "_verify_anchor_exists", lambda *_a: True)
     return sync, submitted, event
 

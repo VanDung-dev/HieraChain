@@ -10,7 +10,6 @@ integrity and follows the project's architectural principles.
 import random
 import string
 import time
-from typing import Any
 
 import pytest
 from cryptography.hazmat.primitives import serialization
@@ -338,7 +337,7 @@ def test_blockchain_with_malicious_blocks() -> None:
 def test_blockchain_performance_with_large_number_of_events(benchmark) -> None:
     """Test blockchain performance with large number of events"""
 
-    def create_and_process_events():
+    def create_and_process_events() -> tuple[Blockchain, int]:
         local_chain = Blockchain(name="PerformanceTestChain")
 
         # Add a large number of events
@@ -357,7 +356,7 @@ def test_blockchain_performance_with_large_number_of_events(benchmark) -> None:
             })
 
         # Finalize multiple blocks
-        created_blocks = 0
+        created_blocks: int = 0
         while local_chain.pending_events:
             block = local_chain.finalize_block()
             if block:
@@ -394,7 +393,7 @@ def test_blockchain_event_processing_property(num_events: int) -> None:
 
     # Finalize if there are events
     if num_events > 0:
-        block = chain.finalize_block()
+        block: Block | None = chain.finalize_block()
         assert block is not None
         assert len(block.events) == num_events
     else:
@@ -458,7 +457,7 @@ def test_blockchain_with_fuzzed_events() -> None:
         )
         details = _generate_random_details()
 
-        event: dict[str, Any] = {
+        event: dict[str, object] = {
             "entity_id": entity_id,
             "event": event_type,
             "timestamp": time.time()
@@ -512,8 +511,10 @@ def test_blockchain_block_cache_integration() -> None:
     # Test event retrieval by entity
     events = chain.get_events_by_entity("INT-2-5")
     assert len(events) == 1
-    assert events[0]["details"]["block"] == 2
-    assert events[0]["details"]["event"] == 5
+    details = events[0]["details"]
+    assert isinstance(details, dict)
+    assert details["block"] == 2
+    assert details["event"] == 5
 
     # Test event retrieval by type
     type_events = chain.get_events_by_type("int_event_3")
@@ -535,10 +536,14 @@ def test_accepted_event_and_entity_queries_own_nested_data() -> None:
     block = chain.create_block()
     assert chain.add_block(block)
     events = chain.get_events_by_entity("entity-1")
-    assert events[0]["details"]["items"] == ["original"]
-    events[0]["details"]["items"].clear()
+    details = events[0]["details"]
+    assert isinstance(details, dict) and details["items"] == ["original"]
+    details["items"].clear()
     indexed = chain.get_indexed_entity_events("entity-1")
-    indexed[0]["event"]["details"]["items"].clear()
+    indexed_details = indexed[0]["event"]["details"]
+    assert isinstance(indexed_details, dict)
+    indexed_details["items"].clear()
     indexed.clear()
-    assert chain.get_events_by_entity("entity-1")[0]["details"]["items"] == ["original"]
+    reloaded_details = chain.get_events_by_entity("entity-1")[0]["details"]
+    assert isinstance(reloaded_details, dict) and reloaded_details["items"] == ["original"]
     assert len(chain.get_indexed_entity_events("entity-1")) == 1

@@ -1,7 +1,7 @@
 """Regression coverage for SubChain journal replay and queue rehydration."""
 
 import time
-from collections.abc import Iterator
+from collections.abc import Iterator, Mapping
 from pathlib import Path
 
 import pytest
@@ -169,9 +169,9 @@ def test_broken_chain_is_rejected_before_journal_replay(
 
         def read_broken_history(
             adapter: SQLiteAdapter, start_index: int, chain_name: str | None = None,
-        ) -> Iterator[dict[str, object]]:
+        ) -> Iterator[Mapping[str, object]]:
             yield from read_blocks(adapter, start_index, chain_name)
-            yield block.to_dict()
+            yield dict(block.to_dict())
 
         monkeypatch.setattr(SQLiteAdapter, "iter_blocks_from_index", read_broken_history)
     finally:

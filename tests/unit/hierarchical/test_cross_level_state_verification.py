@@ -3,6 +3,7 @@
 import time
 from pathlib import Path
 from types import SimpleNamespace
+from typing import cast
 
 import pytest
 
@@ -12,7 +13,9 @@ from hierachain.config.settings import settings
 from hierachain.core.proof_contract import proof_acknowledgement_id
 from hierachain.domains.chains.domain_chain import DomainChain
 from hierachain.hierarchical.hierarchy_manager import validation as validation_module
+from hierachain.hierarchical.hierarchy_manager.contracts import HierarchyHost
 from hierachain.hierarchical.main_chain.base import MainChain
+from hierachain.hierarchical.sub_chain.base import SubChain
 from hierachain.hierarchical.sub_chain.proof import _restore_proof_schedule
 
 
@@ -58,14 +61,14 @@ def test_cross_chain_report_degrades_for_missing_or_stale_due_proofs(
 ) -> None:
     class _ValidBlockVerifier:
         @staticmethod
-        def verify_chain(_blocks, _trusted_keys):
+        def verify_chain(_blocks: list[object], _trusted_keys: dict[str, str]) -> SimpleNamespace:
             return SimpleNamespace(is_valid=True, message="valid")
 
     monkeypatch.setattr(
         validation_module, "get_block_verifier", lambda: _ValidBlockVerifier()
     )
 
-    def report(latest_proof, *, due: bool):
+    def report(latest_proof: dict[str, str | int] | None, *, due: bool) -> validation_module.CrossChainConsistency:
         child = SimpleNamespace(
             chain=[object(), object()],
             trusted_public_keys={},
@@ -80,13 +83,12 @@ def test_cross_chain_report_degrades_for_missing_or_stale_due_proofs(
             is_chain_valid=lambda: True,
         )
         manager = SimpleNamespace(main_chain=main, sub_chains={"orders": child})
-        return validation_module._validate_cross_chain_consistency(manager)
+        return validation_module._validate_cross_chain_consistency(cast(HierarchyHost, manager))
 
     missing = report(None, due=True)
     assert not missing["overall_consistent"]
-    assert missing["proof_consistency"]["orders"]["reason"].startswith(
-        "No proof submitted"
-    )
+    reason = missing["proof_consistency"]["orders"]["reason"]
+    assert reason is not None and reason.startswith("No proof submitted")
 
     stale_due = report(
         {"proof_hash": "previous-hash", "latest_block_index": 0}, due=True
@@ -108,7 +110,7 @@ def test_reconnect_restores_stale_proof_schedule_and_does_not_report_pending(
 ) -> None:
     class _ValidBlockVerifier:
         @staticmethod
-        def verify_chain(_blocks, _trusted_keys):
+        def verify_chain(_blocks: list[object], _trusted_keys: dict[str, str]) -> SimpleNamespace:
             return SimpleNamespace(is_valid=True, message="valid")
 
     monkeypatch.setattr(
@@ -145,10 +147,10 @@ def test_reconnect_restores_stale_proof_schedule_and_does_not_report_pending(
         is_chain_valid=lambda: True,
     )
 
-    assert _restore_proof_schedule(child, main)
+    assert _restore_proof_schedule(cast(SubChain, child), main)
     assert child.last_proof_block_index == 2
     report = validation_module._validate_cross_chain_consistency(
-        SimpleNamespace(main_chain=main, sub_chains={"orders": child})
+        cast(HierarchyHost, SimpleNamespace(main_chain=main, sub_chains={"orders": child}))
     )
 
     assert child.should_submit_proof()
@@ -171,11 +173,14 @@ def test_proof_acknowledgement_keeps_business_events_covered() -> None:
     )
     main = SimpleNamespace(latest_proofs={"orders": {"proof_hash": anchor.hash, "latest_block_index": anchor.index}})
 
-    report = validation_module._compute_proof_consistency(main, {"orders": child})["orders"]
+    chains = {"orders": cast(SubChain, child)}
+    report: validation_module.ProofConsistency = validation_module._compute_proof_consistency(
+        cast(MainChain, main), chains
+    )["orders"]
     assert report["consistent"] and not report["tip_anchored"] and not report["pending"]
 
     acknowledgement["details"] = {"block_index": anchor.index, "proof_hash": "different-hash"}
-    report = validation_module._compute_proof_consistency(main, {"orders": child})["orders"]
+    report = validation_module._compute_proof_consistency(cast(MainChain, main), chains)["orders"]
     assert not report["consistent"]
 
 
@@ -195,6 +200,6 @@ def test_invalid_restored_proof_schedule_is_conservatively_due(
         latest_proofs={"orders": {"timestamp": timestamp, "latest_block_index": block_index}}
     )
 
-    assert _restore_proof_schedule(child, main)
+    assert _restore_proof_schedule(cast(SubChain, child), main)
     assert child.last_proof_submission == 0.0
     assert child.last_proof_block_index == -1

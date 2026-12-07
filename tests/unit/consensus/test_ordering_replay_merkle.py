@@ -2,15 +2,19 @@
 
 import asyncio
 import threading
+from _thread import RLock
 from queue import Queue
-from typing import Any
+from typing import Self, cast
 
 from hierachain.config.settings import settings
 from hierachain.consensus.ordering.block_builder import BlockBuilder
+from hierachain.consensus.ordering.lifecycle import OrderingLifecycleHost
 from hierachain.consensus.ordering.processor import OrderingProcessor
 from hierachain.consensus.ordering.storage import _block_from_dict
-from hierachain.consensus.ordering.types import OrderingStatus
+from hierachain.consensus.ordering.types import OrderingStatus, PendingEvent
+from hierachain.core.block import Block
 from hierachain.security.identity_loader import (
+    NodeIdentity,
     load_node_identity,
     load_trusted_block_keys,
 )
@@ -18,13 +22,13 @@ from hierachain.serialization import dumps_json, loads_json
 
 
 class _Journal:
-    def __init__(self, event: dict[str, Any]) -> None:
-        self.event = event
+    def __init__(self, event: dict[str, object]) -> None:
+        self.event: dict[str, object] = event
 
-    def replay(self) -> list[dict[str, Any]]:
+    def replay(self) -> list[dict[str, object]]:
         return [self.event]
 
-    def log_event(self, _event: dict[str, Any]) -> bool:
+    def log_event(self, _event: dict[str, object]) -> bool:
         return True
 
 
@@ -42,7 +46,7 @@ class _Metrics:
 class _Certifier:
     def validate(
         self,
-        _event: Any,
+        _event: PendingEvent,
         *,
         allow_stale_timestamp: bool = False,
     ) -> dict[str, bool]:
@@ -54,25 +58,43 @@ class _PostgresLikeStorage:
     """Keep the database JSONB round-trip and run the normal block decoder."""
 
     def __init__(self) -> None:
-        self.storage = self
-        self.last_block = None
-        self.processed_events = {}
-        self.blocks = []
+        self.storage: Self = self
+        self.last_block: Block | None = None
+        self.processed_events: dict[str, PendingEvent] = {}
+        self.blocks: list[Block] = []
 
     def get_event_by_id(self, _event_id: str) -> None:
         return None
 
-    def save_block(self, block: Any, _chain_name: str) -> tuple[int, float]:
-        row = block.to_dict()
+    def save_block(self, block: Block, _chain_name: str) -> tuple[int, float]:
+        row: dict[str, object] = dict(block.to_dict())
         row["events"] = loads_json(dumps_json(row["events"]))
         restored = _block_from_dict(row, load_trusted_block_keys(settings.BLOCK_TRUSTED_KEYS_FILE))
         self.blocks.append(restored)
         self.last_block = restored
-        return len(row["events"]), 0.0
+        return len(block.events), 0.0
+
+
+class _ReplayService:
+    def __init__(self, storage: _PostgresLikeStorage, event: dict[str, object], node_identity: NodeIdentity) -> None:
+        self._commit_lock: RLock = threading.RLock()
+        self.should_stop: threading.Event = threading.Event()
+        self.event_pool: Queue[PendingEvent] = Queue()
+        self.pending_events: dict[str, PendingEvent] = {}
+        self.metrics: _Metrics = _Metrics()
+        self.storage_handler: _PostgresLikeStorage = storage
+        self.config: dict[str, object] = {"chain_name": "recovery-chain", "block_size": 1}
+        self.block_builder: BlockBuilder = BlockBuilder(self.config)
+        self.certifier: _Certifier = _Certifier()
+        self.journal: _Journal = _Journal(event)
+        self.commit_queue: Queue[Block] = Queue()
+        self.blocks_created: int = 0
+        self.status: OrderingStatus = OrderingStatus.MAINTENANCE
+        self.node_identity: NodeIdentity = node_identity
 
 
 def test_journal_replay_block_payload_round_trips_with_postgres_jsonb() -> None:
-    event = {
+    event: dict[str, object] = {
         "event_id": "replayed-event-1",
         "entity_id": "entity-1",
         "event": "record_created",
@@ -81,25 +103,11 @@ def test_journal_replay_block_payload_round_trips_with_postgres_jsonb() -> None:
         "data": {"value": 42, "unit": "items"},
     }
     storage = _PostgresLikeStorage()
-    config = {"chain_name": "recovery-chain", "block_size": 1}
-    service = type("Service", (), {})()
-    service._commit_lock = threading.RLock()
-    service.should_stop = threading.Event()
-    service.event_pool = Queue()
-    service.pending_events = {}
-    service.metrics = _Metrics()
-    service.storage_handler = storage
-    service.block_builder = BlockBuilder(config)
-    service.certifier = _Certifier()
-    service.config = config
-    service.journal = _Journal(event)
-    service.commit_queue = Queue()
-    service.blocks_created = 0
-    service.status = OrderingStatus.MAINTENANCE
-    service.node_identity = load_node_identity()
-    assert service.node_identity is not None
+    node_identity = load_node_identity()
+    assert node_identity is not None
+    service = _ReplayService(storage, event, node_identity)
 
-    processor = OrderingProcessor(service)
+    processor = OrderingProcessor(cast(OrderingLifecycleHost, service))
     asyncio.run(processor.recovery.recover_state_async())
 
     assert len(storage.blocks) == 1

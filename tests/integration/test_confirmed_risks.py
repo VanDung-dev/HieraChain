@@ -26,6 +26,7 @@ from hierachain.consensus.ordering.processor import OrderingProcessor
 from hierachain.consensus.ordering.service import OrderingService
 from hierachain.consensus.ordering.storage import OrderingStorageHandler
 from hierachain.consensus.ordering.types import (
+    CertificationResult,
     EventStatus,
     OrderingBackpressureError,
     PendingEvent,
@@ -454,9 +455,11 @@ def test_secure_ordering_binds_signed_content_after_serialization(
     original = harness.persisted()[0]
     certifier = EventCertifier()
 
-    def certify(data: dict[str, Any]) -> dict[str, Any]:
+    def certify(data: dict[str, object]) -> CertificationResult:
+        event_id = data["event_id"]
+        assert isinstance(event_id, str)
         event = PendingEvent(
-            data["event_id"],
+            event_id,
             data,
             "confirmation",
             "recovery",

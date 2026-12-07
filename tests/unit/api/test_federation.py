@@ -2,7 +2,6 @@ from collections.abc import Iterator
 from dataclasses import dataclass
 from hashlib import sha256
 from time import time
-from typing import Any
 from uuid import UUID, uuid4
 
 import pytest
@@ -128,11 +127,11 @@ def test_offline_copy_revocation_and_late_receipts(harness: Harness, monkeypatch
     copy = FederatedCopy(publication=harness.publication, grant=grant)
     public_key = harness.manager.node_identity.signing_public_key
     sdk = HieraChainClient()
-    online = True
-    replay_response = False
-    earlier_response: dict[str, Any] = {}
+    online: bool = True
+    replay_response: bool = False
+    earlier_response: dict[str, object] = {}
 
-    def request(method: str, path: str, *, data: dict[str, Any]) -> dict[str, Any]:
+    def request(method: str, path: str, *, data: dict[str, object]) -> dict[str, object]:
         if not online:
             raise ServiceUnavailableError("issuer offline", status_code=503)
         if replay_response:

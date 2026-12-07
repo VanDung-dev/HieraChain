@@ -1,10 +1,64 @@
+from __future__ import annotations
+
 import os
 import re
 import secrets
 import socket
 import subprocess
 import time
+from collections.abc import Callable
+from threading import Barrier
+from typing import TYPE_CHECKING, ParamSpec, cast
 from urllib.parse import urlsplit, urlunsplit
+
+if TYPE_CHECKING:
+    from hierachain.consensus.ordering.service import OrderingService
+    from hierachain.consensus.ordering.types import EventStatusSnapshot
+    from hierachain.hierarchical.channel import Channel
+    from hierachain.hierarchical.hierarchy_manager.base import HierarchyManager
+    from hierachain.hierarchical.hierarchy_manager.contracts import HierarchyRegistrySnapshot
+    from hierachain.hierarchical.hierarchy_manager.storage_factory import StorageBackend
+
+_Parameters = ParamSpec("_Parameters")
+
+
+def require_event_status(service: OrderingService, event_id: str) -> EventStatusSnapshot:
+    status = service.get_event_status(event_id)
+    assert status is not None, f"Expected an ordering status for {event_id}"
+    return status
+
+
+def require_channel(manager: HierarchyManager, channel_id: str) -> Channel:
+    channel = manager.get_channel(channel_id)
+    assert channel is not None, f"Expected channel {channel_id}"
+    return channel
+
+
+def synchronize_call(
+    action: Callable[_Parameters, bool], barrier: Barrier, *, once: bool = False
+) -> Callable[_Parameters, bool]:
+    initial: bool = True
+
+    def wrapped(*args: _Parameters.args, **kwargs: _Parameters.kwargs) -> bool:
+        nonlocal initial
+        if initial or not once:
+            initial = False
+            barrier.wait(timeout=5)
+        return action(*args, **kwargs)
+
+    return wrapped
+
+
+def require_registry_storage(manager: HierarchyManager) -> StorageBackend:
+    storage = manager.storage
+    assert storage is not None
+    return storage
+
+
+def load_registry_snapshot(storage: StorageBackend) -> HierarchyRegistrySnapshot:
+    snapshot = storage.load_hierarchy_registry()
+    assert snapshot is not None
+    return cast("HierarchyRegistrySnapshot", snapshot)
 
 
 def _can_connect(host: str, port: int, timeout: float = 1.0) -> bool:

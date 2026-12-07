@@ -79,7 +79,7 @@ def test_ratelimiter_ghost_headers_and_fuzzing_ips() -> None:
 
     # Send 5 requests - should be allowed under rate limit
     for _ in range(5):
-        allowed = limiter.is_allowed(ghost_ip)
+        allowed: bool = limiter.is_allowed(ghost_ip)
         assert allowed is True
 
     # 6th request from the same ghost IP identity should be rate limited

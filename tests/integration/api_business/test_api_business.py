@@ -16,12 +16,12 @@ def client(isolated_api_hierarchy: None) -> Iterator[TestClient]:
 
 
 @pytest.fixture
-def auth_headers():
+def auth_headers() -> dict[str, str]:
     """Return headers with a valid API key"""
     return {"x-api-key": "test_integration_key"}
 
 
-def test_api_business_health_check(client: TestClient, auth_headers) -> None:
+def test_api_business_health_check(client: TestClient, auth_headers: dict[str, str]) -> None:
     """Test API business health check endpoint"""
     response = client.get("/api/business/health", headers=auth_headers)
     assert response.status_code == 200
@@ -30,7 +30,7 @@ def test_api_business_health_check(client: TestClient, auth_headers) -> None:
     assert data["version"] == "business"
 
 
-def test_create_channel_requires_management_scope(client: TestClient, auth_headers) -> None:
+def test_create_channel_requires_management_scope(client: TestClient, auth_headers: dict[str, str]) -> None:
     """A regular API key cannot provision channels."""
     channel_data = {
         "channel_id": "integration_test_channel",
@@ -46,7 +46,7 @@ def test_create_channel_requires_management_scope(client: TestClient, auth_heade
     assert response.status_code in (401, 403)
 
 
-def test_register_organization_requires_management_scope(client: TestClient, auth_headers) -> None:
+def test_register_organization_requires_management_scope(client: TestClient, auth_headers: dict[str, str]) -> None:
     """A regular API key cannot provision organizations."""
     org_data = {
         "org_id": "manufacturer_org",

@@ -4,7 +4,6 @@ import json
 import time
 from pathlib import Path
 from types import SimpleNamespace
-from typing import Any
 
 import pytest
 
@@ -21,18 +20,18 @@ from hierachain.core import Blockchain
 
 class _MemoryRedis:
     def __init__(self) -> None:
-        self.lists: dict[str, list[Any]] = {}
-        self.values: dict[str, Any] = {}
+        self.lists: dict[str, list[str | bytes]] = {}
+        self.values: dict[str, str | bytes | None] | OSError = {}
         self.fail_lpush: bool = False
 
-    def lpush(self, key: str, value: Any) -> int:
+    def lpush(self, key: str, value: str | bytes) -> int:
         if self.fail_lpush:
             raise OSError("Redis write unavailable")
         values = self.lists.setdefault(key, [])
         values.insert(0, value)
         return len(values)
 
-    def lrange(self, key: str, start: int, end: int) -> list[Any]:
+    def lrange(self, key: str, start: int, end: int) -> list[str | bytes]:
         values = self.lists.get(key, [])
         stop = len(values) if end == -1 else end + 1
         return values[start:stop]
@@ -45,7 +44,9 @@ class _MemoryRedis:
             raise self.values
         return list(self.values)
 
-    def mget(self, keys: list[str]) -> list[Any]:
+    def mget(self, keys: list[str]) -> list[str | bytes | None]:
+        if isinstance(self.values, OSError):
+            raise self.values
         return [self.values[key] for key in keys]
 
     def scan_iter(self, match: str) -> list[str]:
@@ -53,9 +54,9 @@ class _MemoryRedis:
             return list(self.lists)
         return []
 
-    def lrem(self, key: str, count: int, value: Any) -> int:
+    def lrem(self, key: str, count: int, value: str | bytes) -> int:
         values = self.lists.get(key, [])
-        removed = 0
+        removed: int = 0
         matches = [index for index, item in enumerate(values) if item == value]
         indexes = matches if count == 0 else matches[:count] if count > 0 else matches[count:]
         for index in reversed(indexes):
@@ -68,7 +69,7 @@ class _MissingRecordRedis(_MemoryRedis):
     def keys(self, _pattern: str) -> list[str]:
         return ["hierachain:event:type:created:missing"]
 
-    def mget(self, _keys: list[str]) -> list[Any]:
+    def mget(self, keys: list[str]) -> list[str | bytes | None]:
         return [None]
 
 
@@ -98,7 +99,9 @@ def test_redis_proof_history_keeps_same_index_submissions_and_single_write_failu
     assert manager.store_proof("main", "sub", "second", 7, {"revision": 2})
     history = manager.get_proof_history("sub")
     assert [proof["proof_hash"] for proof in history] == ["second", "first"]
-    assert [proof["metadata"]["revision"] for proof in history] == [2, 1]
+    metadata = [proof["metadata"] for proof in history]
+    assert all(isinstance(item, dict) for item in metadata)
+    assert [item["revision"] for item in metadata if isinstance(item, dict)] == [2, 1]
 
     failing_client = _MemoryRedis()
     failing_client.fail_lpush = True
@@ -130,6 +133,7 @@ def test_redis_event_queries_distinguish_empty_outage_and_corrupt_records() -> N
         outage_manager.get_events_by_type("created")
 
     corrupt_client = _MemoryRedis()
+    assert isinstance(corrupt_client.values, dict)
     corrupt_client.values["hierachain:event:type:created:1"] = b"{invalid-json"
     corrupt_manager = RedisEventManager(SimpleNamespace(client=corrupt_client))
     with pytest.raises(RedisStorageError, match="Invalid stored Redis event JSON"):

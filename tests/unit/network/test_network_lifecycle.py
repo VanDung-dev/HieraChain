@@ -1,5 +1,4 @@
 import asyncio
-from typing import Any
 
 import pytest
 import zmq
@@ -68,7 +67,7 @@ async def test_client_cleans_up_when_setup_fails(
 ) -> None:
     nodes: list[ZmqNode] = []
 
-    def fail_setup(node: ZmqNode, *args: Any, **kwargs: Any) -> None:
+    def fail_setup(node: ZmqNode, *_args: object, **_kwargs: object) -> None:
         nodes.append(node)
         raise RuntimeError("setup failed")
 

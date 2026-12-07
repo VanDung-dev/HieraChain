@@ -6,11 +6,15 @@ verification, permission checking, and security event logging.
 """
 
 import asyncio
+from collections.abc import Iterator
+from typing import cast
 from unittest.mock import ANY, Mock, patch
 
 import pytest
 from fastapi import HTTPException, Request
+from pytest_benchmark.fixture import BenchmarkFixture
 
+from hierachain.config.settings import AuthConfig
 from hierachain.security.verify import (
     APIKeyVerifier,
     ResourcePermissionChecker,
@@ -19,7 +23,7 @@ from hierachain.security.verify import (
 
 
 @pytest.fixture
-def mock_key_manager():
+def mock_key_manager() -> Iterator[Mock]:
     """Mock KeyManager for testing"""
     with patch('hierachain.security.key_manager.KeyManager') as mock_km:
         mock_instance = Mock()
@@ -33,7 +37,7 @@ def mock_key_manager():
 
 
 @pytest.fixture
-def default_config():
+def default_config() -> AuthConfig:
     """Default configuration for APIKeyVerifier"""
     return {
         "enabled": True,
@@ -45,7 +49,7 @@ def default_config():
 
 
 @pytest.fixture
-def disabled_config():
+def disabled_config() -> AuthConfig:
     """Configuration with verification disabled"""
     return {
         "enabled": False,
@@ -57,14 +61,16 @@ def disabled_config():
 
 
 @pytest.fixture
-def mock_request():
+def mock_request() -> Mock:
     request = Mock(spec=Request)
     request.headers = {}
     return request
 
 
 @pytest.mark.asyncio
-async def test_verify_api_key_success(mock_key_manager, default_config, benchmark, mock_request) -> None:
+async def test_verify_api_key_success(
+    mock_key_manager: Mock, default_config: AuthConfig, benchmark: BenchmarkFixture, mock_request: Mock,
+) -> None:
     """Test successful API key verification"""
     verify_key = APIKeyVerifier(default_config)
     verify_key.key_manager = mock_key_manager
@@ -89,7 +95,7 @@ async def test_verify_api_key_success(mock_key_manager, default_config, benchmar
 
 
 @pytest.mark.asyncio
-async def test_verify_api_key_missing_key(default_config, mock_request) -> None:
+async def test_verify_api_key_missing_key(default_config: AuthConfig, mock_request: Mock) -> None:
     """Test verification with missing API key"""
     verify_key = APIKeyVerifier(default_config)
     
@@ -135,14 +141,16 @@ async def test_verify_api_key_revoked_key(mock_key_manager, default_config, mock
 
 
 @pytest.mark.asyncio
-async def test_verify_api_key_disabled(disabled_config, mock_request) -> None:
+async def test_verify_api_key_disabled(disabled_config: AuthConfig, mock_request: Mock) -> None:
     """Test verification when disabled"""
     verify_key = APIKeyVerifier(disabled_config)
     
     context = await verify_key(request=mock_request, api_key="any_key")
     
     assert context["user_id"] == "system"
-    assert context["app_details"]["name"] == "System Access"
+    app_details = context["app_details"]
+    assert isinstance(app_details, dict)
+    assert app_details["name"] == "System Access"
 
 
 @pytest.mark.asyncio
@@ -163,7 +171,7 @@ async def test_verify_api_key_cache_enabled(mock_key_manager, default_config, be
 async def test_verify_api_key_different_locations() -> None:
     """Test APIKeyVerifier with different key locations"""
     # Test header location
-    header_config = {
+    header_config: AuthConfig = {
         "enabled": True,
         "key_location": "header",
         "key_name": "x-api-key"
@@ -172,7 +180,7 @@ async def test_verify_api_key_different_locations() -> None:
     assert verify_key_header.key_location == "header"
     
     # Test query location
-    query_config = {
+    query_config: AuthConfig = {
         "enabled": True,
         "key_location": "query",
         "key_name": "apikey"
@@ -181,7 +189,9 @@ async def test_verify_api_key_different_locations() -> None:
     assert verify_key_query.key_location == "query"
 
 
-def test_check_resource_permission(mock_key_manager, default_config, benchmark) -> None:
+def test_check_resource_permission(
+    mock_key_manager: Mock, default_config: AuthConfig, benchmark: BenchmarkFixture,
+) -> None:
     """Test resource permission checking"""
     verify_key = APIKeyVerifier(default_config)
     verify_key.key_manager = mock_key_manager
@@ -193,7 +203,7 @@ def test_check_resource_permission(mock_key_manager, default_config, benchmark) 
     mock_key_manager.has_permission.assert_any_call("test_api_key", "test_resource")
 
 
-def test_require_permission_decorator(mock_key_manager, default_config) -> None:
+def test_require_permission_decorator(mock_key_manager: Mock, default_config: AuthConfig) -> None:
     """Test the permission requirement decorator"""
     verify_key = APIKeyVerifier(default_config)
     verify_key.key_manager = mock_key_manager
@@ -214,7 +224,7 @@ async def test_resource_permission_checker() -> None:
 
 
 @pytest.mark.asyncio
-async def test_create_verify_api_key_factory(default_config) -> None:
+async def test_create_verify_api_key_factory(default_config: AuthConfig) -> None:
     """Test the factory function for creating APIKeyVerifier instances"""
     verify_key = create_verify_api_key(default_config)
     
@@ -227,9 +237,9 @@ async def test_create_verify_api_key_factory(default_config) -> None:
 # New test cases as requested
 
 @pytest.mark.asyncio
-async def test_verify_api_key_cache_zero_ttl(mock_key_manager, mock_request) -> None:
+async def test_verify_api_key_cache_zero_ttl(mock_key_manager: Mock, mock_request: Mock) -> None:
     """Test cache behavior with TTL=0"""
-    config = {
+    config: AuthConfig = {
         "enabled": True,
         "key_location": "header",
         "key_name": "x-api-key",
@@ -246,9 +256,9 @@ async def test_verify_api_key_cache_zero_ttl(mock_key_manager, mock_request) -> 
 
 
 @pytest.mark.asyncio
-async def test_verify_api_key_cache_disabled(mock_key_manager, mock_request) -> None:
+async def test_verify_api_key_cache_disabled(mock_key_manager: Mock, mock_request: Mock) -> None:
     """Test cache behavior when cache is disabled (negative TTL)"""
-    config = {
+    config: AuthConfig = {
         "enabled": True,
         "key_location": "header",
         "key_name": "x-api-key",
@@ -265,7 +275,7 @@ async def test_verify_api_key_cache_disabled(mock_key_manager, mock_request) -> 
 
 
 @pytest.mark.asyncio
-async def test_verify_api_key_complex_permissions(mock_key_manager, default_config) -> None:
+async def test_verify_api_key_complex_permissions(mock_key_manager: Mock, default_config: AuthConfig) -> None:
     """Test complex permission scenarios with multiple resources and nested permissions"""
     mock_key_manager.has_permission.side_effect = lambda key, resource: resource in ["read", "write", "admin"]
     verify_key = APIKeyVerifier(default_config)
@@ -285,7 +295,9 @@ async def test_verify_api_key_complex_permissions(mock_key_manager, default_conf
 
 
 @pytest.mark.asyncio
-async def test_verify_api_key_security_logging(mock_key_manager, default_config, mock_request) -> None:
+async def test_verify_api_key_security_logging(
+    mock_key_manager: Mock, default_config: AuthConfig, mock_request: Mock,
+) -> None:
     """Test security event logging"""
     verify_key = APIKeyVerifier(default_config)
     verify_key.key_manager = mock_key_manager
@@ -339,7 +351,7 @@ async def test_verify_api_key_performance_many_requests(mock_key_manager, defaul
 # Integration test between APIKeyVerifier and ResourcePermissionChecker
 @pytest.mark.asyncio
 async def test_integration_verify_api_key_and_resource_permission_checker(
-    mock_key_manager, default_config, mock_request,
+    mock_key_manager: Mock, default_config: AuthConfig, mock_request: Mock,
 ) -> None:
     """Test integration between APIKeyVerifier and ResourcePermissionChecker"""
     # Setup APIKeyVerifier
@@ -366,7 +378,7 @@ def test_verify_api_key_invalid_config_missing_required_fields() -> None:
     }
     
     # Should not raise exception even with missing fields
-    verify_key = APIKeyVerifier(invalid_config)
+    verify_key = APIKeyVerifier(cast(AuthConfig, invalid_config))
     
     # Should use default values
     assert verify_key.enabled is True  # Default value
@@ -385,7 +397,7 @@ def test_verify_api_key_invalid_config_wrong_types() -> None:
     }
     
     # Should not raise exception with wrong types
-    verify_key = APIKeyVerifier(invalid_config)
+    verify_key = APIKeyVerifier(cast(AuthConfig, invalid_config))
     
     # Values should be assigned as-is (no type conversion)
     assert verify_key.enabled == "not_a_boolean"
@@ -394,7 +406,7 @@ def test_verify_api_key_invalid_config_wrong_types() -> None:
     assert verify_key.cache_ttl == "not_a_number"
 
 
-def test_verify_api_key_unsupported_key_location(default_config) -> None:
+def test_verify_api_key_unsupported_key_location(default_config: AuthConfig) -> None:
     """Test APIKeyVerifier with unsupported key location falls back to header"""
     unsupported_config = default_config.copy()
     unsupported_config["key_location"] = "cookie"  # Unsupported location

@@ -7,7 +7,7 @@ including authority management, block validation, and event validation.
 
 import hashlib
 import time
-from typing import Any
+from collections.abc import Iterator
 
 from hierachain.consensus import ProofOfAuthority
 from hierachain.core import Block
@@ -69,7 +69,7 @@ def test_poa_block_validation() -> None:
         "timestamp": genesis_time + 15
     }]
 
-    block = Block(
+    block: Block = Block(
         index=1,
         events=events,
         previous_hash=previous_block.hash,
@@ -84,7 +84,7 @@ def test_poa_block_validation() -> None:
 
     # Test block with invalid timing
     fast_block_timestamp = block.timestamp + (poa.config["block_interval"] / 4)
-    fast_block = Block(
+    fast_block: Block = Block(
         index=2,
         events=events,
         previous_hash=block.hash,
@@ -164,7 +164,7 @@ def test_network_unstable_conditions() -> None:
     }]
 
     # Create a normal block
-    block1 = Block(
+    block1: Block = Block(
         index=1,
         events=events,
         previous_hash=genesis_block.hash,
@@ -174,7 +174,7 @@ def test_network_unstable_conditions() -> None:
     assert poa.validate_block(block1, genesis_block) is True
 
     # Create a block with minimal delay (edge case)
-    block2 = Block(
+    block2: Block = Block(
         index=2,
         events=events,
         previous_hash=block1.hash,
@@ -184,7 +184,7 @@ def test_network_unstable_conditions() -> None:
     assert poa.validate_block(block2, block1) is True
 
     # Create a block with too short delay (should fail)
-    block3 = Block(
+    block3: Block = Block(
         index=3,
         events=events,
         previous_hash=block2.hash,
@@ -211,7 +211,7 @@ def test_spoofed_authority_attack() -> None:
         "timestamp": time.time()
     }]
 
-    block = Block(
+    block: Block = Block(
         index=1,
         events=events,
         previous_hash="0" * 64
@@ -221,11 +221,12 @@ def test_spoofed_authority_attack() -> None:
     block = poa.finalize_block(block, unauthorized_authority)
 
     # Check that the block doesn't have valid authority signature
-    has_valid_signature = False
+    has_valid_signature: bool = False
     for event in block.to_event_list():
+        details = event.get("details")
         if (event.get("event") == "consensus_finalization" and
-                "details" in event and
-                poa.is_authority(event["details"].get("authority_id", ""))):
+                isinstance(details, dict) and
+                poa.is_authority(details.get("authority_id", ""))):
             has_valid_signature = True
             break
 
@@ -266,7 +267,7 @@ def test_spoofed_authority_attack() -> None:
 
 def test_performance_with_many_authorities(benchmark) -> None:
     """Test performance with a large number of authorities"""
-    def execute():
+    def execute() -> ProofOfAuthority:
         poa = ProofOfAuthority(name="PerformancePoA")
 
         # Add a large number of authorities
@@ -278,11 +279,11 @@ def test_performance_with_many_authorities(benchmark) -> None:
         assert poa.get_authority_stats()["total_authorities"] == num_authorities
 
         # Test round-robin authority selection performance
-        start_time = time.time()
+        start_time: float = time.time()
         for i in range(1000):
             authority = poa.get_next_authority(i)
             assert authority is not None
-        end_time = time.time()
+        end_time: float = time.time()
 
         # Should complete within reasonable time (less than 1 second for 1000 selections)
         assert (end_time - start_time) < 1.0
@@ -301,7 +302,7 @@ def test_performance_with_many_authorities(benchmark) -> None:
     benchmark(execute)
 
 
-def _create_realistic_poa():
+def _create_realistic_poa() -> tuple[ProofOfAuthority, dict[str, dict[str, str]]]:
     poa = ProofOfAuthority(name="RealisticPoA")
     poa.config["block_interval"] = 5.0
     authorities = {
@@ -315,7 +316,7 @@ def _create_realistic_poa():
     return poa, authorities
 
 
-def _create_genesis_block():
+def _create_genesis_block() -> Block:
     timestamp = time.time()
     return Block(
         index=0,
@@ -333,7 +334,7 @@ def _create_genesis_block():
 
 def _generate_realistic_blocks(poa: ProofOfAuthority, genesis_block: Block, num_blocks: int, interval: float):
     blocks = [genesis_block]
-    current_timestamp = genesis_block.timestamp
+    current_timestamp: float = genesis_block.timestamp
     event_types = [
         "order_created",
         "payment_processed",
@@ -356,7 +357,7 @@ def _generate_realistic_blocks(poa: ProofOfAuthority, genesis_block: Block, num_
                 },
             }
         ]
-        block = Block(
+        block: Block = Block(
             index=i + 1,
             events=events,
             previous_hash=blocks[-1].hash,
@@ -378,15 +379,15 @@ def _validate_realistic_chain(poa: ProofOfAuthority, blocks: list[Block]) -> Non
         assert poa.validate_block(block, previous_block) is True
 
 
-def _get_consensus_authority_id(event: dict[str, Any]) -> str | None:
+def _get_consensus_authority_id(event: dict[str, object]) -> str | None:
     if event.get("event") != "consensus_finalization":
         return None
-    details = event.get("details") or {}
-    authority_id = details.get("authority_id")
-    return authority_id or None
+    details = event.get("details")
+    authority_id = details.get("authority_id") if isinstance(details, dict) else None
+    return authority_id if isinstance(authority_id, str) and authority_id else None
 
 
-def _iter_consensus_authority_ids(blocks: list[Block]):
+def _iter_consensus_authority_ids(blocks: list[Block]) -> Iterator[str]:
     for block in blocks[1:]:
         for event in block.to_event_list():
             authority_id = _get_consensus_authority_id(event)
@@ -433,7 +434,7 @@ def test_security_and_fault_tolerance() -> None:
     }]
 
     # Create and finalize a legitimate block
-    block = Block(
+    block: Block = Block(
         index=1,
         events=events,
         previous_hash="0" * 64
@@ -471,7 +472,7 @@ def test_security_and_fault_tolerance() -> None:
     # Test with corrupted event data
     corrupted_events = events.copy()
     corrupted_events[0]["event"] = "transaction"  # Forbidden term
-    corrupted_block = Block(
+    corrupted_block: Block = Block(
         index=1,
         events=corrupted_events,
         previous_hash=genesis_block.hash
@@ -488,7 +489,7 @@ def test_security_and_fault_tolerance() -> None:
         "timestamp": time.time()
     }]
 
-    recovery_block = Block(
+    recovery_block: Block = Block(
         index=1,
         events=recovery_events,
         previous_hash=genesis_block.hash,
@@ -502,7 +503,7 @@ def test_security_and_fault_tolerance() -> None:
 
 def test_performance_with_large_data(benchmark) -> None:
     """Test performance with large amounts of data in blocks"""
-    def execute():
+    def execute() -> tuple[ProofOfAuthority, Block, float, float, float]:
         poa = ProofOfAuthority(name="LargeDataPoA")
         authority_id = "large_data_auth"
         poa.add_authority(authority_id)
@@ -528,8 +529,8 @@ def test_performance_with_large_data(benchmark) -> None:
             large_events.append(event)
 
         # Measure block creation time
-        start_time = time.time()
-        block = Block(
+        start_time: float = time.time()
+        block: Block = Block(
             index=1,
             events=large_events,
             previous_hash="0" * 64

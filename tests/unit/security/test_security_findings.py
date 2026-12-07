@@ -10,9 +10,11 @@ import pytest
 from cryptography.hazmat.primitives import serialization
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 
+from hierachain.config.settings import BruteForceConfig
 from hierachain.core.block import Block
 from hierachain.security.brute_force_protector import BruteForceProtector
 from hierachain.security.key_manager import KeyManager
+from hierachain.security.key_store import HashedKeyStorage
 from hierachain.security.verify.block_verifier import BlockVerifier, VerificationStatus
 
 
@@ -52,11 +54,13 @@ def test_verify_chain_rejects_signed_suffix_without_genesis() -> None:
 
     assert result.status is VerificationStatus.INVALID
     assert result.details is not None
-    assert result.details["invalid_blocks"][0]["errors"] == "Chain does not begin with the genesis block"
+    invalid_blocks = result.details["invalid_blocks"]
+    assert isinstance(invalid_blocks, list) and isinstance(invalid_blocks[0], dict)
+    assert invalid_blocks[0]["errors"] == "Chain does not begin with the genesis block"
 
 
 def test_file_lockout_is_visible_to_an_existing_protector(tmp_path: Path) -> None:
-    config = {
+    config: BruteForceConfig = {
         "max_failures": 2,
         "lockout_duration": 60,
         "tracking_window": 300,
@@ -73,7 +77,7 @@ def test_file_lockout_is_visible_to_an_existing_protector(tmp_path: Path) -> Non
 
 
 def test_sqlite_failure_window_and_lockout_are_shared_across_instances(tmp_path: Path) -> None:
-    config = {
+    config: BruteForceConfig = {
         "max_failures": 3,
         "lockout_duration": 60,
         "tracking_window": 300,
@@ -94,7 +98,7 @@ def test_sqlite_failure_window_and_lockout_are_shared_across_instances(tmp_path:
 
 
 def test_sqlite_failure_threshold_remains_atomic_across_worker_instances(tmp_path: Path) -> None:
-    config = {
+    config: BruteForceConfig = {
         "max_failures": 5,
         "lockout_duration": 60,
         "tracking_window": 300,
@@ -114,7 +118,7 @@ def test_sqlite_failure_threshold_remains_atomic_across_worker_instances(tmp_pat
 
 
 def test_sqlite_attempt_window_is_shared_across_processes(tmp_path: Path) -> None:
-    config = {
+    config: BruteForceConfig = {
         "max_failures": 3,
         "lockout_duration": 60,
         "tracking_window": 300,
@@ -146,7 +150,9 @@ def test_sqlite_attempt_window_is_shared_across_processes(tmp_path: Path) -> Non
 def test_key_manager_fails_closed_for_malformed_loaded_permission_shapes(permissions: object) -> None:
     key_manager = KeyManager()
     api_key = "loaded-key-with-invalid-permissions"
-    key_manager.storage[api_key] = {"user_id": "user-1", "permissions": permissions}
+    storage = key_manager.storage
+    assert isinstance(storage, HashedKeyStorage)
+    storage[api_key] = {"user_id": "user-1", "permissions": permissions}
 
     assert all(
         not key_manager.has_permission(api_key, resource)

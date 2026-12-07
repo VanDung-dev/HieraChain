@@ -3,8 +3,10 @@
 import asyncio
 import threading
 from types import SimpleNamespace
+from typing import cast
 
 from hierachain.consensus.ordering.block_manager import OrderingBlockManager
+from hierachain.consensus.ordering.lifecycle import OrderingLifecycleHost
 from hierachain.consensus.ordering.service import OrderingService
 from hierachain.consensus.ordering.types import OrderingStatus
 
@@ -40,7 +42,7 @@ def test_block_commit_runs_on_worker_thread() -> None:
         commit_queue=None,
         config={},
     )
-    manager = OrderingBlockManager(service)
+    manager = OrderingBlockManager(cast(OrderingLifecycleHost, service))
     main_thread = threading.get_ident()
     committed_on: list[int] = []
 

@@ -186,7 +186,7 @@ def test_block_with_zero_events() -> None:
 
 def test_block_performance_with_large_number_of_events(benchmark) -> None:
     """Test block performance with large number of events"""
-    def execute():
+    def execute() -> Block:
         # Create a large number of events
         large_event_set = []
         for i in range(1000):  # 1000 events

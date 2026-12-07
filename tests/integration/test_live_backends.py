@@ -7,11 +7,12 @@ import secrets
 import subprocess
 import sys
 import time
+from collections.abc import Iterator, Mapping
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from threading import Barrier, Event
 from types import SimpleNamespace
-from typing import Any
+from typing import cast
 from urllib.parse import urlsplit, urlunsplit
 
 import psycopg
@@ -29,13 +30,14 @@ from hierachain.adapters.database.auth_state import (
 )
 from hierachain.adapters.database.postgres_adapter import PostgresAdapter
 from hierachain.adapters.database.redis_ledger import RedisLedgerAdapter
+from hierachain.adapters.database.sql_types import SQLConnection
 from hierachain.api import server
 from hierachain.api.middleware import add_rate_limit
-from hierachain.config.settings import Settings
+from hierachain.config.settings import BruteForceConfig, Settings
 from hierachain.config.settings import settings as runtime_settings
 from hierachain.consensus.ordering.service import OrderingService
 from hierachain.consensus.ordering.types import JOURNAL_ADMITTED_AT, OrderingStatus
-from hierachain.core.block import Block
+from hierachain.core.block import Block, BlockSnapshot
 from hierachain.hierarchical.hierarchy_manager.base import HierarchyManager
 from hierachain.hierarchical.main_chain.base import MainChain
 from hierachain.hierarchical.sub_chain.base import SubChain
@@ -43,6 +45,7 @@ from hierachain.security.brute_force_protector import BruteForceProtector
 from hierachain.security.identity_loader import load_node_identity
 from hierachain.security.key_manager import KeyManager
 from hierachain.security.verify.block_verifier import sign_block
+from tests.test_infra import require_event_status
 
 pytestmark = pytest.mark.integration
 
@@ -57,7 +60,7 @@ def redis_url() -> str:
 
 
 @pytest.fixture
-def postgres_url(monkeypatch: pytest.MonkeyPatch) -> str:
+def postgres_url(monkeypatch: pytest.MonkeyPatch) -> Iterator[str]:
     base_url = os.getenv("HRC_P2_TEST_POSTGRES_URL")
     if not base_url:
         pytest.skip("Set HRC_P2_TEST_POSTGRES_URL for the isolated PostgreSQL backend")
@@ -84,7 +87,7 @@ def test_revocation_and_lockout_survive_new_processes(redis_url: str, tmp_path: 
         (SQLiteRevocationStore, str(tmp_path / "revoked.db")),
         (RedisRevocationStore, redis_url),
     ):
-        first = store_type(location)
+        first: BruteForceProtector | RedisRevocationStore | SQLiteRevocationStore = store_type(location)
         second = store_type(location)
         first.revoke(key)
         assert second.is_revoked(key)
@@ -98,7 +101,7 @@ def test_revocation_and_lockout_survive_new_processes(redis_url: str, tmp_path: 
         )
 
     for backend, location in (("sqlite", str(tmp_path / "lockouts.db")), ("redis", redis_url)):
-        config = {"storage_backend": backend, "storage_path": location,
+        config: BruteForceConfig = {"storage_backend": backend, "storage_path": location,
                   "redis_url": redis_url, "max_failures": 1, "lockout_duration": 7}
         first = BruteForceProtector(config)
         assert first.record_failure(ip)
@@ -166,15 +169,17 @@ def test_postgres_ordering_replays_pending_events_once_before_active(
                 "ordering-replay", "org",
             )
             asyncio.run(initial.processor.process_single_event(initial.pending_events[rejected_id]))
-            assert initial.get_event_status(rejected_id)["status"] == "rejected"
+            assert require_event_status(initial, rejected_id)["status"] == "rejected"
         finally:
             initial.shutdown()
 
-    expected_blocks = None
+    expected_blocks: list[tuple[int, str, str]] | None = None
     lookups: list[str] = []
     get_event_by_id = PostgresAdapter.get_event_by_id
 
-    def record_lookup(adapter: PostgresAdapter, event_id: str, *, chain_name: str | None = None) -> dict | None:
+    def record_lookup(
+        adapter: PostgresAdapter, event_id: str, *, chain_name: str | None = None
+    ) -> dict[str, object] | None:
         lookups.append(event_id)
         return get_event_by_id(adapter, event_id, chain_name=chain_name)
 
@@ -183,7 +188,7 @@ def test_postgres_ordering_replays_pending_events_once_before_active(
         restarted = OrderingService(dict(config))
         try:
             assert restarted.wait_for_active(timeout=5.0)
-            assert restarted.get_event_status(rejected_id)["status"] == "rejected"
+            assert require_event_status(restarted, rejected_id)["status"] == "rejected"
             blocks = restarted.storage_handler.get_blocks_from_db(0)
             assert len(blocks) == 1
             events = blocks[0].to_event_list()
@@ -210,23 +215,24 @@ def test_postgres_scopes_event_identity_and_recovers_legacy_storage_rejection(
 ) -> None:
     monkeypatch.chdir(tmp_path)
     base = {"db_url": postgres_url, "block_size": 1, "batch_timeout": 0.1}
-    configs = [{**base, "storage_dir": name, "chain_name": name} for name in ("east", "west")]
+    chain_names = ("east", "west")
+    configs: list[dict[str, object]] = [{**base, "storage_dir": name, "chain_name": name} for name in chain_names]
     records = [
         {"event_id": "shared", "entity_id": str(config["chain_name"]), "event": "created", "timestamp": time.time()}
         for config in configs
     ]
     invalid = {**records[0], "event_id": "unrepresentable", "event": "x" * 101}
 
-    for config, record in zip(configs, records, strict=True):
-        service = OrderingService(config.copy())
+    for chain_name, config, record in zip(chain_names, configs, records, strict=True):
+        service: OrderingService = OrderingService(config.copy())
         try:
             assert service.wait_for_active()
-            assert service.receive_event_result(record, config["chain_name"], "org").newly_journaled
-            stored = service.get_next_block(timeout=5)
-            assert stored is not None and stored.to_event_list() == [record]
-            assert service.get_event_status("shared")["status"] == "ordered"
-            assert not service.receive_event_result(record, config["chain_name"], "org").newly_journaled
-            if config["chain_name"] == "east":
+            assert service.receive_event_result(record, chain_name, "org").newly_journaled
+            committed = service.get_next_block(timeout=5)
+            assert committed is not None and committed.to_event_list() == [record]
+            assert require_event_status(service, "shared")["status"] == "ordered"
+            assert not service.receive_event_result(record, chain_name, "org").newly_journaled
+            if chain_name == "east":
                 with pytest.raises(ValueError, match="event_type"):
                     service.receive_event_result(invalid, "east", "org")
                 assert not any(row.get("event_id") == invalid["event_id"] for row in service.journal.replay())
@@ -239,21 +245,26 @@ def test_postgres_scopes_event_identity_and_recovers_legacy_storage_rejection(
         finally:
             service.shutdown()
 
-    for config in configs:
+    for chain_name, config in zip(chain_names, configs, strict=True):
         service = OrderingService(config.copy())
         try:
             assert service.wait_for_active()
-            assert service.get_event_status("shared")["status"] == "ordered"
-            chain_name = config["chain_name"]
-            assert isinstance(chain_name, str)
+            assert require_event_status(service, "shared")["status"] == "ordered"
             stored = service.storage_handler.storage.get_event_by_id("shared", chain_name=chain_name)
-            assert stored is not None and stored["data"]["entity_id"] == chain_name
+            assert stored is not None
+            data = stored["data"]
+            assert isinstance(data, dict) and data["entity_id"] == chain_name
             if chain_name == "east":
                 rejected = service.get_event_status("unrepresentable", require_durable_rejection=True)
                 assert rejected is not None and rejected["status"] == "rejected"
-                assert service.get_event_status("legacy-valid")["status"] == "ordered"
+                assert require_event_status(service, "legacy-valid")["status"] == "ordered"
         finally:
             service.shutdown()
+
+
+class _SignedBlockData(BlockSnapshot):
+    chain_name: str
+    metadata: dict[str, object]
 
 
 def test_postgres_conflicting_writers_cannot_replace_a_block(postgres_url: str) -> None:
@@ -263,7 +274,7 @@ def test_postgres_conflicting_writers_cannot_replace_a_block(postgres_url: str) 
     first = PostgresAdapter(postgres_url)
     second = PostgresAdapter(postgres_url)
 
-    def data(index: int, previous_hash: str, label: str) -> dict:
+    def data(index: int, previous_hash: str, label: str) -> _SignedBlockData:
         block = Block(index, [{"entity_id": label, "event": "created", "timestamp": 1.0}], previous_hash=previous_hash)
         sign_block(block, identity.node_id, identity.signing_keypair)
         return {**block.to_dict(), "chain_name": chain, "metadata": {
@@ -276,7 +287,7 @@ def test_postgres_conflicting_writers_cannot_replace_a_block(postgres_url: str) 
         choices = [data(1, genesis["hash"], "a"), data(1, genesis["hash"], "b")]
         ready = Barrier(2)
 
-        def save(adapter: PostgresAdapter, block: dict) -> bool:
+        def save(adapter: PostgresAdapter, block: Mapping[str, object]) -> bool:
             ready.wait(timeout=5)
             return adapter.save_block(block)
 
@@ -310,9 +321,9 @@ def test_postgres_watchdog_recovers_block_after_commit_confirmation_is_lost(
         adapter = service.storage_handler.storage
         assert isinstance(adapter, PostgresAdapter)
         execute_save = adapter._execute_save_block
-        attempts: list[dict[str, Any]] = []
+        attempts: list[dict[str, object]] = []
 
-        def save_without_first_confirmation(conn: psycopg.Connection, block: dict[str, Any]) -> bool:
+        def save_without_first_confirmation(conn: SQLConnection, block: dict[str, object]) -> bool:
             attempts.append(block)
             if len(attempts) > 1:
                 return execute_save(conn, block)
@@ -321,7 +332,8 @@ def test_postgres_watchdog_recovers_block_after_commit_confirmation_is_lost(
                 conn.commit()
                 raise psycopg.OperationalError("Simulated loss of commit confirmation")
 
-            return execute_save(SimpleNamespace(cursor=conn.cursor, commit=commit), block)
+            wrapped = SimpleNamespace(cursor=conn.cursor, commit=commit, rollback=conn.rollback)
+            return execute_save(cast(SQLConnection, wrapped), block)
 
         monkeypatch.setattr(adapter, "_execute_save_block", save_without_first_confirmation)
         event = {"entity_id": "first", "event": "created", "timestamp": time.time()}
@@ -436,7 +448,7 @@ def test_postgres_subchain_anchors_when_idle(
                 acknowledged.set()
         return added
 
-    def observe_submission(chain: SubChain, main_chain: Any) -> bool:
+    def observe_submission(chain: SubChain, main_chain: object) -> bool:
         succeeded = submit_proof(chain, main_chain)
         if succeeded:
             anchored.set()
@@ -463,7 +475,8 @@ def test_postgres_subchain_anchors_when_idle(
         assert acknowledged.wait(8)
         report = manager.validate_cross_chain_consistency()["proof_consistency"][chain.name]
         assert report["consistent"] and not report["tip_anchored"]
-        assert manager.cross_level_sync.verify_cross_level_state(chain.name, "mainchain")
+        sync = manager.cross_level_sync
+        assert sync is not None and sync.verify_cross_level_state(chain.name, "mainchain")
     finally:
         manager.close()
 
@@ -486,7 +499,7 @@ def test_redis_deduplicates_generated_ids_without_scanning_for_new_events(
 
     def observe_lookup(
         adapter: RedisLedgerAdapter, event_id: str, *, chain_name: str | None = None,
-    ) -> dict[str, Any] | None:
+    ) -> dict[str, object] | None:
         lookups.append(event_id)
         return lookup(adapter, event_id, chain_name=chain_name)
 
@@ -514,10 +527,14 @@ def test_redis_deduplicates_generated_ids_without_scanning_for_new_events(
 
 def test_redis_rate_limiter_enforces_quota_and_fails_closed(redis_url: str) -> None:
     parsed = redis.from_url(redis_url).connection_pool.connection_kwargs
-    settings = SimpleNamespace(RATE_LIMIT_ENABLED=True, RATE_LIMIT_BACKEND="redis",
-                               RATE_LIMIT_REQUESTS_PER_MINUTE=2, REDIS_HOST=parsed["host"],
-                               REDIS_PORT=parsed["port"], REDIS_DB=parsed["db"],
-                               TRUSTED_PROXIES="testclient")
+    settings = Settings()
+    settings.RATE_LIMIT_ENABLED = True
+    settings.RATE_LIMIT_BACKEND = "redis"
+    settings.RATE_LIMIT_REQUESTS_PER_MINUTE = 2
+    settings.REDIS_HOST = parsed["host"]
+    settings.REDIS_PORT = parsed["port"]
+    settings.REDIS_DB = parsed["db"]
+    settings.TRUSTED_PROXIES = "testclient"
     app = FastAPI()
     add_rate_limit(app, settings, set())
 
@@ -592,7 +609,7 @@ def test_authenticated_http_event_and_cross_worker_revocation(
 
     from hierachain.api.ledger.depds import close_hierarchy_manager, get_hierarchy_manager
 
-    chain = None
+    chain: SubChain | None = None
     close_hierarchy_manager()
     try:
         try:

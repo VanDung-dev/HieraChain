@@ -5,15 +5,17 @@ The tests validate the core functionality of the HieraChain architecture
 where the main chain stores proofs from registered sub-chains.
 """
 
+from collections.abc import Iterator
 from pathlib import Path
-from typing import Any
 from unittest.mock import Mock
 
 import pytest
 
+from hierachain.adapters.database.sql_types import StoredBlock
 from hierachain.adapters.database.sqlite_adapter import SQLiteAdapter
 from hierachain.cluster.cross_level_sync import _persist_proof_anchor
 from hierachain.config.settings import settings
+from hierachain.consensus.proof_of_authority import ProofOfAuthority
 from hierachain.hierarchical import MainChain
 from hierachain.hierarchical.hierarchy_manager.base import HierarchyManager
 from hierachain.security import get_zk_prover, reset_zk_prover
@@ -21,7 +23,7 @@ from hierachain.security.verify import get_zk_verifier, reset_zk_verifier
 
 
 @pytest.fixture(autouse=True)
-def _restore_zk_settings():
+def _restore_zk_settings() -> Iterator[None]:
     original_enable = getattr(settings, "ENABLE_ZK_PROOFS", False)
     original_mode = getattr(settings, "ZK_MODE", "mock")
     yield
@@ -55,6 +57,7 @@ def test_sub_chain_registration() -> None:
     
     assert result is True
     assert "ProductionChain" in main_chain.registered_sub_chains
+    assert isinstance(main_chain.consensus, ProofOfAuthority)
     assert "ProductionChain" in main_chain.consensus.authorities
     assert main_chain.sub_chain_metadata["ProductionChain"] == metadata
     
@@ -96,8 +99,10 @@ def test_proof_adding() -> None:
     # Check that the proof event was added
     proof_events = main_chain.get_events_by_type("proof_submission")
     assert len(proof_events) == 1, f"Expected 1 proof event, found {len(proof_events)}"
-    assert proof_events[0]["details"]["sub_chain_name"] == "TestSubChain"
-    assert proof_events[0]["details"]["proof_hash"] == proof_hash
+    details = proof_events[0]["details"]
+    assert isinstance(details, dict)
+    assert details["sub_chain_name"] == "TestSubChain"
+    assert details["proof_hash"] == proof_hash
 
 
 def test_invalid_proof_adding() -> None:
@@ -129,7 +134,7 @@ def test_proof_verification(tmp_path: Path) -> None:
     assert storage.store_chain(main_chain)
     main_chain.proof_storage = storage
     
-    result = main_chain.add_proof("VerificationSubChain", proof_hash, metadata)
+    result: bool = main_chain.add_proof("VerificationSubChain", proof_hash, metadata)
     assert result is True, "Failed to add proof"
     
     assert not main_chain.verify_proof(proof_hash, "VerificationSubChain")
@@ -189,7 +194,7 @@ def test_proof_persistence_reads_only_verified_tip_and_new_suffix(
         reads: list[int] = []
         original_read = storage.get_block_by_index
 
-        def record_read(index: int, chain_name: str | None = None) -> dict | None:
+        def record_read(index: int, chain_name: str | None = None) -> StoredBlock | None:
             reads.append(index)
             return original_read(index, chain_name)
 
@@ -217,9 +222,9 @@ def test_maintenance_finalizes_only_after_confirming_storage(
         chain.proof_storage = storage
         assert storage.store_chain(chain)
         save = storage.save_block
-        attempted_block: list[dict[str, Any]] = []
+        attempted_block: list[dict[str, object]] = []
 
-        def fail_first_confirmation(data: dict[str, Any]) -> bool:
+        def fail_first_confirmation(data: dict[str, object]) -> bool:
             if data["index"] == 0 or attempted_block:
                 return save(data)
             attempted_block.append(data)
@@ -283,7 +288,7 @@ def test_main_chain_stats(tmp_path: Path) -> None:
 def test_main_chain_creation_with_invalid_name() -> None:
     """Test MainChain creation with invalid name"""
     # Test with empty string
-    main_chain = MainChain(name="")
+    main_chain: MainChain = MainChain(name="")
     assert main_chain.name == ""
     
     # Test with special characters
@@ -296,7 +301,7 @@ def test_register_sub_chain_with_invalid_inputs() -> None:
     main_chain = MainChain(name="InvalidInputTestMainChain")
     
     # Test with empty sub-chain name
-    result = main_chain.register_sub_chain("", {"domain": "testing"})
+    result: bool = main_chain.register_sub_chain("", {"domain": "testing"})
     assert result is True  # Empty string is still a valid name
     
     # Test with None metadata
@@ -313,7 +318,7 @@ def test_add_proof_with_invalid_inputs() -> None:
     main_chain.register_sub_chain("TestSubChain", {"domain": "testing"})
     
     # Test with empty proof hash
-    result = main_chain.add_proof("TestSubChain", "", {"count": 1})
+    result: bool = main_chain.add_proof("TestSubChain", "", {"count": 1})
     assert result is False  # Empty string should be rejected
     
     # Test with None metadata
@@ -330,7 +335,7 @@ def test_verify_proof_with_invalid_inputs() -> None:
     main_chain = MainChain(name="InvalidVerifyTestMainChain")
     
     # Test with empty proof hash
-    result = main_chain.verify_proof("", "NonExistentChain")
+    result: bool = main_chain.verify_proof("", "NonExistentChain")
     assert result is False
     
     # Test with empty sub-chain name
@@ -341,7 +346,7 @@ def test_verify_proof_with_invalid_inputs() -> None:
 # Performance benchmark test
 def test_main_chain_performance(benchmark) -> None:
     """Benchmark MainChain performance with multiple operations"""
-    def run_performance_test():
+    def run_performance_test() -> MainChain:
         main_chain = MainChain(name="PerformanceTestMainChain")
         main_chain.consensus.config["block_interval"] = 0
         

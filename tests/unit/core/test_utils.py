@@ -8,7 +8,7 @@ including hash generation, entity ID generation, and proof hash generation.
 import random
 import string
 import time
-from typing import Any
+from typing import cast
 
 from hypothesis import given
 from hypothesis import strategies as st
@@ -103,7 +103,7 @@ def test_validate_proof_metadata() -> None:
 def test_generate_hash_edge_cases() -> None:
     """Test hash generation with edge cases"""
     # Test with None input - should handle gracefully
-    none_input: Any = None
+    none_input = cast(str, None)
     try:
         hash_none = generate_hash(none_input)
         # If it doesn't raise exception, it should produce consistent result
@@ -129,7 +129,7 @@ def test_generate_hash_edge_cases() -> None:
 
 def test_generate_hash_performance(benchmark) -> None:
     """Test hash generation performance with large input"""
-    def execute():
+    def execute() -> tuple[str, float]:
         # Create large data structure
         large_dict = {f"key_{i}": f"value_{i}" for i in range(10000)}  # 10k entries
 
@@ -169,7 +169,7 @@ def test_generate_proof_hash_edge_cases() -> None:
     assert len(empty_metadata_proof)== 64
 
     # Edge case: None metadata (if supported)
-    none_metadata: Any = None
+    none_metadata = cast(dict[str, object], None)
     try:
         none_metadata_proof = generate_proof_hash(block_hash, none_metadata)
         assert isinstance(none_metadata_proof, str)
@@ -191,7 +191,7 @@ def test_validate_proof_metadata_edge_cases() -> None:
     assert validate_proof_metadata({}) is True
 
     # Edge case: None metadata
-    none_metadata: Any = None
+    none_metadata = None
     try:
         result = validate_proof_metadata(none_metadata)
         # If it doesn't raise exception, should return boolean
@@ -223,7 +223,7 @@ def test_validate_proof_metadata_edge_cases() -> None:
 
 # Property-based testing with Hypothesis
 @given(st.text())
-def test_generate_hash_property(text):
+def test_generate_hash_property(text: str) -> None:
     """Property-based test: same input should always produce same hash"""
     hash1 = generate_hash(text)
     hash2 = generate_hash(text)
@@ -233,7 +233,7 @@ def test_generate_hash_property(text):
 
 
 @given(st.dictionaries(st.text(), st.text()))
-def test_generate_hash_dict_property(dictionary):
+def test_generate_hash_dict_property(dictionary: dict[str, str]) -> None:
     """Property-based test for dictionary hashing consistency"""
     hash1 = generate_hash(dictionary)
     hash2 = generate_hash(dictionary)
@@ -243,7 +243,7 @@ def test_generate_hash_dict_property(dictionary):
 
 
 @given(st.text())
-def test_entity_id_uniqueness_property(prefix):
+def test_entity_id_uniqueness_property(prefix: str) -> None:
     """Property-based test: entity IDs should be unique"""
     # Limit prefix length to prevent overly long IDs
     if len(prefix) > 50:
@@ -262,9 +262,9 @@ def test_entity_id_uniqueness_property(prefix):
 # Performance/load testing
 def test_utils_performance_under_load(benchmark) -> None:
     """Test utility functions performance under load"""
-    def execute():
+    def execute() -> tuple[float, float, float]:
         # Test generate_hash with many iterations
-        start_time = time.time()
+        start_time: float = time.time()
         for i in range(10000):
             data = {"key": f"value_{i}", "index": i, "timestamp": time.time()}
             hash_result = generate_hash(data)

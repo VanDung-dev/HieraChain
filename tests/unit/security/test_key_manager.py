@@ -12,6 +12,7 @@ from pathlib import Path
 from unittest.mock import Mock
 
 import pytest
+from pytest_benchmark.fixture import BenchmarkFixture
 
 from hierachain.adapters.database.auth_state import SQLiteRevocationStore, _key_digest
 from hierachain.security import KeyManager, initialize_default_keys
@@ -21,7 +22,7 @@ from hierachain.security.key_manager import HashedKeyStorage
 def test_key_manager_initialization() -> None:
     """Test KeyManager initialization"""
 
-    def init_key_manager():
+    def init_key_manager() -> KeyManager:
         return KeyManager()
 
     km = init_key_manager()
@@ -56,7 +57,7 @@ def test_is_valid_with_invalid_key() -> None:
     """Test is_valid method with an invalid key"""
     km = KeyManager()
 
-    def test_multiple_invalid_keys():
+    def test_multiple_invalid_keys() -> list[bool]:
         invalid_results = [
             km.is_valid(""),
             km.is_valid("short"),
@@ -114,7 +115,13 @@ def test_revocation_digest_cannot_authenticate_and_survives_restart(tmp_path: Pa
     assert not manager.is_valid(digest)
     assert not manager.has_permission(digest, "events")
 
+    worker = KeyManager(storage_backend=manager.storage, revocation_store=SQLiteRevocationStore(str(path)))
+    assert worker.has_permission(key, "events")
+
     manager.revoke_key(key)
+    assert not worker.has_permission(key, "events")
+    assert worker.has_permission(other_key, "events")
+
     restarted = KeyManager(storage_backend=manager.storage, revocation_store=SQLiteRevocationStore(str(path)))
     assert restarted.is_revoked(key)
     assert not restarted.is_valid(key)
@@ -133,7 +140,7 @@ def test_has_permission_with_valid_permission() -> None:
     km = KeyManager(storage_backend=mock_storage)
     test_key = "test_key_123456789012345"
 
-    def test_multiple_permissions():
+    def test_multiple_permissions() -> list[bool]:
         return [
             km.has_permission(test_key, 'events'),
             km.has_permission(test_key, 'chains')
@@ -151,7 +158,7 @@ def test_has_permission_with_wildcard_permission() -> None:
     km = KeyManager(storage_backend=mock_storage)
     test_key = "admin_key_123456789012345"
 
-    def test_multiple_permissions():
+    def test_multiple_permissions() -> list[bool]:
         return [
             km.has_permission(test_key, 'events'),
             km.has_permission(test_key, 'chains'),
@@ -249,10 +256,17 @@ def test_expired_key_cache_reloads_updated_storage_data() -> None:
     manager = KeyManager()
     api_key = manager.create_key("original-user", ["events"])
     manager.cache_key(api_key, ttl=1)
-    manager.storage[api_key] = {**manager.storage[api_key], "user_id": "updated-user"}
+    storage = manager.storage
+    assert isinstance(storage, HashedKeyStorage)
+    record = storage[api_key]
+    assert isinstance(record, dict)
+    storage[api_key] = {**record, "user_id": "updated-user"}
     assert manager.get_user(api_key) == "original-user"
 
-    manager.key_cache[_key_digest(api_key)]["cached_at"] -= 2
+    entry = manager.key_cache[_key_digest(api_key)]
+    cached_at = entry["cached_at"]
+    assert isinstance(cached_at, float)
+    entry["cached_at"] = cached_at - 2
 
     assert manager.get_user(api_key) == "updated-user"
 
@@ -273,8 +287,10 @@ def test_create_key() -> None:
     assert len(new_key) > 16
     
     # Check that key data is stored
-    assert new_key in km.storage
-    stored_data = km.storage[new_key]
+    storage = km.storage
+    assert isinstance(storage, HashedKeyStorage) and new_key in storage
+    stored_data = storage[new_key]
+    assert isinstance(stored_data, dict)
     assert stored_data['user_id'] == user_id
     assert stored_data['permissions'] == permissions
     assert stored_data['app_details'] == app_details
@@ -286,7 +302,9 @@ def test_revoke_key() -> None:
     test_key = "revoke_key_123456789012345"
     
     # Add key to storage
-    km.storage[test_key] = {
+    storage = km.storage
+    assert isinstance(storage, HashedKeyStorage)
+    storage[test_key] = {
         'user_id': 'test_user',
         'permissions': ['events'],
         'created_at': time.time()
@@ -299,9 +317,10 @@ def test_revoke_key() -> None:
     assert km.is_revoked(test_key) is True
     
     # Check that key is removed from cache if it was there
-    km.key_cache = {_key_digest(test_key): {'data': {}, 'cached_at': time.time(), 'ttl': 300}}
-    km.revoke_key(test_key)
-    assert _key_digest(test_key) not in km.key_cache
+    with pytest.MonkeyPatch.context() as monkeypatch:
+        monkeypatch.setattr(km, "key_cache", {_key_digest(test_key): {'data': {}, 'cached_at': time.time(), 'ttl': 300}})
+        km.revoke_key(test_key)
+        assert _key_digest(test_key) not in km.key_cache
 
 
 def test_initialize_default_keys() -> None:
@@ -332,7 +351,7 @@ def test_is_valid_with_edge_cases() -> None:
     """Test is_valid method with edge cases"""
     km = KeyManager()
 
-    def test_multiple_edge_cases():
+    def test_multiple_edge_cases() -> list[bool]:
         edge_results = [
             km.is_valid(None),
             km.is_valid(""),
@@ -346,7 +365,9 @@ def test_is_valid_with_edge_cases() -> None:
     # Test with very long key (should be valid if properly formatted)
     long_key = "hrc_" + "a" * 100
     # Add the key to storage first
-    km.storage[long_key] = {
+    storage = km.storage
+    assert isinstance(storage, HashedKeyStorage)
+    storage[long_key] = {
         'user_id': 'test_user',
         'permissions': ['events'],
         'created_at': time.time()
@@ -366,7 +387,7 @@ def test_has_permission_with_special_characters() -> None:
     km = KeyManager(storage_backend=mock_storage)
     test_key = "special_chars_key_123456789012345"
 
-    def test_multiple_permissions():
+    def test_multiple_permissions() -> list[bool]:
         return [
             km.has_permission(test_key, 'event.read'),
             km.has_permission(test_key, 'data/write'),
@@ -384,7 +405,7 @@ def test_create_key_with_various_inputs() -> None:
     """Test create_key with various inputs including edge cases"""
     km = KeyManager()
 
-    def create_multiple_keys():
+    def create_multiple_keys() -> list[str]:
         keys_list = [
             km.create_key("normal_user", ["read", "write"]),
             km.create_key("user@domain.com", ["read"]),
@@ -453,7 +474,7 @@ def test_key_validation_performance(benchmark) -> None:
     benchmark(create_keys)
 
 
-def test_permission_check_performance(benchmark) -> None:
+def test_permission_check_performance(benchmark: BenchmarkFixture) -> None:
     """Test performance of permission checking operations"""
     # Mock storage backend with get method (like Redis)
     mock_storage = Mock()
@@ -462,11 +483,13 @@ def test_permission_check_performance(benchmark) -> None:
         '"permissions": ["events", "chains", "admin_panel"], '
         '"created_at": 1000}'
     )
-    km = KeyManager(storage_backend=mock_storage)
+    revocations = Mock(spec=SQLiteRevocationStore)
+    revocations.is_revoked.return_value = False
+    km = KeyManager(storage_backend=mock_storage, revocation_store=revocations)
     test_key = "perf_test_key_123456789012345"
     
     def test_multiple_permissions() -> None:
-        start_time =time.perf_counter()
+        start_time = time.perf_counter()
 
         # Check permissions 1000 times
         for _ in range(1000):
@@ -496,7 +519,7 @@ def test_security_injection_attacks() -> None:
         "<script>alert('XSS')</script>"
     ]
 
-    def create_keys_with_injection_attempts():
+    def create_keys_with_injection_attempts() -> list[str]:
         injection_key_list = []
         for attempt in sql_injection_attempts:
             # These should be treated as regular user_ids, not cause errors
@@ -525,7 +548,7 @@ def test_security_xss_attacks() -> None:
         {"name": "Test<img src=x onerror=alert(1)>App", "version": "1.0"}
     ]
 
-    def test_xss_attempts():
+    def test_xss_attempts() -> list[tuple[str, bool]]:
         xss_results = []
         for i, attempt in enumerate(xss_attempts):
             # These should be treated as regular app details, not cause errors
@@ -556,7 +579,7 @@ def test_security_directory_traversal() -> None:
         "..\\\\..\\\\..\\\\boot.ini"
     ]
 
-    def test_traversal_attempts():
+    def test_traversal_attempts() -> list[tuple[str, bool]]:
         traversal_results = []
         for attempt in traversal_attempts:
             # These should be treated as regular user_ids, not cause filesystem access

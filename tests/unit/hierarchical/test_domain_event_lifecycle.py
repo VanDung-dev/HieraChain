@@ -3,12 +3,15 @@
 import copy
 import json
 import threading
+from collections.abc import Iterator, Mapping
 from types import SimpleNamespace
-from typing import Any
+from typing import cast
 from unittest.mock import Mock
 
 import pytest
 
+from hierachain.consensus.ordering.service import OrderingService
+from hierachain.core.block import Block
 from hierachain.domains.chains.domain_chain import DomainChain
 from hierachain.domains.chains.metrics import OperationMetricsTracker
 from hierachain.domains.chains.tx_manager import TransactionManager
@@ -37,11 +40,17 @@ def _chain() -> DomainChain:
     return chain
 
 
+def _entity_info(chain: DomainChain, entity_id: str) -> dict[str, object]:
+    info = chain.get_entity_info(entity_id)
+    assert info is not None
+    return info
+
+
 def test_registration_json_restores_unicode_and_nested_values() -> None:
     chain = _chain()
     initial = {"name": "Thiết bị 🌱", "nested": {"measurements": [0.00001, 2**80 + 1, None]}}
     assert chain.register_entity("asset-1", initial)
-    recorded = chain.add_event.call_args.args[0]
+    recorded = cast(Mock, chain.add_event).call_args.args[0]
     assert isinstance(recorded["details"]["initial_data_json"], str)
     assert loads_json(recorded["details"]["initial_data_json"]) == initial
     chain.pending_events = [recorded]
@@ -54,13 +63,13 @@ def test_registration_json_restores_unicode_and_nested_values() -> None:
 def test_registration_rejects_values_that_cannot_round_trip(invalid: int | float) -> None:
     chain = _chain()
     assert not chain.register_entity("asset-1", {"nested": {"measurements": [invalid]}})
-    chain.add_event.assert_not_called()
+    cast(Mock, chain.add_event).assert_not_called()
     assert chain.entity_registry == {}
 
 
 def test_resource_lifecycle_and_unregistered_entity_rejection() -> None:
     chain = _chain()
-    append = chain.add_event
+    append = cast(Mock, chain.add_event)
     assert not chain.allocate_resource("source", "equipment", "resource-1")
     append.assert_not_called()
 
@@ -69,19 +78,19 @@ def test_resource_lifecycle_and_unregistered_entity_rejection() -> None:
     append.reset_mock()
 
     assert chain.allocate_resource("source", "equipment", "resource-1", "reserved")
-    assert chain.get_entity_info("source")["reserved_resources"] == ["resource-1"]
+    assert _entity_info(chain, "source")["reserved_resources"] == ["resource-1"]
     assert chain.allocate_resource("source", "equipment", "resource-1", "assigned")
-    assert chain.get_entity_info("source")["reserved_resources"] == []
-    assert chain.get_entity_info("source")["allocated_resources"] == ["resource-1"]
+    assert _entity_info(chain, "source")["reserved_resources"] == []
+    assert _entity_info(chain, "source")["allocated_resources"] == ["resource-1"]
 
     assert chain.allocate_resource(
         "source", "equipment", "resource-1", "transferred",
         details={"target_entity_id": "target"},
     )
-    assert chain.get_entity_info("source")["allocated_resources"] == []
-    assert chain.get_entity_info("target")["allocated_resources"] == ["resource-1"]
+    assert _entity_info(chain, "source")["allocated_resources"] == []
+    assert _entity_info(chain, "target")["allocated_resources"] == ["resource-1"]
     assert chain.allocate_resource("target", "equipment", "resource-1", "released")
-    assert chain.get_entity_info("target")["allocated_resources"] == []
+    assert _entity_info(chain, "target")["allocated_resources"] == []
 
     recorded = append.call_count
     assert not chain.allocate_resource("target", "equipment", "resource-1", "released")
@@ -92,7 +101,7 @@ def test_transfer_requires_registered_target_and_does_not_append() -> None:
     chain = _chain()
     assert chain.register_entity("source", {})
     assert chain.allocate_resource("source", "equipment", "resource-1")
-    append = chain.add_event
+    append = cast(Mock, chain.add_event)
     append.reset_mock()
 
     missing_target = create_resource_allocation(
@@ -104,14 +113,14 @@ def test_transfer_requires_registered_target_and_does_not_append() -> None:
         details={"target_entity_id": "unknown"},
     )
     append.assert_not_called()
-    assert chain.get_entity_info("source")["allocated_resources"] == ["resource-1"]
+    assert _entity_info(chain, "source")["allocated_resources"] == ["resource-1"]
 
 
 def test_rejected_append_skips_metrics_and_projection_failure_is_accepted() -> None:
     chain = _chain()
-    accepted_events: list[dict] = []
+    accepted_events: list[dict[str, object]] = []
 
-    def accept(event: dict) -> str:
+    def accept(event: dict[str, object]) -> str:
         accepted_events.append(copy.deepcopy(event))
         chain.pending_events.append(copy.deepcopy(event))
         return "recorded"
@@ -128,14 +137,14 @@ def test_rejected_append_skips_metrics_and_projection_failure_is_accepted() -> N
     assert chain.perform_quality_check("source", "inspection", "passed")
     assert chain.operation_metrics["quality_checks_passed"] == 1
     assert not chain.domain_projection_healthy
-    append_count = chain.add_event.call_count
+    append_count = cast(Mock, chain.add_event).call_count
     assert not chain.perform_quality_check("source", "inspection", "passed")
-    assert chain.add_event.call_count == append_count
+    assert cast(Mock, chain.add_event).call_count == append_count
 
     chain.event_handlers["quality_check"] = chain._handle_quality_check
     assert chain.rebuild_domain_state()
     assert chain.domain_projection_healthy
-    assert chain.get_entity_info("source")["last_quality_check"]["result"] == "passed"
+    assert _entity_info(chain, "source")["last_quality_check"]["result"] == "passed"
 
 
 def test_rebuild_restores_json_registration_data_and_counts_distinct_stable_events() -> None:
@@ -152,21 +161,21 @@ def test_rebuild_restores_json_registration_data_and_counts_distinct_stable_even
             "initial_data_json": json.dumps({"asset_type": "equipment"}),
         },
     }
-    completion = {
+    completion: dict[str, object] = {
         "event_id": "completion-1",
         "entity_id": "asset-1",
         "event": "operation_complete",
         "timestamp": 2.0,
         "details": {"operation_type": "inspect", "result": {}},
     }
-    repeated_payload = {**completion, "event_id": "completion-2"}
+    repeated_payload: dict[str, object] = {**completion, "event_id": "completion-2"}
     chain.chain = [
-        SimpleNamespace(to_event_list=lambda: [registration, completion])
+        cast(Block, SimpleNamespace(to_event_list=lambda: [registration, completion]))
     ]
     chain.pending_events = [copy.deepcopy(completion), repeated_payload]
 
     assert chain.rebuild_domain_state()
-    assert chain.get_entity_info("asset-1")["asset_type"] == "equipment"
+    assert _entity_info(chain, "asset-1")["asset_type"] == "equipment"
     assert chain.completed_operations == 2
 
 
@@ -175,13 +184,14 @@ def test_domain_operation_updates_registry_and_rejects_overlap() -> None:
     assert chain.register_entity("asset-1", {})
 
     assert chain.start_domain_operation("asset-1", "inspection")
-    assert chain.get_entity_info("asset-1")["current_operation"] == "inspection"
-    append_count = chain.add_event.call_count
+    assert _entity_info(chain, "asset-1")["current_operation"] == "inspection"
+    append_count = cast(Mock, chain.add_event).call_count
 
     assert not chain.start_domain_operation("asset-1", "approval")
-    assert chain.add_event.call_count == append_count
+    assert cast(Mock, chain.add_event).call_count == append_count
     assert chain.complete_domain_operation("asset-1", "inspection")
-    assert "current_operation" not in chain.get_entity_info("asset-1")
+    info = chain.get_entity_info("asset-1")
+    assert info is not None and "current_operation" not in info
 
 
 def test_approval_validation_and_append_are_serialized_with_quality_updates() -> None:
@@ -208,7 +218,7 @@ def test_approval_validation_and_append_are_serialized_with_quality_updates() ->
             raise TimeoutError("approval validation barrier was not released")
         return result
 
-    chain.validate_domain_rules = pause_after_approval_validation
+    setattr(chain, "validate_domain_rules", pause_after_approval_validation)
 
     def approve() -> None:
         try:
@@ -272,7 +282,7 @@ def test_operation_validation_and_status_snapshot_share_the_chain_lock() -> None
             raise TimeoutError("operation validation barrier was not released")
         return result
 
-    chain.validate_domain_rules = pause_after_start_validation
+    setattr(chain, "validate_domain_rules", pause_after_start_validation)
 
     def start_operation() -> None:
         try:
@@ -358,10 +368,13 @@ def test_prepared_payload_is_detached_and_different_prepare_is_rejected() -> Non
     assert chain.prepare_transaction("tx-payload-snapshot", payload, True)
     payload["details"]["measurements"]["count"] = 2
     exposed = chain.pending_transactions["tx-payload-snapshot"]
-    exposed["payload"]["details"]["measurements"]["count"] = 3
+    exposed_details = exposed["payload"]["details"]
+    assert isinstance(exposed_details, dict)
+    exposed_details["measurements"]["count"] = 3
 
     stored = chain.pending_transactions["tx-payload-snapshot"]["payload"]
-    assert stored["details"]["measurements"]["count"] == 1
+    stored_details = stored["details"]
+    assert isinstance(stored_details, dict) and stored_details["measurements"]["count"] == 1
     assert not chain.prepare_transaction("tx-payload-snapshot", payload, True)
 
 
@@ -375,7 +388,9 @@ def test_entity_reads_return_detached_copies() -> None:
     info = chain.get_entity_info("asset-1")
     assert info is not None
     info["status"] = "tampered"
-    info["nested"]["measurements"].append(3)
+    nested = info["nested"]
+    assert isinstance(nested, dict)
+    nested["measurements"].append(3)
 
     assert chain.entity_registry["asset-1"] == {
         "status": "registered",
@@ -386,13 +401,19 @@ def test_entity_reads_return_detached_copies() -> None:
 def test_plain_subchain_exposes_domain_operation_api(monkeypatch: pytest.MonkeyPatch) -> None:
     from hierachain.hierarchical.sub_chain.base import SubChain
 
-    calls: list[tuple[str, str]] = []
+    calls: list[tuple[str, str, str | None]] = []
 
-    def start(_self, entity_id, operation_type, details=None, transaction_id=None):
+    def start(
+        _self: SubChain, entity_id: str, operation_type: str,
+        details: Mapping[str, object] | None = None, transaction_id: str | None = None,
+    ) -> bool:
         calls.append(("start", operation_type, transaction_id))
         return True
 
-    def complete(_self, entity_id, operation_type, result=None, transaction_id=None):
+    def complete(
+        _self: SubChain, entity_id: str, operation_type: str,
+        result: Mapping[str, object] | None = None, transaction_id: str | None = None,
+    ) -> bool:
         calls.append(("complete", operation_type, transaction_id))
         return True
 
@@ -412,9 +433,9 @@ def test_status_update_schema_matches_between_plain_and_domain_chains() -> None:
         def __init__(self) -> None:
             self.name: str = "plain"
             self.domain_type: str = "generic"
-            self.recorded: list[dict[str, Any]] = []
+            self.recorded: list[Mapping[str, object]] = []
 
-        def add_event(self, event: dict[str, Any]) -> str:
+        def add_event(self, event: Mapping[str, object]) -> str:
             self.recorded.append(event)
             return "recorded"
 
@@ -423,13 +444,14 @@ def test_status_update_schema_matches_between_plain_and_domain_chains() -> None:
         "asset-1", "approved", {"note": "ok"}, reason="review"
     )
     plain_details = plain.recorded[0]["details"]
+    assert isinstance(plain_details, dict)
 
     chain = _chain()
     chain.entity_registry["asset-1"] = {"status": "registered"}
     assert chain.update_entity_status(
         "asset-1", "approved", {"note": "ok"}, reason="review"
     )
-    domain_details = chain.add_event.call_args.args[0]["details"]
+    domain_details = cast(Mock, chain.add_event).call_args.args[0]["details"]
 
     assert set(plain_details) == set(domain_details)
     assert plain_details["old_status"] == "unknown"
@@ -444,7 +466,7 @@ def test_completed_operations_has_a_single_live_and_rebuild_source() -> None:
     assert chain.complete_operation("asset-1", "inspect")
     assert chain.completed_operations == 1
 
-    recorded = chain.add_event.call_args.args[0]
+    recorded = cast(Mock, chain.add_event).call_args.args[0]
     assert recorded["event"] == "operation_complete"
     chain.pending_events = [recorded]
     assert chain.rebuild_domain_state()
@@ -453,9 +475,9 @@ def test_completed_operations_has_a_single_live_and_rebuild_source() -> None:
 
 class _ReplayJournal:
     def __init__(self) -> None:
-        self.records: list[dict[str, Any]] = []
+        self.records: list[dict[str, object]] = []
 
-    def replay(self):
+    def replay(self) -> Iterator[dict[str, object]]:
         yield from self.records
 
 
@@ -465,14 +487,14 @@ def _participant(tx_id: str, journal: _ReplayJournal) -> tuple[DomainChain, list
     chain._tx_manager = TransactionManager()
     chain._tx_commit_lock = threading.RLock()
     chain._transaction_event_markers = None
-    chain.ordering_service = SimpleNamespace(
+    chain.ordering_service = cast(OrderingService, SimpleNamespace(
         journal=journal,
         reconcile_journal_event=lambda event: event["event_id"],
         is_journal_event_ordered=lambda _event: True,
-    )
+    ))
     calls: list[str] = []
 
-    def start(_entity_id, _operation_type, _details, transaction_id):
+    def start(_entity_id: str, _operation_type: str, _details: object, transaction_id: str) -> bool:
         calls.append(f"start:{transaction_id}")
         journal.records.append({
             "event_id": f"evt-start-{len(journal.records)}",
@@ -481,7 +503,7 @@ def _participant(tx_id: str, journal: _ReplayJournal) -> tuple[DomainChain, list
         })
         return True
 
-    def complete(_entity_id, _operation_type, _result, transaction_id):
+    def complete(_entity_id: str, _operation_type: str, _result: object, transaction_id: str) -> bool:
         calls.append(f"complete:{transaction_id}")
         journal.records.append({
             "event_id": f"evt-complete-{len(journal.records)}",
@@ -490,10 +512,10 @@ def _participant(tx_id: str, journal: _ReplayJournal) -> tuple[DomainChain, list
         })
         return True
 
-    chain.start_domain_operation = start
-    chain.complete_domain_operation = complete
-    chain.start_operation = start
-    chain.complete_operation = complete
+    setattr(chain, "start_domain_operation", start)
+    setattr(chain, "complete_domain_operation", complete)
+    setattr(chain, "start_operation", start)
+    setattr(chain, "complete_operation", complete)
     return chain, calls
 
 
@@ -514,8 +536,7 @@ def test_duplicate_prepare_is_idempotent_only_for_identical_input() -> None:
     assert chain.prepare_transaction("tx-duplicate", copy.deepcopy(payload), True)
     assert not chain.prepare_transaction("tx-duplicate", copy.deepcopy(payload), False)
 
-    changed = copy.deepcopy(payload)
-    changed["details"]["measurements"]["count"] = 2
+    changed = {**payload, "details": {"measurements": {"count": 2}}}
     assert not chain.prepare_transaction("tx-duplicate", changed, True)
 
 

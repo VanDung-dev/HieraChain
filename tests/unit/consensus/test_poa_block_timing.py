@@ -27,7 +27,9 @@ def test_signed_block_timing(interval: float | None, gap: float, valid: bool) ->
         events=[{"event": "updated", "entity_id": "record-1", "timestamp": 1000.0}],
     )
     finalized = poa.finalize_block(block, "local")
-    signature = finalized.to_event_list()[-1]["details"]["authority_signature"]
+    details = finalized.to_event_list()[-1]["details"]
+    assert isinstance(details, dict)
+    signature = details["authority_signature"]
     assert signature and not signature.startswith("valid_")
     assert poa.validate_block(finalized, previous) is valid
 

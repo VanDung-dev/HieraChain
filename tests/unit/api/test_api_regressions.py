@@ -1,5 +1,6 @@
 """Authenticated HTTP regressions for P2 API behavior."""
 
+from collections.abc import Iterator
 from pathlib import Path
 
 import pytest
@@ -14,7 +15,7 @@ from hierachain.security.verify.api_key_verifier import APIKeyVerifier
 
 
 @pytest.fixture
-def client(monkeypatch: pytest.MonkeyPatch, tmp_path: Path):
+def client(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> Iterator[tuple[TestClient, HierarchyManager]]:
     monkeypatch.chdir(tmp_path)
     monkeypatch.setattr(settings, "DATABASE_URL", f"sqlite:///{tmp_path / 'ordering.db'}")
     monkeypatch.setattr(HierarchyManager, "_create_storage", staticmethod(lambda: None))
@@ -72,12 +73,12 @@ def test_failed_subchain_registration_stops_started_worker(client, monkeypatch: 
 
 
 @pytest.mark.parametrize("query", ["limit=0", "limit=-1", "limit=101", "offset=-1"])
-def test_block_listing_rejects_invalid_pagination(client, query: str) -> None:
+def test_block_listing_rejects_invalid_pagination(client: tuple[TestClient, HierarchyManager], query: str) -> None:
     http, _ = client
     assert http.get(f"/chains/main_chain/blocks?{query}").status_code == 422
 
 
-def test_block_listing_accepts_boundaries_and_returns_real_rows(client) -> None:
+def test_block_listing_accepts_boundaries_and_returns_real_rows(client: tuple[TestClient, HierarchyManager]) -> None:
     http, _ = client
     response = http.get("/chains/main_chain/blocks?limit=100&offset=0")
     assert response.status_code == 200

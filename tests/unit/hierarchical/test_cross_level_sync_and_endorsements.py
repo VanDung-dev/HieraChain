@@ -5,7 +5,6 @@ import threading
 import time
 from pathlib import Path
 from types import SimpleNamespace
-from typing import Any
 
 import pytest
 from fastapi import HTTPException
@@ -30,7 +29,7 @@ class _ProofVerifier:
     def __init__(self, valid_proof: bytes) -> None:
         self.valid_proof: bytes = valid_proof
 
-    def verify(self, proof: bytes, _public_inputs: dict[str, Any]) -> bool:
+    def verify(self, proof: bytes, _public_inputs: dict[str, object]) -> bool:
         return proof == self.valid_proof
 
 
@@ -99,7 +98,9 @@ def test_real_hierarchy_proof_submission_is_recorded_once(
         assert mainchain.proof_count == 1
         assert mainchain.verify_proof(block_hash, "orders")
         assert sync.get_stats()["syncs_completed"] == 1
+        assert sync.storage is not None
         saved = sync.storage.get_block_by_index(mainchain.get_latest_block().index, mainchain.name)
+        assert saved is not None
         assert saved["hash"] == mainchain.get_latest_block().hash
         assert saved["signature"] == mainchain.get_latest_block().signature
     finally:
@@ -114,7 +115,7 @@ def test_concurrent_same_tip_proof_submissions_are_serialized(
     monkeypatch.setattr(settings, "ZK_PROOF_REQUIRED_FOR_MAINCHAIN", False)
     mainchain, subchain, sync = _real_chain_pair(tmp_path / "concurrent", monkeypatch)
     start = threading.Barrier(3, timeout=5)
-    results: list[Any] = []
+    results: list[bool] = []
     latest_block = subchain.get_latest_block()
     metadata = {
         "domain_type": subchain.domain_type,
@@ -163,9 +164,10 @@ def test_sync_waits_for_durable_block_and_retries_without_duplicate_proof(
     monkeypatch.setattr(settings, "ZK_PROOF_REQUIRED_FOR_MAINCHAIN", False)
     mainchain, subchain, sync = _real_chain_pair(tmp_path / "retry", monkeypatch)
     storage = sync.storage
+    assert storage is not None
     previous_proof_index = subchain.last_proof_block_index
     original_save = storage.save_block
-    storage.save_block = lambda _data: False
+    monkeypatch.setattr(storage, "save_block", lambda _data: False)
     try:
         failed = sync.sync_to_mainchain("orders")
         assert not failed.success
@@ -176,7 +178,7 @@ def test_sync_waits_for_durable_block_and_retries_without_duplicate_proof(
         assert not sync.verify_cross_level_state("orders", "mainchain")
         assert mainchain.get_main_chain_stats()["total_proofs"] == 0
 
-        storage.save_block = original_save
+        monkeypatch.setattr(storage, "save_block", original_save)
         recovered = sync.sync_to_mainchain("orders")
         assert recovered.success
         assert mainchain.proof_count == 1
@@ -247,11 +249,13 @@ def test_receipt_is_available_when_subchain_acknowledgement_must_retry(
     manager.main_chain = mainchain
     manager.cross_level_sync = sync
     add_event = DomainChain.add_event
-    stalled = True
+    stalled: bool = True
 
-    def fail_ack(chain: DomainChain, event: dict[str, Any]) -> str:
+    def fail_ack(chain: DomainChain, event: dict[str, object]) -> str:
         if chain is subchain and event.get("event") == "proof_submitted" and stalled:
-            raise OrderingBackpressureError(event["event_id"], journaled=False)
+            event_id = event["event_id"]
+            assert isinstance(event_id, str)
+            raise OrderingBackpressureError(event_id, journaled=False)
         return add_event(chain, event)
 
     monkeypatch.setattr(DomainChain, "add_event", fail_ack)
@@ -322,7 +326,8 @@ def test_mainchain_proof_survives_manager_restart(
         for chain in first.sub_chains.values():
             chain.shutdown()
         first.transaction_manager.journal.close()
-        first.storage.close()
+        if first.storage is not None:
+            first.storage.close()
 
     restored = HierarchyManager()
     try:
@@ -332,7 +337,8 @@ def test_mainchain_proof_survives_manager_restart(
         for chain in restored.sub_chains.values():
             chain.shutdown()
         restored.transaction_manager.journal.close()
-        restored.storage.close()
+        if restored.storage is not None:
+            restored.storage.close()
 
 
 def test_rest_proof_submission_records_once_through_cross_level_manager(
@@ -446,15 +452,15 @@ def test_precomputed_proof_requires_verifier_and_rejects_invalid_proof(
 
 def test_hierarchy_manager_propagates_cross_level_sync_failure() -> None:
     manager = HierarchyManager.__new__(HierarchyManager)
-    manager.sub_chains = {
+    setattr(manager, "sub_chains", {
         "subchain": SimpleNamespace(submit_proof_to_main=lambda _mainchain: True)
-    }
-    manager.main_chain = object()
-    manager.cross_level_sync = SimpleNamespace(
+    })
+    setattr(manager, "main_chain", object())
+    setattr(manager, "cross_level_sync", SimpleNamespace(
         sync_to_mainchain=lambda _name: SyncResult(
             success=False, error_message="No proof verifier configured"
         )
-    )
+    ))
 
     assert not manager.submit_proof_to_main_chain("subchain")
 

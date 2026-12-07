@@ -34,7 +34,7 @@ def test_encryption() -> None:
     print(f"  Ciphertext length: {len(ciphertext)} bytes")
     print(f"  Nonce: {nonce.hex()}")
 
-    decrypted = enc.decrypt(ciphertext, nonce)
+    decrypted: bytes = enc.decrypt(ciphertext, nonce)
     print(f"  Decrypted: {decrypted}")
 
     assert plaintext == decrypted, "Decryption failed!"
@@ -134,7 +134,7 @@ def _fake_kubo(store: dict[str, bytes], pins: set[str], counter: list[int]):
                 return Response(json.dumps({"Version": "fake-0.0.0"}).encode())
             if route == "/api/v0/add":
                 data = files["file"][1] if files and "file" in files else b""
-                cid = hashlib.sha256(data + str(counter[0]).encode()).hexdigest()[:46]
+                cid: str | None = hashlib.sha256(data + str(counter[0]).encode()).hexdigest()[:46]
                 counter[0] += 1
                 store[cid] = bytes(data)
                 if str(params.get("pin", "false")).lower() == "true":

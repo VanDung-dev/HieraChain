@@ -5,6 +5,7 @@ Tests cover normal operations, security scenarios, and system resilience.
 """
 
 import time
+from collections.abc import Iterator
 from types import SimpleNamespace
 
 import pytest
@@ -21,7 +22,7 @@ from hierachain.security.verify import (
 
 
 @pytest.fixture(autouse=True)
-def reset_singletons():
+def reset_singletons() -> Iterator[None]:
     """Reset ZK singletons before each test for complete isolation."""
     reset_zk_prover()
     reset_zk_verifier()
@@ -32,7 +33,7 @@ def reset_singletons():
 
 
 @pytest.fixture(scope="function")
-def zk_context():
+def zk_context() -> Iterator[SimpleNamespace]:
     """
     Fixture creates a clean test environment for ZK integration tests.
     Returns a SimpleNamespace containing:
@@ -84,7 +85,7 @@ def zk_context():
 # SCENARIO 1: NORMAL OPERATIONS (Happy Path)
 # =========================================================================
 
-def test_full_lifecycle_success(zk_context) -> None:
+def test_full_lifecycle_success(zk_context: SimpleNamespace) -> None:
     """
     Verify the complete lifecycle of a block with ZK proof:
     Create Previous Block -> Generate Proof -> Create Consensus Event -> Validate.
@@ -179,7 +180,7 @@ def test_full_lifecycle_success(zk_context) -> None:
 # SCENARIO 2: SECURITY VIOLATIONS (Attacks)
 # =========================================================================
 
-def test_security_fake_proof_attack(zk_context) -> None:
+def test_security_fake_proof_attack(zk_context: SimpleNamespace) -> None:
     """
     Attack Scenario: Malicious authority tries to submit a block with 
     a valid-looking proof that doesn't actually match the state transition.
@@ -233,7 +234,7 @@ def test_security_fake_proof_attack(zk_context) -> None:
     assert is_valid is False, "Block with mismatched proof should be rejected"
 
 
-def test_security_proof_tampering(zk_context) -> None:
+def test_security_proof_tampering(zk_context: SimpleNamespace) -> None:
     """
     Attack Scenario: Man-in-the-Middle modifies the proof bytes.
     """
@@ -274,7 +275,7 @@ def test_security_proof_tampering(zk_context) -> None:
     assert is_valid is False
 
 
-def test_security_replay_attack(zk_context) -> None:
+def test_security_replay_attack(zk_context: SimpleNamespace) -> None:
     """
     Attack Scenario: Attacker reuses a valid proof from Block 100 for Block 200.
     """
@@ -315,7 +316,7 @@ def test_security_replay_attack(zk_context) -> None:
 # SCENARIO 3: SYSTEM RESILIENCE (Configuration & Errors)
 # =========================================================================
 
-def test_resilience_missing_keys_in_production(zk_context) -> None:
+def test_resilience_missing_keys_in_production(zk_context: SimpleNamespace) -> None:
     """
     System Fault: Admin configures Production mode but forgets keys.
     System should fail safely (reject blocks) rather than crashing or accepting invalid.
@@ -354,7 +355,7 @@ def test_resilience_missing_keys_in_production(zk_context) -> None:
     assert is_valid is False
 
 
-def test_resilience_invalid_input_data(zk_context) -> None:
+def test_resilience_invalid_input_data(zk_context: SimpleNamespace) -> None:
     """
     System Fault: Malformed data references (e.g. invalid state root length).
     Verifiers should reject immediately without crypto check.
@@ -381,7 +382,7 @@ def test_resilience_invalid_input_data(zk_context) -> None:
     assert is_valid is False
 
 
-def test_zk_exception_handling(zk_context) -> None:
+def test_zk_exception_handling(zk_context: SimpleNamespace) -> None:
     """
     Verify that ZKProvingError and ZKVerificationError are raised correctly
     when critical errors occur (e.g. invalid modes).

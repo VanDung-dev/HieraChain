@@ -7,6 +7,7 @@ import threading
 import time
 from queue import Queue
 from types import SimpleNamespace
+from typing import cast
 
 import pytest
 
@@ -17,11 +18,12 @@ from hierachain.consensus.ordering.block_manager import (
     OrderingBlockManager,
     _configured_block_spacing,
 )
-from hierachain.consensus.ordering.lifecycle import OrderingLifecycleMixin
+from hierachain.consensus.ordering.lifecycle import OrderingLifecycleHost, OrderingLifecycleMixin
 from hierachain.consensus.ordering.processor import OrderingProcessor
 from hierachain.consensus.ordering.service import OrderingService
 from hierachain.consensus.ordering.types import EventAdmission, EventStatus, OrderingStatus
 from hierachain.consensus.ordering.utils import generate_event_id
+from hierachain.consensus.proof_of_authority import ProofOfAuthority
 from hierachain.core.block import Block
 from hierachain.core.blockchain import Blockchain
 from hierachain.hierarchical.main_chain.base import MainChain
@@ -42,10 +44,11 @@ def test_local_ahead_of_db_only_rehydrates_when_db_tip_disagrees() -> None:
         chain=[_block(3, "old"), db_tip, _block(5, "next"), local_tip],
     )
 
-    assert _check_divergence_and_rehydrate(sub_chain, local_tip, db_tip) is False
+    typed_chain = cast(SubChain, sub_chain)
+    assert _check_divergence_and_rehydrate(typed_chain, cast(Block, local_tip), cast(Block, db_tip)) is False
 
     sub_chain.chain = [_block(4, "different"), local_tip]
-    assert _check_divergence_and_rehydrate(sub_chain, local_tip, db_tip) is True
+    assert _check_divergence_and_rehydrate(typed_chain, cast(Block, local_tip), cast(Block, db_tip)) is True
 
 
 def test_api_retry_can_preserve_client_event_id_and_timestamp() -> None:
@@ -93,9 +96,9 @@ def test_proof_submitted_event_keeps_identity_when_admission_time_changes(monkey
     clock = [400.0]
     monkeypatch.setattr(proof, "time", SimpleNamespace(time=lambda: clock[0]))
 
-    _update_local_state_after_proof(sub_chain, main_chain, block, None)
+    _update_local_state_after_proof(cast(SubChain, sub_chain), main_chain, cast(Block, block), None)
     clock[0] = 800.0
-    _update_local_state_after_proof(sub_chain, main_chain, block, None)
+    _update_local_state_after_proof(cast(SubChain, sub_chain), main_chain, cast(Block, block), None)
 
     assert [event["event_id"] for event in captured] == [captured[0]["event_id"]] * 2
     assert captured[0]["event_id"] == f"proof-submitted:orders:3:{block.hash}"
@@ -192,6 +195,7 @@ def test_register_sub_chain_rolls_back_when_registration_event_fails(
     assert chain.register_sub_chain("orders", {"domain_type": "sales"}) is False
     assert "orders" not in chain.registered_sub_chains
     assert "orders" not in chain.sub_chain_metadata
+    assert isinstance(chain.consensus, ProofOfAuthority)
     assert "orders" not in chain.consensus.authorities
 
 
@@ -246,7 +250,7 @@ def test_block_creation_waits_for_spacing_before_commit() -> None:
         commit_queue=Queue(),
         config={"block_spacing": 0.05},
     )
-    manager = OrderingBlockManager(service)
+    manager = OrderingBlockManager(cast(OrderingLifecycleHost, service))
     manager.commit_block = lambda _block: committed_at.append(time.time())
 
     asyncio.run(manager.create_block_async(

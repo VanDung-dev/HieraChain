@@ -21,12 +21,12 @@ class TestWebSocketManager:
     """Tests for WebSocketManager class"""
     
     @pytest.fixture
-    def ws_manager(self):
+    def ws_manager(self) -> WebSocketManager:
         """Create a WebSocket manager instance"""
         return WebSocketManager(max_connections=10)
     
     @pytest.fixture
-    def mock_websocket(self):
+    def mock_websocket(self) -> AsyncMock:
         """Create a mock WebSocket"""
         ws = AsyncMock()
         ws.send_text = AsyncMock()
@@ -34,14 +34,14 @@ class TestWebSocketManager:
         return ws
     
     @pytest.mark.asyncio
-    async def test_manager_initialization(self, ws_manager) -> None:
+    async def test_manager_initialization(self, ws_manager: WebSocketManager) -> None:
         """Test manager initializes with correct defaults"""
         assert ws_manager.max_connections == 10
         assert ws_manager.connection_count == 0
         assert len(ws_manager.active_connections) == 0
         
     @pytest.mark.asyncio
-    async def test_connect(self, ws_manager, mock_websocket) -> None:
+    async def test_connect(self, ws_manager: WebSocketManager, mock_websocket: AsyncMock) -> None:
         """Test connecting a new WebSocket"""
         connection_id = "test_conn_1"
         
@@ -57,7 +57,7 @@ class TestWebSocketManager:
         assert "MainChain" in ws_manager.chain_subscribers
         
     @pytest.mark.asyncio
-    async def test_max_connections(self, ws_manager, mock_websocket) -> None:
+    async def test_max_connections(self, ws_manager: WebSocketManager, mock_websocket: AsyncMock) -> None:
         """Test that max connections limit is enforced"""
         ws_manager.max_connections = 2
         
@@ -70,7 +70,7 @@ class TestWebSocketManager:
             await ws_manager.connect("conn_3", mock_websocket, "chain3")
             
     @pytest.mark.asyncio
-    async def test_disconnect(self, ws_manager, mock_websocket) -> None:
+    async def test_disconnect(self, ws_manager: WebSocketManager, mock_websocket: AsyncMock) -> None:
         """Test disconnecting a WebSocket"""
         connection_id = "test_conn_1"
         await ws_manager.connect(connection_id, mock_websocket, "MainChain")
@@ -81,7 +81,7 @@ class TestWebSocketManager:
         assert ws_manager.connection_count == 0
         
     @pytest.mark.asyncio
-    async def test_subscribe(self, ws_manager, mock_websocket) -> None:
+    async def test_subscribe(self, ws_manager: WebSocketManager, mock_websocket: AsyncMock) -> None:
         """Test subscribing to a chain"""
         connection_id = "test_conn_1"
         await ws_manager.connect(connection_id, mock_websocket, "default")
@@ -96,7 +96,7 @@ class TestWebSocketManager:
         assert connection_id in ws_manager.chain_subscribers["MainChain"]
         
     @pytest.mark.asyncio
-    async def test_unsubscribe(self, ws_manager, mock_websocket) -> None:
+    async def test_unsubscribe(self, ws_manager: WebSocketManager, mock_websocket: AsyncMock) -> None:
         """Test unsubscribing from channels"""
         connection_id = "test_conn_1"
         await ws_manager.connect(connection_id, mock_websocket, "MainChain")
@@ -108,7 +108,7 @@ class TestWebSocketManager:
         assert ws_manager.active_connections[connection_id].subscription.chain_name == "all"
         
     @pytest.mark.asyncio
-    async def test_broadcast_to_chain(self, ws_manager, mock_websocket) -> None:
+    async def test_broadcast_to_chain(self, ws_manager: WebSocketManager, mock_websocket: AsyncMock) -> None:
         """Test broadcasting to chain subscribers"""
         connection_id = "test_conn_1"
         await ws_manager.connect(connection_id, mock_websocket, "MainChain")
@@ -124,7 +124,7 @@ class TestWebSocketManager:
         assert message["chain_name"] == "MainChain"
         
     @pytest.mark.asyncio
-    async def test_broadcast_event(self, ws_manager, mock_websocket) -> None:
+    async def test_broadcast_event(self, ws_manager: WebSocketManager, mock_websocket: AsyncMock) -> None:
         """Test broadcasting events"""
         connection_id = "test_conn_1"
         await ws_manager.connect(connection_id, mock_websocket, "MainChain")
@@ -156,7 +156,7 @@ class TestWebSocketManager:
         mock_websocket.send_text.assert_called()
         
     @pytest.mark.asyncio
-    async def test_send_to_connection(self, ws_manager, mock_websocket) -> None:
+    async def test_send_to_connection(self, ws_manager: WebSocketManager, mock_websocket: AsyncMock) -> None:
         """Test sending message to specific connection"""
         connection_id = "test_conn_1"
         await ws_manager.connect(connection_id, mock_websocket, "MainChain")
@@ -170,7 +170,7 @@ class TestWebSocketManager:
         mock_websocket.send_text.assert_called_once()
         
     @pytest.mark.asyncio
-    async def test_send_to_nonexistent_connection(self, ws_manager) -> None:
+    async def test_send_to_nonexistent_connection(self, ws_manager: WebSocketManager) -> None:
         """Test sending to non-existent connection returns False"""
         success = await ws_manager.send_to_connection(
             "nonexistent",
@@ -180,7 +180,7 @@ class TestWebSocketManager:
         assert success is False
         
     @pytest.mark.asyncio
-    async def test_get_connection_info(self, ws_manager, mock_websocket) -> None:
+    async def test_get_connection_info(self, ws_manager: WebSocketManager, mock_websocket: AsyncMock) -> None:
         """Test getting connection information"""
         connection_id = "test_conn_1"
         await ws_manager.connect(connection_id, mock_websocket, "MainChain")
@@ -192,7 +192,7 @@ class TestWebSocketManager:
         assert info["chain_name"] == "MainChain"
         
     @pytest.mark.asyncio
-    async def test_get_stats(self, ws_manager, mock_websocket) -> None:
+    async def test_get_stats(self, ws_manager: WebSocketManager, mock_websocket: AsyncMock) -> None:
         """Test getting manager statistics"""
         await ws_manager.connect("conn_1", mock_websocket, "Chain1")
         await ws_manager.connect("conn_2", mock_websocket, "Chain2")
@@ -205,7 +205,7 @@ class TestWebSocketManager:
         assert "Chain2" in stats["chains"]
         
     @pytest.mark.asyncio
-    async def test_manager_start_stop(self, ws_manager) -> None:
+    async def test_manager_start_stop(self, ws_manager: WebSocketManager) -> None:
         """Test manager lifecycle"""
         await ws_manager.start()
         assert ws_manager._running is True
@@ -262,14 +262,14 @@ class TestWebSocketConnection:
     """Tests for WebSocketConnection class"""
     
     @pytest.fixture
-    def mock_ws(self):
+    def mock_ws(self) -> AsyncMock:
         """Create mock websocket"""
         ws = AsyncMock()
         ws.send_text = AsyncMock()
         return ws
     
     @pytest.mark.asyncio
-    async def test_connection_send(self, mock_ws) -> None:
+    async def test_connection_send(self, mock_ws: AsyncMock) -> None:
         """Test sending message through connection"""
         sub = WebSocketSubscription("test_1", "MainChain")
         conn = WebSocketConnection("test_1", mock_ws, sub)
@@ -279,7 +279,7 @@ class TestWebSocketConnection:
         mock_ws.send_text.assert_called_once()
         
     @pytest.mark.asyncio
-    async def test_connection_send_json(self, mock_ws) -> None:
+    async def test_connection_send_json(self, mock_ws: AsyncMock) -> None:
         """Test sending JSON through connection"""
         sub = WebSocketSubscription("test_1", "MainChain")
         conn = WebSocketConnection("test_1", mock_ws, sub)
@@ -292,7 +292,7 @@ class TestWebSocketConnection:
         assert data["data"]["key"] == "value"
         
     @pytest.mark.asyncio
-    async def test_connection_close(self, mock_ws) -> None:
+    async def test_connection_close(self, mock_ws: AsyncMock) -> None:
         """Test connection close"""
         sub = WebSocketSubscription("test_1", "MainChain")
         conn = WebSocketConnection("test_1", mock_ws, sub)

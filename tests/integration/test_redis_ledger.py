@@ -7,7 +7,6 @@ from collections.abc import Generator
 from concurrent.futures import ThreadPoolExecutor
 from copy import deepcopy
 from pathlib import Path
-from typing import Any
 from urllib.parse import urlsplit
 
 import pytest
@@ -20,7 +19,7 @@ from hierachain.consensus.ordering.storage import (
     OrderingStorageHandler,
     _block_from_dict,
 )
-from hierachain.core.block import Block
+from hierachain.core.block import Block, BlockSnapshot
 from hierachain.hierarchical.hierarchy_manager import HierarchyManager
 from hierachain.security.identity_loader import (
     load_node_identity,
@@ -56,9 +55,13 @@ def ledger(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Generator[RedisLe
         client.close()
 
 
+class RedisTestBlock(BlockSnapshot):
+    chain_name: str
+
+
 def signed_block(
     name: str, index: int = 0, previous_hash: str = "0", value: str = "original", *, event_id: str | None = None,
-) -> dict[str, Any]:
+) -> RedisTestBlock:
     identity = load_node_identity()
     assert identity is not None
     block = Block(index, [{
@@ -75,7 +78,11 @@ def test_scoped_event_lookup_keeps_identical_ids_independent(ledger: RedisLedger
 
     for name in ("east", "west"):
         stored = ledger.get_event_by_id("shared", chain_name=name)
-        assert stored is not None and stored["data"]["details"]["value"] == name
+        assert stored is not None
+        event = stored["data"]
+        assert isinstance(event, dict)
+        details = event["details"]
+        assert isinstance(details, dict) and details["value"] == name
 
     assert ledger.get_event_by_id("shared", chain_name="unknown") is None
 
@@ -90,7 +97,10 @@ def test_signed_round_trip_and_queries(ledger: RedisLedgerAdapter) -> None:
         loaded = handler.get_blocks_from_db(0)[0]
         assert loaded.to_dict() == block.to_dict()
         assert loaded.signature == data["signature"]
-        assert ledger.get_event_by_id(data["events"][0]["event_id"])["block_hash"] == data["hash"]
+        event_id = data["events"][0]["event_id"]
+        assert isinstance(event_id, str)
+        stored = ledger.get_event_by_id(event_id)
+        assert stored is not None and stored["block_hash"] == data["hash"]
         assert ledger.get_entity_events("E-1", name) == data["events"]
         assert ledger.get_events_by_type("received", name) == data["events"]
     finally:
@@ -127,7 +137,9 @@ def test_persisted_corruption_is_rejected(ledger: RedisLedgerAdapter, damage: st
     assert ledger.save_block(data)
     bad = deepcopy(data)
     if damage == "payload":
-        bad["events"][0]["details"]["value"] = "tampered"
+        details = bad["events"][0]["details"]
+        assert isinstance(details, dict)
+        details["value"] = "tampered"
     elif damage == "signature":
         bad["signature"] = "00" * 64
     elif damage == "index":
@@ -174,7 +186,8 @@ def test_hierarchy_subchain_and_mainchain_proof_recover(ledger: RedisLedgerAdapt
         assert [block.to_dict() for block in restored.sub_chains["redis-orders"].chain] == original_sub
         assert [block.to_dict() for block in restored.main_chain.chain] == original_main
         assert restored.main_chain.proof_count >= 1
-        assert restored.storage.get_chain_statistics("redis-orders")["total_events"] >= 2
+        storage = restored.storage
+        assert storage is not None and storage.get_chain_statistics("redis-orders")["total_events"] >= 2
     finally:
         restored.close()
 

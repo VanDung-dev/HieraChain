@@ -24,10 +24,13 @@ def test_key_file_is_private_and_not_overwritten(tmp_path: Path) -> None:
     created = runner.invoke(key_group, ["generate", "--output", str(path)])
     assert created.exit_code == 0, created.output
     data = loads_json(path.read_bytes())
+    assert isinstance(data, dict)
+    private_key = data["private_key"]
+    assert isinstance(private_key, str)
     assert stat.S_IMODE(path.stat().st_mode) == 0o600
-    assert data["private_key"] not in created.output
+    assert private_key not in created.output
     assert runner.invoke(key_group, ["verify", "--input", str(path)]).exit_code == 0
-    assert data["private_key"] not in runner.invoke(
+    assert private_key not in runner.invoke(
         key_group, ["show", "--input", str(path)]
     ).output
     assert runner.invoke(key_group, ["generate", "--output", str(path)]).exit_code != 0
@@ -62,7 +65,7 @@ def test_verify_cli_checks_persisted_event_signatures(tmp_path: Path, monkeypatc
     event["signature"] = signer.sign(SignatureVerifier._get_signable_event_content(event)).hex()
     block = Block(index=0, events=[event], previous_hash="0", creator_id="validator-1")
     block.signature = signer.sign(BlockVerifier._get_signable_content(block)).hex()
-    block_data = block.to_dict()
+    block_data: dict[str, object] = dict(block.to_dict())
     block_data["chain_name"] = "cli-test"
     block_data["metadata"] = {
         "creator_id": block.creator_id,
@@ -70,7 +73,7 @@ def test_verify_cli_checks_persisted_event_signatures(tmp_path: Path, monkeypatc
         "merkle_root": block.merkle_root,
     }
     db_path = tmp_path / "blocks.db"
-    backend = SQLiteAdapter(str(db_path))
+    backend: SQLiteAdapter = SQLiteAdapter(str(db_path))
     try:
         assert backend.save_block(block_data)
     finally:
@@ -87,7 +90,7 @@ def test_verify_cli_checks_persisted_event_signatures(tmp_path: Path, monkeypatc
     event["signature"] = os.urandom(64).hex()
     bad_block = Block(index=1, events=[event], previous_hash=block.hash, creator_id="validator-1")
     bad_block.signature = signer.sign(BlockVerifier._get_signable_content(bad_block)).hex()
-    bad_data = bad_block.to_dict()
+    bad_data: dict[str, object] = dict(bad_block.to_dict())
     bad_data["chain_name"] = "cli-test"
     bad_data["metadata"] = {
         "creator_id": bad_block.creator_id,

@@ -2,9 +2,9 @@
 
 import asyncio
 import threading
+from collections.abc import Iterator
 from contextlib import contextmanager
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
-from typing import Any, Iterator
 
 import pytest
 import requests
@@ -12,7 +12,7 @@ import requests
 from hierachain.sdk.async_client import HieraChainAsyncClient
 from hierachain.sdk.client import HieraChainClient
 from hierachain.sdk.exceptions import HieraChainAPIError
-from hierachain.sdk.types import HieraChainClientConfig
+from hierachain.sdk.types import EventResult, HieraChainClientConfig
 from hierachain.serialization import loads_json
 
 
@@ -22,6 +22,15 @@ def test_sync_client_rejects_response_without_http_status() -> None:
 
     with pytest.raises(HieraChainAPIError, match="no HTTP status code"):
         client._handle_response(response)
+
+
+def test_event_response_rejects_non_string_event_id() -> None:
+    with pytest.raises(TypeError, match="Expected a JSON string"):
+        EventResult.from_response({"event_id": 42, "status": "pending"})
+
+
+def test_event_response_preserves_default_fields() -> None:
+    assert EventResult.from_response({"event_id": "event-1"}) == EventResult("event-1", "unknown")
 
 
 def test_sync_health_check_uses_supported_ledger_route(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -125,7 +134,7 @@ def _json_origin(response_body: bytes | None = None) -> Iterator[
 
 
 def test_sdk_json_bodies_and_unicode_round_trip_over_http() -> None:
-    payload: dict[str, Any] = {
+    payload: dict[str, object] = {
         "name": "Thiết bị 🌱", "details": {"measurements": [0.00001, 2**80 + 1, None]},
     }
     with _json_origin() as (url, received):

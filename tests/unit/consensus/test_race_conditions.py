@@ -5,6 +5,7 @@ Unit tests for race condition prevention.
 import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
+from typing import cast
 
 
 def test_concurrent_counter_increment() -> None:
@@ -82,7 +83,7 @@ def test_lock_prevents_race_condition() -> None:
     """Test that using locks prevents race conditions."""
     class SafeCounter:
         def __init__(self) -> None:
-            self.value = 0
+            self.value: int = 0
             self._lock = threading.Lock()
         
         def increment_with_lock(self) -> None:
@@ -105,6 +106,7 @@ def test_lock_prevents_race_condition() -> None:
 def test_block_index_lock_protection() -> None:
     """Test that block index lock properly protects access."""
     from hierachain.consensus.ordering.block_manager import OrderingBlockManager
+    from hierachain.consensus.ordering.lifecycle import OrderingLifecycleHost
     
     class MockService:
         def __init__(self) -> None:
@@ -119,7 +121,7 @@ def test_block_index_lock_protection() -> None:
                 return len(block.events), 0.1
         
         class MockConfig:
-            def get(self, key):
+            def get(self, key: str) -> str:
                 return "test_chain"
         
         class MockMetrics:
@@ -145,7 +147,7 @@ def test_block_index_lock_protection() -> None:
         block_builder = MockBlockBuilder()
     
     service = MockService()
-    manager = OrderingBlockManager(service)
+    manager = OrderingBlockManager(cast(OrderingLifecycleHost, service))
     assert manager._block_index_lock is service._commit_lock
     
     indices = []

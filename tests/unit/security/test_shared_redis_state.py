@@ -7,6 +7,7 @@ import socket
 import pytest
 import redis
 
+from hierachain.config.settings import BruteForceConfig
 from hierachain.security.brute_force_protector import BruteForceProtector
 
 
@@ -21,7 +22,7 @@ def redis_url() -> str:
 
 @pytest.mark.integration
 def test_redis_attempt_window_is_shared_across_protector_instances(redis_url: str) -> None:
-    config = {
+    config: BruteForceConfig = {
         "max_failures": 3,
         "lockout_duration": 60,
         "tracking_window": 300,

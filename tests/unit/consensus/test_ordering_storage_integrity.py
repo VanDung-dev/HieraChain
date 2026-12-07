@@ -5,12 +5,14 @@ from __future__ import annotations
 import threading
 from copy import deepcopy
 from types import SimpleNamespace
+from typing import cast
 
 import pytest
 
 from hierachain.consensus.ordering.storage import _block_from_dict
 from hierachain.core.block import Block
 from hierachain.core.blockchain import Blockchain
+from hierachain.hierarchical.sub_chain.base import SubChain
 from hierachain.hierarchical.sub_chain.ordering import _apply_rehydrated_blocks
 
 
@@ -28,10 +30,12 @@ def test_reconstructed_genesis_rejects_event_payload_tampering() -> None:
         previous_hash="0",
     )
     data = deepcopy(block.to_dict())
-    data["events"][0]["details"]["value"] = "tampered"
+    details = data["events"][0]["details"]
+    assert isinstance(details, dict)
+    details["value"] = "tampered"
 
     with pytest.raises(ValueError, match="Block Merkle root MISMATCH! block=0"):
-        _block_from_dict(data, {})
+        _block_from_dict(dict(data), {})
 
 
 def test_rehydration_does_not_accept_an_invalid_chain() -> None:
@@ -50,5 +54,5 @@ def test_rehydration_does_not_accept_an_invalid_chain() -> None:
     )
 
     with pytest.raises(ValueError, match="invalid block sequence during rehydration"):
-        _apply_rehydrated_blocks(sub_chain, [Block(index=0, events=[], previous_hash="wrong")])
+        _apply_rehydrated_blocks(cast(SubChain, sub_chain), [Block(index=0, events=[], previous_hash="wrong")])
     assert sub_chain.chain == []

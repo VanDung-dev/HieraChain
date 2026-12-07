@@ -1,6 +1,7 @@
 from types import SimpleNamespace
-from typing import Any
+from typing import Never, cast
 
+import pyarrow as pa
 import pytest
 
 from hierachain.core import event_query
@@ -8,8 +9,14 @@ from hierachain.core.block import Block
 from hierachain.core.blockchain import Blockchain
 
 
-def _append(chain: Blockchain, events: list[dict[str, Any]]) -> None:
+def _append(chain: Blockchain, events: list[dict[str, object]]) -> None:
     assert chain.add_block(chain.create_block(events))
+
+
+def _event_fields(row: event_query.EventPageRow) -> dict[str, object]:
+    event = row["event"]
+    assert isinstance(event, dict)
+    return cast(dict[str, object], event)
 
 
 @pytest.fixture
@@ -32,7 +39,7 @@ def chain() -> Blockchain:
 def test_index_queries_do_not_read_blocks(
     chain: Blockchain, monkeypatch: pytest.MonkeyPatch, filters: dict[str, str], expected: int,
 ) -> None:
-    def unexpected(_block: Block) -> Any:
+    def unexpected(_block: Block) -> Never:
         pytest.fail("Indexed query must not read block event data")
 
     monkeypatch.setattr(Block, "events", property(unexpected))
@@ -45,12 +52,14 @@ def test_combined_filters_and_payload_ownership(chain: Blockchain) -> None:
     page = chain.get_event_page(entity_id="alias", event_type="displayed", from_timestamp=0, to_timestamp=0)
     assert len(page) == 1
     assert chain.get_event_page(entity_id="alias", event_type="base") == []
-    assert [row["event"]["timestamp"] for row in chain.get_event_page(
+    assert [_event_fields(row)["timestamp"] for row in chain.get_event_page(
         entity_id="shared", from_timestamp=0, to_timestamp=0,
     )] == [0.0]
     assert chain.get_event_page(from_timestamp=20, to_timestamp=10) == []
-    page[0]["event"]["details"]["nested"]["value"] = "changed"
-    assert chain.get_event_page(entity_id="alias")[0]["event"]["details"]["nested"]["value"] == "owned"
+    details = cast(dict[str, dict[str, object]], _event_fields(page[0])["details"])
+    details["nested"]["value"] = "changed"
+    original = _event_fields(chain.get_event_page(entity_id="alias")[0])
+    assert original["details"] == {"nested": {"value": "owned"}}
 
 
 def test_arrow_time_filter_decodes_only_selected_payloads(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -59,13 +68,13 @@ def test_arrow_time_filter_decodes_only_selected_payloads(monkeypatch: pytest.Mo
     decoded = []
     decode = event_query.table_to_list_of_dicts
 
-    def capture(table: Any) -> list[dict[str, Any]]:
+    def capture(table: pa.Table) -> list[dict[str, object]]:
         decoded.append(len(table))
         return decode(table)
 
     monkeypatch.setattr(event_query, "table_to_list_of_dicts", capture)
     rows = event_query.select_event_page([block], from_timestamp=4998, to_timestamp=4999, limit=2)
-    assert [row["event"]["timestamp"] for row in rows] == [4998.0, 4999.0]
+    assert [_event_fields(row)["timestamp"] for row in rows] == [4998.0, 4999.0]
     assert sum(decoded) == 2
     decoded.clear()
     assert event_query.select_event_page([block], from_timestamp=6000, limit=1) == []
@@ -77,7 +86,7 @@ def test_arrow_time_filter_decodes_only_selected_payloads(monkeypatch: pytest.Mo
 @pytest.mark.parametrize("indexed", [True, False])
 def test_event_pages_keep_order_and_exclude_pending(chain: Blockchain, indexed: bool) -> None:
     timestamps = []
-    after = None
+    after: tuple[int, int] | None = None
     for _ in range(5):
         if indexed:
             rows = chain.get_event_page(entity_id="shared", limit=17, after=after)
@@ -85,7 +94,7 @@ def test_event_pages_keep_order_and_exclude_pending(chain: Blockchain, indexed: 
             rows = event_query.select_event_page(chain.chain, entity_id="shared", limit=17, after=after)
         if not rows:
             break
-        timestamps.extend(row["event"]["timestamp"] for row in rows)
+        timestamps.extend(_event_fields(row)["timestamp"] for row in rows)
         after = rows[-1]["block_index"], rows[-1]["event_index"]
     assert timestamps == [float(index) for index in range(0, 120, 2)]
     assert rows == []
@@ -108,7 +117,7 @@ def test_equal_timestamps_and_new_blocks_do_not_repeat_positions(chain: Blockcha
                     for index in range(2, 4)])
     after = first[-1]["block_index"], first[-1]["event_index"]
     second = chain.get_event_page(entity_id="ties", after=after)
-    assert [row["event"]["details"]["order"] for row in first + second] == list(range(4))
+    assert [_event_fields(row)["details"] for row in first + second] == [{"order": index} for index in range(4)]
 
 
 def test_external_object_events_keep_legacy_payload() -> None:
@@ -116,6 +125,8 @@ def test_external_object_events_keep_legacy_payload() -> None:
         SimpleNamespace(entity_id="item", event_type="created", timestamp=0.0, data={"value": "owned"}),
     ])
     rows = event_query.select_event_page([block], entity_id="item", from_timestamp=0, to_timestamp=0)
-    assert len(rows) == 1 and rows[0]["event"].data == {"value": "owned"}
-    rows[0]["event"].data["value"] = "changed"
+    assert len(rows) == 1
+    event = rows[0]["event"]
+    assert isinstance(event, SimpleNamespace) and event.data == {"value": "owned"}
+    event.data["value"] = "changed"
     assert block.events[0].data == {"value": "owned"}
