@@ -8,13 +8,26 @@ Cross-level proofs commit the latest block's event Merkle root instead.
 
 import logging
 import threading
+from _thread import LockType
+from collections.abc import Iterable, Mapping
 from copy import deepcopy
-from typing import Any
+from typing import Protocol, TypedDict
 
-from hierachain.core.block import Block
 from hierachain.core.merkle_tree import MerkleTree
 
 logger = logging.getLogger(__name__)
+
+
+class EntityState(TypedDict):
+    entity_id: str
+    last_event: object
+    last_timestamp: object
+    last_details: object
+    event_count: int
+
+
+class _EventBlock(Protocol):
+    def to_event_list(self) -> Iterable[Mapping[str, object]]: ...
 
 
 class WorldState:
@@ -27,11 +40,11 @@ class WorldState:
     """
 
     def __init__(self) -> None:
-        self._states: dict[str, dict[str, Any]] = {}
+        self._states: dict[str, EntityState] = {}
         self._applied_blocks: set[tuple[int, str]] = set()
-        self._lock = threading.Lock()
+        self._lock: LockType = threading.Lock()
 
-    def apply_block(self, block: Block) -> None:
+    def apply_block(self, block: _EventBlock) -> None:
         events = block.to_event_list()
         block_hash = getattr(block, "hash", None)
         block_key = (
@@ -47,17 +60,17 @@ class WorldState:
                 if not isinstance(entity_id, str):
                     continue
                 current = self._states.get(entity_id)
-                self._states[entity_id] = self._compute_new_state(current, event)
+                self._states[entity_id] = self._compute_new_state(entity_id, current, event)
             if block_key is not None:
                 self._applied_blocks.add(block_key)
 
-    def get_entity_state(self, entity_id: str) -> dict[str, Any] | None:
+    def get_entity_state(self, entity_id: str) -> EntityState | None:
         """Return an independent snapshot for one entity."""
         with self._lock:
             state = self._states.get(entity_id)
             return deepcopy(state) if state is not None else None
 
-    def get_all_states(self) -> dict[str, dict[str, Any]]:
+    def get_all_states(self) -> dict[str, EntityState]:
         """Return an independent snapshot of all entity states."""
         with self._lock:
             return deepcopy(self._states)
@@ -86,21 +99,14 @@ class WorldState:
 
     @staticmethod
     def _compute_new_state(
-        current: dict[str, Any] | None,
-        event: dict[str, Any],
-    ) -> dict[str, Any]:
-        if current is None:
-            return {
-                "entity_id": event.get("entity_id"),
-                "last_event": event.get("event"),
-                "last_timestamp": event.get("timestamp"),
-                "last_details": deepcopy(event.get("details")),
-                "event_count": 1,
-            }
+        entity_id: str,
+        current: EntityState | None,
+        event: Mapping[str, object],
+    ) -> EntityState:
         return {
-            **current,
+            "entity_id": entity_id,
             "last_event": event.get("event"),
             "last_timestamp": event.get("timestamp"),
             "last_details": deepcopy(event.get("details")),
-            "event_count": current.get("event_count", 0) + 1,
+            "event_count": 1 if current is None else current["event_count"] + 1,
         }
