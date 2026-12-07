@@ -3,13 +3,25 @@ Ordering metrics and statistics for the HieraChain ordering service.
 """
 
 import threading
-from typing import Any
+from _thread import LockType
+from typing import TypedDict
+
+
+class OrderingStatistics(TypedDict):
+    events_received: int
+    events_certified: int
+    events_rejected: int
+    blocks_created: int
+    average_batch_size: float
+    average_processing_time: float
+    total_latency: float
+    events_committed: int
 
 
 class OrderingMetrics:
     """Collector for ordering service statistics and metrics"""
     def __init__(self) -> None:
-        self.statistics: dict[str, int | float] = {
+        self.statistics: OrderingStatistics = {
             "events_received": 0,
             "events_certified": 0,
             "events_rejected": 0,
@@ -19,7 +31,7 @@ class OrderingMetrics:
             "total_latency": 0.0,
             "events_committed": 0
         }
-        self._lock = threading.Lock()
+        self._lock: LockType = threading.Lock()
 
     def record_received(self) -> None:
         with self._lock:
@@ -49,6 +61,6 @@ class OrderingMetrics:
             total_events = prev_avg * (blocks - 1) + event_count
             self.statistics["average_batch_size"] = total_events / blocks
 
-    def get_stats(self) -> dict[str, Any]:
+    def get_stats(self) -> OrderingStatistics:
         with self._lock:
             return self.statistics.copy()

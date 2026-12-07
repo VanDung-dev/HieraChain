@@ -9,22 +9,32 @@ the event-based model and hierarchical structure principles.
 import logging
 import re
 from abc import ABC, abstractmethod
-from typing import Any
+from collections.abc import Mapping
+from typing import TypedDict
 
 import pyarrow as pa
 
 from hierachain.config.settings import settings
 from hierachain.core.block import Block
-from hierachain.security.verify.zk_verifier import get_zk_verifier
+from hierachain.security.verify.zk_verifier import ZKVerifier, get_zk_verifier
+from hierachain.serialization import require_json_string
 
 logger = logging.getLogger(__name__)
 
 
-def _is_event_structure_valid(event: Any) -> bool:
+def _is_event_structure_valid(event: object) -> bool:
     """Check if basic event structure and required fields are present."""
     if not isinstance(event, dict):
         return False
     return "event" in event and "timestamp" in event
+
+
+class ConsensusConfig(TypedDict, total=False):
+    block_interval: float
+    require_authority_signature: bool
+    max_authorities: int
+    min_validators: int
+    enforce_rotation: bool
 
 
 class BaseConsensus(ABC):
@@ -62,7 +72,7 @@ class BaseConsensus(ABC):
             name: Name of the consensus mechanism
         """
         self.name: str = name
-        self.config: dict[str, Any] = {}
+        self.config: ConsensusConfig = {}
 
     def get_validator_count(self) -> int:
         """
@@ -108,7 +118,7 @@ class BaseConsensus(ABC):
         """
         raise NotImplementedError("Subclasses must implement can_create_block()")
 
-    def _contains_forbidden_terms(self, value: Any) -> bool:
+    def _contains_forbidden_terms(self, value: object) -> bool:
         """
         Check if a value contains any forbidden cryptocurrency-related terms.
         Uses word-boundary matching to avoid false positives
@@ -126,7 +136,7 @@ class BaseConsensus(ABC):
             for term in self.FORBIDDEN_TERMS
         )
 
-    def _check_content_fields(self, data: dict[str, Any]) -> bool:
+    def _check_content_fields(self, data: Mapping[str, object]) -> bool:
         """Validate a dictionary of fields for forbidden content."""
         return not any(
             self._contains_forbidden_terms(value)
@@ -134,7 +144,7 @@ class BaseConsensus(ABC):
             if key not in self.EXCLUDED_CONTENT_FIELDS
         )
 
-    def _validate_details_content(self, details: Any) -> bool:
+    def _validate_details_content(self, details: object) -> bool:
         """Validate the details field content."""
         if isinstance(details, dict):
             return self._check_content_fields(details)
@@ -142,7 +152,7 @@ class BaseConsensus(ABC):
             return not self._contains_forbidden_terms(details)
         return True
 
-    def validate_event_for_consensus(self, event: dict[str, Any]) -> bool:
+    def validate_event_for_consensus(self, event: Mapping[str, object]) -> bool:
         """
         Validate an event according to consensus-specific rules.
 
@@ -168,12 +178,14 @@ class BaseConsensus(ABC):
         return f"{self.__class__.__name__}(name={self.name}, config={self.config})"
 
 
-def _extract_zk_proof_data(block: Block) -> tuple[str | None, dict[str, Any]]:
+def _extract_zk_proof_data(block: Block) -> tuple[object, dict[str, object]]:
     """Extract ZK proof and details from block events."""
     events = block.to_event_list() if hasattr(block, 'to_event_list') else []
     for event in events:
         if event.get("event") == "consensus_finalization":
             details = event.get("details", {})
+            if not isinstance(details, dict):
+                raise TypeError("Consensus finalization details must be an object")
             return details.get("zk_proof"), details
     return None, {}
 
@@ -181,10 +193,10 @@ def _extract_zk_proof_data(block: Block) -> tuple[str | None, dict[str, Any]]:
 def _build_public_inputs(
     block: Block,
     previous_block: Block | None,
-    details: dict[str, Any]
-) -> dict[str, Any]:
+    details: Mapping[str, object]
+) -> dict[str, object]:
     """Build public inputs for ZK verification."""
-    old_state = details.get("previous_state")
+    old_state: object = details.get("previous_state")
     if old_state is None and previous_block:
         old_state = getattr(previous_block, 'merkle_root', None) or "genesis"
 
@@ -219,7 +231,7 @@ def _verify_block_zk_proof(block: Block, previous_block: Block | None = None) ->
             ]
             if proof_events:
                 try:
-                    verifier = get_zk_verifier()
+                    verifier: ZKVerifier = get_zk_verifier()
                     for event in proof_events:
                         metadata = event.get("metadata", {})
                         encoded = event.get("zk_proof")
@@ -250,7 +262,7 @@ def _verify_block_zk_proof(block: Block, previous_block: Block | None = None) ->
             block, previous_block, details
         )
 
-        zk_proof_bytes = bytes.fromhex(zk_proof)
+        zk_proof_bytes = bytes.fromhex(require_json_string(zk_proof))
         return verifier.verify(zk_proof_bytes, public_inputs)
 
     except Exception as e:

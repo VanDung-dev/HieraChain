@@ -1,12 +1,12 @@
 """Legacy rotating-leader consensus for existing PoF block histories."""
 
 import time
-from typing import Any
+from collections.abc import Mapping
 
 from nacl.encoding import HexEncoder
 from nacl.signing import SigningKey
 
-from hierachain.consensus.base_consensus import BaseConsensus, _verify_block_zk_proof
+from hierachain.consensus.base_consensus import BaseConsensus, ConsensusConfig, _verify_block_zk_proof
 from hierachain.core.block import Block
 from hierachain.security.secure_logging import get_security_logger
 from hierachain.security.security_utils import verify_signature
@@ -41,7 +41,7 @@ class ProofOfFederation(BaseConsensus):
     
         # Internal state
         self.validators: list[str] = []  # Ordered list of validator IDs
-        self.validator_metadata: dict[str, dict[str, Any]] = {}
+        self.validator_metadata: dict[str, dict[str, object]] = {}
         self._membership_epochs: list[tuple[int, tuple[str, ...]]] = []
         self._last_seen_height: int = -1
         self._signing_key: SigningKey | None = None
@@ -53,7 +53,7 @@ class ProofOfFederation(BaseConsensus):
                 logger.error("Invalid signing_key_hex for PoF: %s", e)
     
         # Configuration defaults (can be updated via settings)
-        self.config = {
+        self.config: ConsensusConfig = {
             "block_interval": 5.0,  # Federation timing is independent of PoA settings.
             "min_validators": 3,    # Minimum size for a valid federation
             "enforce_rotation": True
@@ -82,7 +82,7 @@ class ProofOfFederation(BaseConsensus):
         self._membership_epochs.append((effective_height, snapshot))
 
     def _membership_for_height(self, block_index: int) -> tuple[str, ...]:
-        members = tuple(self.validators)
+        members: tuple[str, ...] = tuple(self.validators)
         for effective_height, snapshot in self._membership_epochs:
             if effective_height > block_index:
                 break
@@ -90,7 +90,7 @@ class ProofOfFederation(BaseConsensus):
         return members
 
     def add_validator(
-        self, validator_id: str, metadata: dict[str, Any] | None = None
+        self, validator_id: str, metadata: Mapping[str, object] | None = None
     ) -> bool:
         """
         Add a validator to the federation.
@@ -139,7 +139,7 @@ class ProofOfFederation(BaseConsensus):
         return False
 
     def add_authority(
-        self, authority_id: str, metadata: dict[str, Any] | None = None
+        self, authority_id: str, metadata: Mapping[str, object] | None = None
     ) -> bool:
         """Alias for add_validator for compatibility."""
         return self.add_validator(authority_id, metadata)
@@ -302,7 +302,7 @@ class ProofOfFederation(BaseConsensus):
         if len(signatures) < required_count:
             return False
 
-        valid_count = 0
+        valid_count: int = 0
         seen_validators: set[str] = set()
 
         for sig_entry in signatures:
@@ -364,7 +364,7 @@ def _is_signature_valid(
     sig_entry: dict[str, str],
     message: bytes,
     validators: list[str],
-    validator_metadata: dict[str, Any],
+    validator_metadata: Mapping[str, Mapping[str, object]],
     seen_validators: set[str]
 ) -> bool:
     """Validate a single signature from the signatures list."""
@@ -378,7 +378,7 @@ def _is_signature_valid(
         return False
 
     public_key = validator_metadata.get(validator_id, {}).get("public_key")
-    if not public_key:
+    if not isinstance(public_key, str) or not public_key:
         return False
 
     from hierachain.security.security_utils import verify_signature
@@ -387,7 +387,7 @@ def _is_signature_valid(
 
 def _verify_block_quorum(
     block: Block,
-    validator_metadata: dict[str, dict[str, Any]],
+    validator_metadata: Mapping[str, Mapping[str, object]],
     signer_id: str | None = None
 ) -> bool:
     """Verify the block's federation signature using Ed25519.

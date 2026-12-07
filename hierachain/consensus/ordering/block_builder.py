@@ -4,7 +4,9 @@ Block builder for the HieraChain ordering service.
 
 import threading
 import time
-from typing import Any
+from _thread import RLock
+from collections.abc import Mapping
+from typing import cast
 
 from hierachain.consensus.ordering.types import PendingEvent
 
@@ -12,16 +14,16 @@ from hierachain.consensus.ordering.types import PendingEvent
 class BlockBuilder:
     """Builds blocks from ordered events"""
     
-    def __init__(self, config: dict[str, Any]) -> None:
-        self.config = config
-        self.block_size = config.get("block_size", 100)
-        self.batch_timeout = config.get("batch_timeout", 0.5)
+    def __init__(self, config: Mapping[str, object]) -> None:
+        self.config: Mapping[str, object] = config
+        self.block_size: int = cast(int, config.get("block_size", 100))
+        self.batch_timeout: float = cast(float, config.get("batch_timeout", 0.5))
         self.current_batch: list[PendingEvent] = []
         self.current_batch_ids: set[str] = set()
-        self.batch_start_time = time.time()
-        self._lock = threading.RLock()
+        self.batch_start_time: float = time.time()
+        self._lock: RLock = threading.RLock()
 
-    def add_event(self, event: PendingEvent) -> list[dict[str, Any]] | None:
+    def add_event(self, event: PendingEvent) -> list[dict[str, object]] | None:
         """Add event to current batch."""
         with self._lock:
             if event.event_id in self.current_batch_ids:
@@ -38,7 +40,7 @@ class BlockBuilder:
 
             return None
 
-    def force_create_block(self) -> list[dict[str, Any]] | None:
+    def force_create_block(self) -> list[dict[str, object]] | None:
         """Force creation of block from current batch"""
         with self._lock:
             return self._finalize_batch()
@@ -54,7 +56,7 @@ class BlockBuilder:
                 return True
             return False
 
-    def _finalize_batch(self) -> list[dict[str, Any]] | None:
+    def _finalize_batch(self) -> list[dict[str, object]] | None:
         """Return current batch event data and reset"""
         with self._lock:
             if not self.current_batch:

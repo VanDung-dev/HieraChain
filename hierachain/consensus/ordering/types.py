@@ -5,7 +5,7 @@ Ordering storage handler for the HieraChain ordering service.
 import time
 from dataclasses import dataclass
 from enum import Enum
-from typing import Any, NamedTuple
+from typing import Literal, NamedTuple, NotRequired, TypedDict
 
 JOURNAL_ADMITTED_AT = "_ordering_admitted_at"
 BLOCK_CUT_EVENT = "$SYSTEM_BLOCK_CUT"
@@ -51,20 +51,48 @@ class EventStatus(Enum):
     REJECTED = "rejected"
 
 
+class CertificationResult(TypedDict):
+    event_id: str
+    certified_at: float
+    valid: bool
+    validation_errors: list[str]
+    metadata: dict[str, object]
+    zk_verified: bool
+
+
+class EventStatusSnapshot(TypedDict):
+    event_id: str
+    status: Literal["pending", "processing", "certified", "ordered", "rejected"]
+    certification_result: CertificationResult | None
+    received_at: NotRequired[float]
+    channel_id: NotRequired[str]
+    submitter_org: NotRequired[str]
+
+
+class PendingEventSnapshot(TypedDict):
+    event_id: str
+    event_data: dict[str, object]
+    channel_id: str
+    submitter_org: str
+    received_at: float
+    status: str
+    certification_result: CertificationResult | None
+
+
 @dataclass(slots=True)
 class PendingEvent:
     """Event waiting to be ordered"""
     event_id: str
-    event_data: dict[str, Any]
+    event_data: dict[str, object]
     channel_id: str
     submitter_org: str
     received_at: float
     status: EventStatus
-    certification_result: dict[str, Any] | None = None
+    certification_result: CertificationResult | None = None
     signature_verified: bool = False
     admitted_at: float | None = None
     
-    def to_dict(self) -> dict[str, Any]:
+    def to_dict(self) -> PendingEventSnapshot:
         """Convert to dictionary"""
         return {
             "event_id": self.event_id,

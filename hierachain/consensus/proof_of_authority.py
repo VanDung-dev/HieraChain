@@ -9,11 +9,12 @@ Sub-Chains) have designated roles and permissions for block creation.
 import logging
 import math
 import time
-from typing import Any
+from collections.abc import Mapping
+from typing import TypedDict
 
 import pyarrow as pa
 
-from hierachain.consensus.base_consensus import BaseConsensus, _verify_block_zk_proof
+from hierachain.consensus.base_consensus import BaseConsensus, ConsensusConfig, _verify_block_zk_proof
 from hierachain.core.block import (
     Block,
     calculate_merkle_from_list,
@@ -24,6 +25,13 @@ from hierachain.core.utils import generate_hash
 from hierachain.security.security_utils import KeyPair
 
 logger = logging.getLogger(__name__)
+
+
+class AuthorityStatistics(TypedDict):
+    total_authorities: int
+    authorities: list[str]
+    authority_metadata: dict[str, dict[str, object]]
+    max_authorities: int
 
 
 class ProofOfAuthority(BaseConsensus):
@@ -51,14 +59,14 @@ class ProofOfAuthority(BaseConsensus):
         """
         super().__init__(name)
         self.authorities: set[str] = set()
-        self.authority_metadata: dict[str, dict[str, Any]] = {}
+        self.authority_metadata: dict[str, dict[str, object]] = {}
         self._authority_private_keys: dict[str, str] = {}
         self._membership_epochs: list[tuple[int, tuple[str, ...]]] = []
         self._last_seen_height: int = -1
         self.block_interval: float = block_interval if block_interval is not None else 0.0
         if not math.isfinite(self.block_interval) or self.block_interval < 0:
             raise ValueError("PoA block_interval must be finite and nonnegative")
-        self.config = {
+        self.config: ConsensusConfig = {
             "block_interval": self.block_interval,
             "require_authority_signature": True,
             "max_authorities": 100
@@ -70,7 +78,7 @@ class ProofOfAuthority(BaseConsensus):
     def add_authority(
         self,
         authority_id: str,
-        metadata: dict[str, Any] | None = None
+        metadata: Mapping[str, object] | None = None
     ) -> bool:
         """
         Add a new authority to the consensus mechanism.
@@ -86,7 +94,7 @@ class ProofOfAuthority(BaseConsensus):
 
         self.authorities.add(authority_id)
         meta = dict(metadata) if metadata is not None else {}
-        supplied_private_key = meta.pop("private_key", None)
+        supplied_private_key: object = meta.pop("private_key", None)
         if "public_key" not in meta:
             try:
                 kp = KeyPair()
@@ -130,7 +138,7 @@ class ProofOfAuthority(BaseConsensus):
         self._membership_epochs.append((effective_height, snapshot))
 
     def _membership_for_height(self, block_index: int) -> tuple[str, ...]:
-        members = tuple(sorted(self.authorities))
+        members: tuple[str, ...] = tuple(sorted(self.authorities))
         for effective_height, snapshot in self._membership_epochs:
             if effective_height > block_index:
                 break
@@ -252,7 +260,7 @@ class ProofOfAuthority(BaseConsensus):
             )
         return block
 
-    def _get_signature_metadata(self, block: Block) -> tuple[str, str, str, dict] | None:
+    def _get_signature_metadata(self, block: Block) -> tuple[str, str, str, dict[str, object]] | None:
         """Extract authority_id, signature, public_key, and details from block."""
         events = block.to_event_list()
         consensus_event = next(
@@ -263,8 +271,10 @@ class ProofOfAuthority(BaseConsensus):
             return None
 
         details = consensus_event.get("details", {})
+        if not isinstance(details, dict):
+            return None
         authority_id = details.get("authority_id")
-        if not authority_id or not self.is_authority(authority_id):
+        if not isinstance(authority_id, str) or not authority_id or not self.is_authority(authority_id):
             return None
 
         signature = details.get("authority_signature")
@@ -334,7 +344,7 @@ class ProofOfAuthority(BaseConsensus):
             return None
         return members[next_height % len(members)]
 
-    def get_authority_stats(self) -> dict[str, Any]:
+    def get_authority_stats(self) -> AuthorityStatistics:
         """Get statistics about authorities."""
         return {
             "total_authorities": len(self.authorities),
@@ -349,7 +359,7 @@ class ProofOfAuthority(BaseConsensus):
             "max_authorities": self.config["max_authorities"]
         }
 
-    def validate_event_for_consensus(self, event: dict[str, Any]) -> bool:
+    def validate_event_for_consensus(self, event: Mapping[str, object]) -> bool:
         """
         Validate an event according to PoA consensus rules.
 
@@ -408,7 +418,7 @@ def _create_authority_signature(
     return ""
 
 
-def _validate_entity_id(entity_id: Any) -> bool:
+def _validate_entity_id(entity_id: object) -> bool:
     """Validate optional entity_id structure."""
     if entity_id is None:
         return True

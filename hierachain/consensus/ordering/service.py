@@ -5,14 +5,16 @@ Coordinates between specialized components to provide ordering functionality.
 
 from __future__ import annotations
 
-import asyncio
 import copy
 import logging
 import threading
 import time
-from collections.abc import Callable
+from _thread import LockType, RLock
+from collections import deque
+from collections.abc import Callable, Mapping
+from concurrent.futures import CancelledError, Future
 from queue import Empty, Queue
-from typing import Any
+from typing import TYPE_CHECKING, SupportsFloat, SupportsIndex, TypedDict, cast
 
 from hierachain.config.settings import Settings
 from hierachain.consensus.ordering import admission, idempotency
@@ -21,7 +23,7 @@ from hierachain.consensus.ordering.certifier import EventCertifier
 from hierachain.consensus.ordering.journal_lookup import JournalEventLookup
 from hierachain.consensus.ordering.lifecycle import OrderingLifecycleMixin
 from hierachain.consensus.ordering.maintenance import OrderingMaintenance
-from hierachain.consensus.ordering.metrics import OrderingMetrics
+from hierachain.consensus.ordering.metrics import OrderingMetrics, OrderingStatistics
 from hierachain.consensus.ordering.processor import OrderingProcessor
 from hierachain.consensus.ordering.rejections import OrderingRejections
 from hierachain.consensus.ordering.storage import OrderingStorageHandler
@@ -31,6 +33,8 @@ from hierachain.consensus.ordering.types import (
     REJECTED_EVENT,
     EventAdmission,
     EventStatus,
+    EventStatusSnapshot,
+    OrderingNode,
     OrderingStatus,
     OrderingUnavailableError,
     PendingEvent,
@@ -40,7 +44,31 @@ from hierachain.core.block import Block
 from hierachain.core.event_contract import validate_event_id, validate_storable_event
 from hierachain.error_mitigation.journal import EventJournal
 
+if TYPE_CHECKING:
+    from hierachain.security.identity_loader import NodeIdentity
+
 logger = logging.getLogger(__name__)
+
+
+class _NodesStatus(TypedDict):
+    total: int
+    healthy: int
+    leader: str | None
+
+
+class _QueueStatus(TypedDict):
+    pending_events: int
+    event_pool_size: int
+    commit_queue_size: int
+
+
+class OrderingServiceStatus(TypedDict):
+    status: str
+    nodes: _NodesStatus
+    queues: _QueueStatus
+    blocks_created: int
+    configuration: dict[str, object]
+    statistics: OrderingStatistics
 
 
 class OrderingService(OrderingLifecycleMixin):
@@ -48,32 +76,36 @@ class OrderingService(OrderingLifecycleMixin):
     Facade for the Ordering Service package.
     Coordinates between specialized components to provide ordering functionality.
     """
+    node_identity: NodeIdentity
+    trusted_public_keys: dict[str, bytes]
+
     def __init__(
         self,
-        config: dict[str, Any],
-        nodes: list[Any] | None = None,
-        node_identity: Any | None = None,
+        config: Mapping[str, object],
+        nodes: list[OrderingNode] | None = None,
+        node_identity: NodeIdentity | None = None,
         genesis_block: Block | None = None,
         block_finalizer: Callable[[Block, Block | None], Block] | None = None,
         retain_bootstrap: bool = False,
     ) -> None:
-        self.config = config
-        self.enqueue_timeout = float(config.get("enqueue_timeout", 1.0))
+        self.config: dict[str, object] = config if isinstance(config, dict) else dict(config)
+        enqueue_timeout = cast(str | SupportsFloat | SupportsIndex, config.get("enqueue_timeout", 1.0))
+        self.enqueue_timeout: float = float(enqueue_timeout)
         if not 0 < self.enqueue_timeout <= 60:
             raise ValueError("enqueue_timeout must be between 0 and 60 seconds")
         self.block_finalizer: Callable[[Block, Block | None], Block] | None = block_finalizer
-        self.nodes = nodes or []
+        self.nodes: list[OrderingNode] = nodes or []
         from hierachain.security.identity_loader import require_block_identity
 
         self.node_identity, self.trusted_public_keys = require_block_identity(
-            node_identity, config.get("trusted_public_keys")
+            node_identity, cast(dict[str, bytes] | None, config.get("trusted_public_keys")),
         )
         self.config["trusted_public_keys"] = self.trusted_public_keys
-        self._commit_lock = threading.RLock()
-        self._lifecycle_lock = threading.Lock()
-        self._status = OrderingStatus.MAINTENANCE
+        self._commit_lock: RLock = threading.RLock()
+        self._lifecycle_lock: LockType = threading.Lock()
+        self._status: OrderingStatus = OrderingStatus.MAINTENANCE
         self._recovering: bool = False
-        self.should_stop = threading.Event()
+        self.should_stop: threading.Event = threading.Event()
         self.event_pool: Queue[PendingEvent] = Queue(
             maxsize=Settings.EVENT_POOL_MAX_SIZE
         )
@@ -83,12 +115,12 @@ class OrderingService(OrderingLifecycleMixin):
         self._unconfirmed_block: Block | None = None
 
         # Component Initialization
-        self.metrics = OrderingMetrics()
-        self.storage_handler = OrderingStorageHandler(config)
+        self.metrics: OrderingMetrics = OrderingMetrics()
+        self.storage_handler: OrderingStorageHandler = OrderingStorageHandler(self.config)
         try:
             self._open_journals()
             try:
-                persisted_blocks = self._read_verified_history()
+                persisted_blocks: list[Block] = self._read_verified_history()
                 if not persisted_blocks and genesis_block is not None:
                     self.storage_handler.save_block(genesis_block, self.storage_handler.chain_name)
                     persisted_blocks = [genesis_block]
@@ -100,7 +132,7 @@ class OrderingService(OrderingLifecycleMixin):
             raise
         self.storage_handler.last_block = persisted_blocks[-1] if persisted_blocks else None
         self.storage_handler.index_verified_events(persisted_blocks)
-        self.blocks_created = len(persisted_blocks)
+        self.blocks_created: int = len(persisted_blocks)
         self._bootstrap_blocks: list[Block] | None = persisted_blocks if retain_bootstrap else None
         self._recovery_blocks: list[Block] | None = persisted_blocks
         logger.info(
@@ -108,7 +140,7 @@ class OrderingService(OrderingLifecycleMixin):
             self.blocks_created
         )
 
-        batch_timeout = config.get("batch_timeout", 2.0)
+        batch_timeout: object = config.get("batch_timeout", 2.0)
         if not isinstance(batch_timeout, (int, float)) or not (0.1 <= batch_timeout <= 60.0):
             logger.warning(
                 "Invalid batch_timeout %s, using default 2.0. Must be between 0.1 and 60.0",
@@ -117,12 +149,12 @@ class OrderingService(OrderingLifecycleMixin):
             batch_timeout = 2.0
         self.config["batch_timeout"] = batch_timeout
 
-        self.certifier = EventCertifier()
-        self.block_builder = BlockBuilder(self.config)
+        self.certifier: EventCertifier = EventCertifier()
+        self.block_builder: BlockBuilder = BlockBuilder(self.config)
 
         # Complex Logic Handlers
-        self.processor = OrderingProcessor(self)
-        self.maintenance = OrderingMaintenance(self)
+        self.processor: OrderingProcessor = OrderingProcessor(self)
+        self.maintenance: OrderingMaintenance = OrderingMaintenance(self)
 
         # The processor replays the journal in recover_state_async().
         self._start_processing_thread()
@@ -136,7 +168,7 @@ class OrderingService(OrderingLifecycleMixin):
         return persisted_blocks
 
     def _open_journals(self) -> None:
-        storage_dir = self.config.get("storage_dir", "journal")
+        storage_dir = cast(str, self.config.get("storage_dir", "journal"))
         node_id = self.nodes[0].node_id if self.nodes else "unknown"
         self.journal = EventJournal(storage_dir=storage_dir, active_log_name=f"node_{node_id}_journal.arrow")
         try:
@@ -188,13 +220,13 @@ class OrderingService(OrderingLifecycleMixin):
             raise
 
     def receive_event(
-        self, event_data: dict[str, Any], channel_id: str, submitter_org: str
+        self, event_data: Mapping[str, object], channel_id: str, submitter_org: str
     ) -> str:
         """Submit a new event for ordering"""
         return self.receive_event_result(event_data, channel_id, submitter_org).event_id
 
     def receive_event_result(
-        self, event_data: dict[str, Any], channel_id: str, submitter_org: str
+        self, event_data: Mapping[str, object], channel_id: str, submitter_org: str
     ) -> EventAdmission:
         if self.status == OrderingStatus.MAINTENANCE:
             self.wait_for_active()
@@ -215,8 +247,9 @@ class OrderingService(OrderingLifecycleMixin):
         enriched_data = make_serializable(copy.deepcopy(event_data))
         if JOURNAL_ADMITTED_AT in enriched_data:
             raise ValueError(f"Reserved field in ordering event: {JOURNAL_ADMITTED_AT}")
-        supplied_event_id = enriched_data.get("event_id")
-        validate_event_id(supplied_event_id)
+        raw_event_id = enriched_data.get("event_id")
+        validate_event_id(raw_event_id)
+        supplied_event_id: str | None = raw_event_id if isinstance(raw_event_id, str) else None
         if supplied_event_id and supplied_event_id == idempotency.secure_request_alias(enriched_data):
             supplied_event_id = self._journal_lookup.resolve_secure_id(supplied_event_id, channel_id)
             enriched_data["event_id"] = supplied_event_id
@@ -250,7 +283,12 @@ class OrderingService(OrderingLifecycleMixin):
         return EventAdmission(event_id, enqueued)
 
     def _reuse_stable_event(
-        self, event_id: str, channel_id: str, submitter_org: str, event_data: dict[str, Any], checked_tip: Block | None,
+        self,
+        event_id: str,
+        channel_id: str,
+        submitter_org: str,
+        event_data: dict[str, object],
+        checked_tip: Block | None,
     ) -> bool:
         existing_kind, journal_row = self._find_stable_event(event_id, channel_id, event_data)
         if existing_kind != "journal":
@@ -275,15 +313,15 @@ class OrderingService(OrderingLifecycleMixin):
         self,
         event_id: str,
         channel_id: str,
-        candidate_data: dict[str, Any],
-    ) -> tuple[str | None, dict[str, Any] | None]:
+        candidate_data: dict[str, object],
+    ) -> tuple[str | None, dict[str, object] | None]:
         """Find an existing stable ID and validate its content across all tiers."""
         return idempotency.find_stable_event(
             self, event_id, channel_id, candidate_data
         )
 
     def _enqueue_event(
-        self, event: PendingEvent, journal_data: dict[str, Any] | None = None, *, checked_tip: Block | None
+        self, event: PendingEvent, journal_data: dict[str, object] | None = None, *, checked_tip: Block | None
     ) -> bool:
         """Reserve queue capacity before the durable write, then publish atomically."""
         return admission.enqueue_event(self, event, journal_data, checked_tip=checked_tip)
@@ -291,7 +329,7 @@ class OrderingService(OrderingLifecycleMixin):
     def is_event_in_flight(self, event_id: str) -> bool:
         return event_id in self.pending_events or event_id in self.storage_handler.processed_events
 
-    def reconcile_journal_event(self, event_data: dict[str, Any]) -> str:
+    def reconcile_journal_event(self, event_data: Mapping[str, object]) -> str:
         """Requeue a durable journal event without appending a second copy."""
         if not isinstance(event_data, dict):
             raise ValueError("event_data must be a dictionary")
@@ -336,7 +374,7 @@ class OrderingService(OrderingLifecycleMixin):
 
         return event_id
 
-    def is_journal_event_ordered(self, event_data: dict[str, Any]) -> bool:
+    def is_journal_event_ordered(self, event_data: dict[str, object]) -> bool:
         event_id = event_data.get("event_id")
         channel_id = event_data.get("channel_id")
         if not isinstance(event_id, str) or not isinstance(channel_id, str):
@@ -370,43 +408,49 @@ class OrderingService(OrderingLifecycleMixin):
         return block
 
     @property
-    def block_history(self):
+    def block_history(self) -> deque[Block]:
         return self.storage_handler.block_history
 
     @block_history.setter
-    def block_history(self, value):
+    def block_history(self, value: deque[Block]) -> None:
         self.storage_handler.block_history = value
 
-    def get_statistics(self) -> dict[str, Any]:
+    def get_statistics(self) -> OrderingStatistics:
         """Get current service metrics"""
         return self.metrics.get_stats()
 
-    def force_block_creation(self, timeout: float = 3.0) -> None:
+    def force_block_creation(self, timeout: float = 3.0) -> bool:
         """
-        Force the creation of a block from pending events.
+        Wait for the ordering processor to commit pending events and report completion.
 
         Args:
             timeout: Maximum time to wait for completion.
         """
-        if not hasattr(self, "loop") or not self.loop.is_running():
+        loop = self.loop if hasattr(self, "loop") else None
+        if loop is None or not loop.is_running():
             logger.warning(
                 "Ordering service loop NOT running. Cannot force block creation."
             )
-            return
+            return False
 
-        future = asyncio.run_coroutine_threadsafe(
-            self.processor.force_process_batch_async(),
-            self.loop
-        )
+        completion: Future[None] = Future()
         try:
-            future.result(timeout=timeout)
-            logger.debug(
-                "Forced block creation completed. QM=%s BC=%s",
-                self.commit_queue.qsize(),
-                self.blocks_created
-            )
-        except TimeoutError as e:
-            logger.error(f"Error forcing block creation: {e}")
+            loop.call_soon_threadsafe(self.processor.request_forced_batch, completion)
+            completion.result(timeout=timeout)
+        except TimeoutError:
+            completion.cancel()
+            logger.warning("Timed out waiting for forced block creation")
+            return False
+        except (CancelledError, RuntimeError) as e:
+            logger.warning("Forced block creation interrupted: %s", e)
+            return False
+
+        logger.debug(
+            "Forced block creation completed. QM=%s BC=%s",
+            self.commit_queue.qsize(),
+            self.blocks_created,
+        )
+        return True
 
     def lockdown(self, reason: str = "Manual lockdown") -> bool:
         """Enter lockdown mode"""
@@ -420,7 +464,7 @@ class OrderingService(OrderingLifecycleMixin):
         """Emergency clear of event pool"""
         return self.maintenance.flush_pool()
 
-    def get_service_status(self) -> dict[str, Any]:
+    def get_service_status(self) -> OrderingServiceStatus:
         """Get comprehensive service status information"""
         healthy_nodes = sum(1 for n in self.nodes if n.is_healthy())
         leader_node = next((n.node_id for n in self.nodes if n.is_leader), None)
@@ -446,14 +490,14 @@ class OrderingService(OrderingLifecycleMixin):
             "statistics": self.metrics.get_stats()
         }
 
-    def get_event_status(self, event_id: str, *, require_durable_rejection: bool = False) -> dict[str, Any] | None:
+    def get_event_status(self, event_id: str, *, require_durable_rejection: bool = False) -> EventStatusSnapshot | None:
         """Get the status of a specific event"""
         # Check pending events first
         pending = self.pending_events.get(event_id)
         if pending is not None and (not require_durable_rejection or pending.status != EventStatus.REJECTED):
             return {
                 "event_id": event_id,
-                "status": str(pending.status.value),
+                "status": pending.status.value,
                 "received_at": pending.received_at,
                 "channel_id": pending.channel_id,
                 "submitter_org": pending.submitter_org,
@@ -465,7 +509,7 @@ class OrderingService(OrderingLifecycleMixin):
         if processed is not None:
             return {
                 "event_id": event_id,
-                "status": str(processed.status.value),
+                "status": processed.status.value,
                 "received_at": processed.received_at,
                 "channel_id": processed.channel_id,
                 "submitter_org": processed.submitter_org,
@@ -492,6 +536,6 @@ class OrderingService(OrderingLifecycleMixin):
 
         return None
 
-    def add_validation_rule(self, rule: Callable) -> None:
+    def add_validation_rule(self, rule: Callable[[dict[str, object]], bool]) -> None:
         """Add a custom validation rule for events"""
         self.certifier.add_validation_rule(rule)

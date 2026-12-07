@@ -6,8 +6,9 @@ import asyncio
 import logging
 import threading
 import time
+from _thread import LockType, RLock
 from queue import Queue
-from typing import TYPE_CHECKING, Any, Protocol
+from typing import TYPE_CHECKING, Protocol, SupportsIndex, SupportsInt, cast
 
 from hierachain.consensus.ordering.processor import OrderingProcessor
 from hierachain.consensus.ordering.types import OrderingStatus, PendingEvent
@@ -18,18 +19,21 @@ if TYPE_CHECKING:
     from hierachain.consensus.ordering.metrics import OrderingMetrics
     from hierachain.consensus.ordering.rejections import OrderingRejections
     from hierachain.consensus.ordering.storage import OrderingStorageHandler
+    from hierachain.core.block import Block
     from hierachain.error_mitigation.journal import EventJournal
+    from hierachain.security.identity_loader import NodeIdentity
 
 logger = logging.getLogger(__name__)
 
 
 class OrderingLifecycleHost(Protocol):
-    config: dict[str, Any]
+    config: dict[str, object]
     should_stop: threading.Event
     processor: OrderingProcessor
     processing_thread: threading.Thread | None
     loop: asyncio.AbstractEventLoop
     event_pool: Queue[PendingEvent]
+    commit_queue: Queue[Block]
     storage_handler: OrderingStorageHandler
     journal: EventJournal
     rejections: OrderingRejections
@@ -37,10 +41,15 @@ class OrderingLifecycleHost(Protocol):
     certifier: EventCertifier
     metrics: OrderingMetrics
     pending_events: dict[str, PendingEvent]
+    node_identity: NodeIdentity
+    blocks_created: int
+    enqueue_timeout: float
+    _unconfirmed_block: Block | None
+    _recovery_blocks: list[Block] | None
     _status: OrderingStatus
     _recovering: bool
-    _commit_lock: threading.RLock
-    _lifecycle_lock: threading.Lock
+    _commit_lock: RLock
+    _lifecycle_lock: LockType
 
     @property
     def status(self) -> OrderingStatus: ...
@@ -75,8 +84,9 @@ class OrderingLifecycleMixin(OrderingLifecycleHost):
 
     def _init_processing_thread(self) -> None:
         """Entry point for the background processing thread with watchdog restart."""
-        max_restarts = int(self.config.get("processor_max_restarts", 5))
-        failures = 0
+        restart_setting = cast(str | SupportsInt | SupportsIndex, self.config.get("processor_max_restarts", 5))
+        max_restarts = int(restart_setting)
+        failures: int = 0
         while not self.should_stop.is_set():
             was_active = self.status == OrderingStatus.ACTIVE
             self.loop = asyncio.new_event_loop()

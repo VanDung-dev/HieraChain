@@ -7,9 +7,9 @@ from __future__ import annotations
 import logging
 import time
 from collections import deque
-from collections.abc import Iterable
+from collections.abc import Iterable, Mapping, Sequence
 from contextlib import closing
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, cast
 
 from hierachain.adapters.database.base.sql_adapter import SQLBase
 from hierachain.adapters.database.sqlite_adapter import SQLiteAdapter
@@ -39,18 +39,18 @@ def _verify_chain_links(blocks: list[Block]) -> None:
 
 
 def _block_from_dict(
-    data: dict[str, Any], trusted_public_keys: dict[str, bytes]
+    data: Mapping[str, object], trusted_public_keys: dict[str, bytes]
 ) -> Block:
     """Create a Block from dictionary data with hash verification."""
     block = object.__new__(Block)
-    block.index = data["index"]
-    block.timestamp = data["timestamp"]
-    block.previous_hash = data["previous_hash"]
-    block.nonce = data.get("nonce", 0)
-    block.creator_id = data.get("creator_id")
-    block.signature = data.get("signature")
-    block.merkle_root = data.get("merkle_root") or ""
-    block._events = convert_events_to_arrow(data["events"])
+    block.index = cast(int, data["index"])
+    block.timestamp = cast(float, data["timestamp"])
+    block.previous_hash = cast(str, data["previous_hash"])
+    block.nonce = cast(int, data.get("nonce", 0))
+    block.creator_id = cast(str | None, data.get("creator_id"))
+    block.signature = cast(str | None, data.get("signature"))
+    block.merkle_root = cast(str, data.get("merkle_root") or "")
+    block._events = convert_events_to_arrow(cast(Sequence[Mapping[str, object]], data["events"]))
 
     calculated_merkle_root = block.calculate_merkle_root()
     if block.merkle_root != calculated_merkle_root:
@@ -62,7 +62,7 @@ def _block_from_dict(
 
     # Recompute hash and compare with stored hash.
     # Verify the header only after checking the events against their Merkle root.
-    stored_hash = data["hash"]
+    stored_hash = cast(str, data["hash"])
     computed_hash = block.calculate_hash()
     if stored_hash != computed_hash:
         raise ValueError(
@@ -78,26 +78,26 @@ def _block_from_dict(
 
 class OrderingStorageHandler:
     """Manages persistent storage and caching for blocks and events"""
-    def __init__(self, config: dict[str, Any]) -> None:
-        self.config = config
-        trusted_public_keys = config.get("trusted_public_keys")
+    def __init__(self, config: Mapping[str, object]) -> None:
+        self.config: Mapping[str, object] = config
+        trusted_public_keys = cast(dict[str, bytes] | None, config.get("trusted_public_keys"))
         self.trusted_public_keys: dict[str, bytes] = (
             trusted_public_keys
             if trusted_public_keys is not None
             else load_trusted_block_keys(settings.BLOCK_TRUSTED_KEYS_FILE)
         )
-        self.storage = self._create_storage()
+        self.storage: SQLiteAdapter | PostgresAdapter | RedisLedgerAdapter = self._create_storage()
         self._memory_snapshot: bytes | None = None
-        cache_size = config.get("block_cache_size", 100)
+        cache_size = cast(int, config.get("block_cache_size", 100))
         self.block_history: deque[Block] = deque(maxlen=cache_size)
         self.last_block: Block | None = None
         self.processed_events: dict[str, PendingEvent] = {}
-        self.chain_name = config.get("chain_name")
+        self.chain_name: str | None = cast(str | None, config.get("chain_name"))
         self._ordered_event_ids: set[str] | None = set() if self._storage_location()[0] == "redis" else None
 
     def _storage_location(self) -> tuple[str, str]:
-        backend = (self.config.get("storage_backend") or "").strip().lower()
-        db_url = self.config.get("db_url") or ""
+        backend = cast(str, self.config.get("storage_backend") or "").strip().lower()
+        db_url = cast(str, self.config.get("db_url") or "")
         return resolve_storage(backend, db_url)
 
     def _create_storage(self) -> SQLiteAdapter | PostgresAdapter | RedisLedgerAdapter:
@@ -176,9 +176,9 @@ class OrderingStorageHandler:
         
         # Consume timing state only for events in the persisted block.
         current_time = time.time()
-        block_latency = 0.0
+        block_latency: float = 0.0
         for event in block_data["events"]:
-            event_id = event.get("event_id")
+            event_id: object = event.get("event_id")
             if isinstance(event_id, str):
                 pending = self.processed_events.pop(event_id, None)
                 if pending is not None:
@@ -199,7 +199,7 @@ class OrderingStorageHandler:
         rows = self.storage.get_blocks_from_index(start_index, chain_name=self.chain_name)
         return self._load_verified_rows(rows, start_index)
 
-    def _load_verified_rows(self, rows: Iterable[dict[str, Any]], start_index: int) -> list[Block]:
+    def _load_verified_rows(self, rows: Iterable[Mapping[str, object]], start_index: int) -> list[Block]:
         blocks = []
         for expected_index, data in enumerate(rows, start=start_index):
             if data["index"] != expected_index:

@@ -4,9 +4,14 @@ Ordering maintenance and emergency operations for the HieraChain ordering servic
 
 import logging
 import queue
+from _thread import RLock
+from typing import TYPE_CHECKING
 
 from hierachain.consensus.ordering.types import OrderingStatus
 from hierachain.consensus.ordering.utils import dump_forensic_data
+
+if TYPE_CHECKING:
+    from hierachain.consensus.ordering.lifecycle import OrderingLifecycleHost
 
 logger = logging.getLogger(__name__)
 
@@ -14,9 +19,9 @@ logger = logging.getLogger(__name__)
 class OrderingMaintenance:
     """Handles emergency and maintenance operations for the ordering service"""
 
-    def __init__(self, service) -> None:
-        self.service = service
-        self._status_lock = service._commit_lock
+    def __init__(self, service: "OrderingLifecycleHost") -> None:
+        self.service: OrderingLifecycleHost = service
+        self._status_lock: RLock = service._commit_lock
 
     def lockdown(self, reason: str = "Unspecified maintenance") -> bool:
         """Wait for an in-flight commit, then freeze ordering until resumed."""
@@ -52,7 +57,7 @@ class OrderingMaintenance:
 
     def flush_pool(self) -> int:
         """Clear all pending events from the pool (emergency use only)"""
-        count = 0
+        count: int = 0
         while not self.service.event_pool.empty():
             try:
                 self.service.event_pool.get_nowait()

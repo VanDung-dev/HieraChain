@@ -2,6 +2,7 @@
 
 import hashlib
 import threading
+from _thread import LockType
 from collections.abc import Callable
 from typing import Protocol, TypeAlias
 
@@ -25,7 +26,7 @@ class JournalEventLookup:
         self.journal: JournalTailReader = journal
         self.fingerprint: Callable[[JournalRecord], bytes] = fingerprint
         self._secure_alias: Callable[[JournalRecord], str | None] | None = secure_alias
-        self._lock = threading.Lock()
+        self._lock: LockType = threading.Lock()
         self._cursor: JournalCursor | None = None
         self._entries: dict[str, tuple[str, bytes] | None] = {}
         self._secure_ids: dict[tuple[str, str], str] = {}
@@ -73,7 +74,7 @@ class JournalEventLookup:
         An older journal-only hit still reads history to recover its payload.
         """
         with self._lock:
-            matching_row = self._refresh(event_id)
+            matching_row: JournalRecord | None = self._refresh(event_id)
             if event_id not in self._entries:
                 return None
             expected = (channel_id, hashlib.sha256(self.fingerprint(candidate)).digest())

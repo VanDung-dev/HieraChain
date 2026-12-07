@@ -5,19 +5,31 @@ Block builder for the HieraChain ordering service.
 import asyncio
 import logging
 import time
-from typing import Any
+from _thread import RLock
+from collections.abc import Mapping
+from queue import Queue
+from typing import TYPE_CHECKING, SupportsFloat, SupportsIndex
 
 from hierachain.consensus.ordering.types import BLOCK_CUT_EVENT, OrderingPausedError, OrderingStatus
 from hierachain.core.block import Block
 from hierachain.security.identity_loader import block_signer
 from hierachain.security.verify.block_verifier import sign_block
 
+if TYPE_CHECKING:
+    from hierachain.consensus.ordering.block_builder import BlockBuilder
+    from hierachain.consensus.ordering.lifecycle import OrderingLifecycleHost
+    from hierachain.consensus.ordering.metrics import OrderingMetrics
+    from hierachain.consensus.ordering.storage import OrderingStorageHandler
+    from hierachain.error_mitigation.journal import EventJournal
+
 logger = logging.getLogger(__name__)
 
 
-def _configured_block_spacing(config: Any) -> float:
+def _configured_block_spacing(config: Mapping[str, object]) -> float:
     try:
         value = config.get("block_spacing") or 0.0
+        if not isinstance(value, (str, bytes, bytearray, SupportsFloat, SupportsIndex)):
+            return 0.0
         spacing = float(value)
     except (AttributeError, TypeError, ValueError):
         return 0.0
@@ -26,21 +38,21 @@ def _configured_block_spacing(config: Any) -> float:
 
 class OrderingBlockManager:
     """Manages block creation, hashing, and committing to storage"""
-    def __init__(self, service) -> None:
-        self.service = service
-        self.storage_handler = service.storage_handler
-        self.block_builder = service.block_builder
-        self.metrics = service.metrics
-        self.journal = service.journal
-        self.commit_queue = service.commit_queue
-        self.config = service.config
+    def __init__(self, service: "OrderingLifecycleHost") -> None:
+        self.service: OrderingLifecycleHost = service
+        self.storage_handler: OrderingStorageHandler = service.storage_handler
+        self.block_builder: BlockBuilder = service.block_builder
+        self.metrics: OrderingMetrics = service.metrics
+        self.journal: EventJournal = service.journal
+        self.commit_queue: Queue[Block] = service.commit_queue
+        self.config: Mapping[str, object] = service.config
         
         # Serialize persistence with lockdown and status transitions.
-        self._block_index_lock = service._commit_lock
-        self.block_spacing = _configured_block_spacing(self.config)
-        self._spacing_lock = asyncio.Lock()
+        self._block_index_lock: RLock = service._commit_lock
+        self.block_spacing: float = _configured_block_spacing(self.config)
+        self._spacing_lock: asyncio.Lock = asyncio.Lock()
 
-    async def create_block_async(self, events: list[dict[str, Any]]) -> None:
+    async def create_block_async(self, events: list[dict[str, object]]) -> None:
         """Create a block asynchronously by offloading Merkle tree calculation."""
         if not events:
             return
@@ -116,7 +128,10 @@ class OrderingBlockManager:
                 raise
 
     def _persist_and_publish(self, block: Block) -> None:
-        event_count, block_latency = self.storage_handler.save_block(block, self.config.get("chain_name"))
+        chain_name = self.config.get("chain_name")
+        if chain_name is not None and not isinstance(chain_name, str):
+            raise TypeError("Ordering chain_name must be a string")
+        event_count, block_latency = self.storage_handler.save_block(block, chain_name)
         bootstrap = getattr(self.service, "_bootstrap_blocks", None)
         if bootstrap is not None:
             bootstrap.append(block)

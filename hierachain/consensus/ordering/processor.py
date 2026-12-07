@@ -5,8 +5,10 @@ Ordering processor for the HieraChain ordering service.
 import asyncio
 import logging
 import time
+from collections.abc import Mapping, Sequence
+from concurrent.futures import Future
 from queue import Empty
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, cast
 
 from hierachain.consensus.ordering.block_manager import OrderingBlockManager
 from hierachain.consensus.ordering.recovery import OrderingRecovery
@@ -34,11 +36,11 @@ def _should_process_batch(
     block_timeout: bool,
 ) -> bool:
     """Decide whether the current batch cycle should trigger processing."""
-    if batch and (is_full or is_timeout or is_forced):
+    if is_forced:
         return True
-    if not batch and block_timeout:
-        return True
-    return False
+    if batch:
+        return is_full or is_timeout
+    return block_timeout
 
 
 def _extract_verification_items(
@@ -84,7 +86,7 @@ def _handle_certified_event(
     storage_handler: "OrderingStorageHandler",
     pending_events: dict[str, PendingEvent],
     metrics: "OrderingMetrics",
-) -> list[dict[str, Any]] | None:
+) -> list[dict[str, object]] | None:
     """Mark event as certified and add to block builder.
 
     Returns raw_block_data if a block was formed, else None.
@@ -105,25 +107,25 @@ class OrderingProcessor:
         self.service: 'OrderingLifecycleHost' = service
         
         # Internal components
-        self.block_manager = OrderingBlockManager(service)
-        self.recovery = OrderingRecovery(service, self)
+        self.block_manager: OrderingBlockManager = OrderingBlockManager(service)
+        self.recovery: OrderingRecovery = OrderingRecovery(service, self)
         
         # Batch management
         self.current_batch: list[PendingEvent] = []
-        self.last_batch_time = time.time()
-        self.force_process = asyncio.Event()
+        self.last_batch_time: float = time.time()
+        self._force_requests: set[Future[None]] = set()
 
-        self.batch_size = (
-            service.config.get("batch_size") or service.config.get("block_size") or 100
+        self.batch_size: int = cast(
+            int, service.config.get("batch_size") or service.config.get("block_size") or 100,
         )
-        self.batch_timeout = service.config.get("batch_timeout", 0.1)
+        self.batch_timeout: float = cast(float, service.config.get("batch_timeout", 0.1))
 
     async def run_async(self) -> None:
         """Main async processing loop"""
         await self._initialize_service()
-        
-        while not self.service.should_stop.is_set():
-            try:
+
+        try:
+            while not self.service.should_stop.is_set():
                 if self.service.status == OrderingStatus.LOCKDOWN:
                     await asyncio.sleep(0.05)
                     continue
@@ -135,10 +137,14 @@ class OrderingProcessor:
                     self.last_batch_time,
                     self.batch_size,
                 )
-            except Exception as e:
-                logger.error("Error in processor loop; stopping in MAINTENANCE: %s", e)
-                self._mark_processing_failed()
-                raise
+        except Exception as e:
+            logger.error("Error in processor loop; stopping in MAINTENANCE: %s", e)
+            self._mark_processing_failed()
+            raise
+        finally:
+            for request in self._force_requests:
+                request.cancel()
+            self._force_requests.clear()
 
     async def _initialize_service(self) -> None:
         """Perform service initialization and state recovery"""
@@ -211,6 +217,9 @@ class OrderingProcessor:
 
         self._drain_event_pool(batch)
 
+        if self._force_requests:
+            return
+
         if len(batch) < self.batch_size:
             if not batch:
                 await self._wait_and_drain_event(batch)
@@ -228,7 +237,10 @@ class OrderingProcessor:
         """
         is_full = len(batch) >= batch_size
         is_timeout = (time.time() - last_batch_time) > self.batch_timeout
-        is_forced = self.force_process.is_set()
+        if self._force_requests:
+            self._force_requests = {request for request in self._force_requests if not request.cancelled()}
+        force_requests = tuple(self._force_requests)
+        is_forced = bool(force_requests)
 
         should_act = _should_process_batch(
             batch, is_full,
@@ -244,10 +256,14 @@ class OrderingProcessor:
             await self.process_batch(list(batch))
             batch.clear()
 
-        await self.block_manager.check_timeout_block_creation(force=is_forced)
+        flush_builder = is_forced and self.service.event_pool.empty()
+        await self.block_manager.check_timeout_block_creation(force=flush_builder)
 
-        if is_forced:
-            self.force_process.clear()
+        if flush_builder:
+            self._force_requests.difference_update(force_requests)
+            for request in force_requests:
+                if request.set_running_or_notify_cancel():
+                    request.set_result(None)
 
         return time.time()
 
@@ -262,11 +278,8 @@ class OrderingProcessor:
         if pending_event.status is EventStatus.REJECTED:
             raise ValueError(f"Replay rejected event {pending_event.event_id}")
 
-    async def force_process_batch_async(self) -> None:
-        """Force immediate processing of current batch and block creation"""
-        self.force_process.set()
-        # Give the loop a chance to pick it up
-        await asyncio.sleep(0.05)
+    def request_forced_batch(self, completion: Future[None]) -> None:
+        self._force_requests.add(completion)
 
     async def process_batch(self, batch: list[PendingEvent]) -> None:
         """Process a batch of events with parallel signature verification"""
@@ -281,13 +294,13 @@ class OrderingProcessor:
 
     async def _verify_batch_signatures_async(
         self,
-        verification_items: list[dict],
+        verification_items: Sequence[Mapping[str, object]],
         events_to_verify: list[PendingEvent],
     ) -> None:
         """Execute parallel batch signature verification using the process pool."""
         try:
             if len(verification_items) < 4:
-                results = verify_batch_signatures(verification_items)
+                results: list[bool] = verify_batch_signatures(verification_items)
             else:
                 results = await asyncio.to_thread(
                     verify_batch_signatures, verification_items

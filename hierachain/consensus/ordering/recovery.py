@@ -6,6 +6,7 @@ ordering service.
 import logging
 import time
 from hashlib import sha256
+from typing import TYPE_CHECKING
 
 from hierachain.adapters.database.postgres_adapter import PostgresAdapter
 from hierachain.consensus.ordering.idempotency import (
@@ -18,30 +19,43 @@ from hierachain.consensus.ordering.types import BLOCK_CUT_EVENT, EventStatus, Pe
 from hierachain.consensus.ordering.utils import generate_event_id, make_serializable
 from hierachain.core.event_contract import EventStorageError, validate_storable_event
 
+if TYPE_CHECKING:
+    from hierachain.consensus.ordering.block_manager import OrderingBlockManager
+    from hierachain.consensus.ordering.lifecycle import OrderingLifecycleHost
+    from hierachain.consensus.ordering.processor import OrderingProcessor
+    from hierachain.consensus.ordering.rejections import OrderingRejections
+    from hierachain.error_mitigation.journal import EventJournal
+
 logger = logging.getLogger(__name__)
 
 
-def _fingerprint(event: dict) -> bytes:
+def _fingerprint(event: dict[str, object]) -> bytes:
     return sha256(event_content_fingerprint(event)).digest()
 
 
-def _get_event_id(event_data: dict) -> str:
+def _get_event_id(event_data: dict[str, object]) -> str:
     """Extract event ID from event data"""
+    return generate_event_id(event_data, _journal_channel_id(event_data))
+
+
+def _journal_channel_id(event_data: dict[str, object]) -> str:
     channel_id = event_data.get("channel_id", "recovery")
-    return generate_event_id(event_data, channel_id)
+    if not isinstance(channel_id, str):
+        raise ValueError("Invalid channel ID in the ordering journal")
+    return channel_id
 
 
-def _is_block_cut_marker(event_data: dict) -> bool:
+def _is_block_cut_marker(event_data: dict[str, object]) -> bool:
     """Check if event is a system block cut marker"""
     return event_data.get("event") == BLOCK_CUT_EVENT and not event_data.get("event_id")
 
 
-def _extract_block_index(event_data: dict) -> int | None:
+def _extract_block_index(event_data: dict[str, object]) -> int | None:
     """Extract block index from block cut marker event data"""
     details = event_data.get("details", {})
-    block_index_raw = details.get("block_index")
+    block_index_raw: object = details.get("block_index") if isinstance(details, dict) else None
 
-    if block_index_raw is None:
+    if not isinstance(block_index_raw, (str, int, float, bytes, bytearray)):
         return None
 
     try:
@@ -53,12 +67,12 @@ def _extract_block_index(event_data: dict) -> int | None:
 
 class OrderingRecovery:
     """Handles state recovery from the event journal"""
-    def __init__(self, service, processor) -> None:
-        self.service = service
-        self.processor = processor
-        self.journal = service.journal
-        self.block_manager = processor.block_manager
-        self.rejections = getattr(service, "rejections", None)
+    def __init__(self, service: "OrderingLifecycleHost", processor: "OrderingProcessor") -> None:
+        self.service: OrderingLifecycleHost = service
+        self.processor: OrderingProcessor = processor
+        self.journal: EventJournal = service.journal
+        self.block_manager: OrderingBlockManager = processor.block_manager
+        self.rejections: OrderingRejections | None = getattr(service, "rejections", None)
         self._committed_fingerprints: dict[str, bytes] = {}
         self._replayed_fingerprints: dict[str, tuple[str, bytes]] = {}
 
@@ -83,8 +97,8 @@ class OrderingRecovery:
 
     async def _replay_journal_events(self) -> tuple[int, int]:
         """Replay all events from journal, returning (restored_count, skipped_count)"""
-        count = 0
-        skipped_events = 0
+        count: int = 0
+        skipped_events: int = 0
         
         recovery_blocks = getattr(self.service, "_recovery_blocks", None)
         try:
@@ -110,18 +124,21 @@ class OrderingRecovery:
 
         return count, skipped_events
 
-    async def _process_single_journal_entry(self, event_data: dict | None) -> str:
+    async def _process_single_journal_entry(self, event_data: dict[str, object] | None) -> str:
         """
         Process a single journal entry.
         Returns: "restored" or "skipped"; failures raise with event context.
         """
-        event_id = "unknown"
+        event_id: str = "unknown"
         try:
             if event_data is None:
                 raise ValueError("Null event entry in journal")
 
             event_data = make_serializable(event_data)
-            event_id = event_data.get("event_id") or _get_event_id(event_data)
+            raw_event_id = event_data.get("event_id")
+            if raw_event_id and not isinstance(raw_event_id, str):
+                raise ValueError("Invalid event ID in the ordering journal")
+            event_id = raw_event_id if isinstance(raw_event_id, str) and raw_event_id else _get_event_id(event_data)
             
             # Handle block cut marker
             if _is_block_cut_marker(event_data):
@@ -134,7 +151,7 @@ class OrderingRecovery:
                     raise ValueError("Ordering journal content conflicts with the stored block")
                 return "skipped"
 
-            channel_id = event_data.get("channel_id", "recovery")
+            channel_id = _journal_channel_id(event_data)
             previous = self._replayed_fingerprints.get(event_id)
             if previous is not None:
                 fingerprint = _fingerprint(event_data)
@@ -157,7 +174,7 @@ class OrderingRecovery:
                 f"Journal recovery failed for event {event_id}"
             ) from e
 
-    def _is_event_already_stored(self, event_id: str, event_data: dict) -> bool:
+    def _is_event_already_stored(self, event_id: str, event_data: dict[str, object]) -> bool:
         """Check if event already exists in storage"""
         stored = get_ordered_event(self.service, event_id)
         chain_name = self.service.config.get("chain_name")
@@ -172,9 +189,9 @@ class OrderingRecovery:
             raise ValueError("Ordering journal content conflicts with the stored block")
         return True
 
-    async def _replay_event(self, event_data: dict, event_id: str) -> bool:
+    async def _replay_event(self, event_data: dict[str, object], event_id: str) -> bool:
         """Replay a single event through the processor"""
-        channel_id = event_data.get("channel_id", "recovery")
+        channel_id = _journal_channel_id(event_data)
         admitted_at = admitted_at_from_journal(event_data)
         content = event_body_from_journal(event_data) if admitted_at is not None else dict(event_data)
         content["event_id"] = event_id
@@ -198,7 +215,7 @@ class OrderingRecovery:
         await self.processor.process_replayed_event(pending_event)
         return pending_event.status is not EventStatus.REJECTED
 
-    async def _handle_block_cut_marker_async(self, event_data: dict) -> None:
+    async def _handle_block_cut_marker_async(self, event_data: dict[str, object]) -> None:
         """Handle block cut markers during recovery"""
         block_index = _extract_block_index(event_data)
         
