@@ -13,13 +13,15 @@ from __future__ import annotations
 
 import threading
 import time
+from _thread import RLock
 from contextlib import ExitStack
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING
 
 from hierachain.config.settings import settings
 from hierachain.hierarchical.federation import Federation
 from hierachain.hierarchical.hierarchy_manager import bootstrap, storage_factory
 from hierachain.hierarchical.hierarchy_manager.chain_ops import ChainOperationsMixin
+from hierachain.hierarchical.hierarchy_manager.contracts import HierarchyRegistrySnapshot, SystemStatistics
 from hierachain.hierarchical.hierarchy_manager.org_ops import (
     OrganizationOperationsMixin,
 )
@@ -34,6 +36,11 @@ from hierachain.hierarchical.multi_org import MultiOrgNetwork
 if TYPE_CHECKING:
     from hierachain.domains.chains.domain_chain import DomainChain
     from hierachain.hierarchical.channel import Channel
+    from hierachain.hierarchical.hierarchy_manager.storage_factory import StorageBackend
+    from hierachain.hierarchical.multi_org import Organization
+    from hierachain.hierarchical.private_data import PrivateCollection
+    from hierachain.hierarchical.transaction_manager import CrossChainTransactionManager
+    from hierachain.security.identity_loader import NodeIdentity
 
 
 class HierarchyManager(
@@ -53,36 +60,36 @@ class HierarchyManager(
     - Coordination of cross-chain transactions (via TransactionManager)
     """
 
-    def __init__(self, name: str = "MainChain", node_identity: Any | None = None) -> None:
+    def __init__(self, name: str = "MainChain", node_identity: NodeIdentity | None = None) -> None:
         """Initialize main chain."""
         self.main_chain: MainChain = MainChain(name, node_identity=node_identity)
         self.sub_chains: dict[str, DomainChain] = {}
         self.system_started_at: float = time.time()
-        self.node_identity = self.main_chain.node_identity
+        self.node_identity: NodeIdentity = self.main_chain.node_identity
 
         self.auto_proof_submission: bool = settings.AUTO_PROOF_SUBMISSION
         self.proof_submission_interval: int = settings.PROOF_SUBMISSION_INTERVAL
 
-        self.system_stats: dict[str, Any] = {
+        self.system_stats: SystemStatistics = {
             "total_transactions": 0,
             "total_blocks": 0,
             "active_chains": 0,
         }
 
-        self.organizations: dict[str, Any] = {}
+        self.organizations: dict[str, Organization] = {}
         self.chain_access: dict[str, dict[str, list[str]]] = {}
         self.network: MultiOrgNetwork | None = None
         self.channels: dict[str, Channel] = {}
-        self.private_collections: dict[str, Any] = {}
-        self._registry_lock = threading.RLock()
-        self._registry_state: dict[str, Any] | None = None
+        self.private_collections: dict[str, PrivateCollection] = {}
+        self._registry_lock: RLock = threading.RLock()
+        self._registry_state: HierarchyRegistrySnapshot | None = None
         self._registry_mutating: bool = False
         self.federation_channel: str = settings.FEDERATION_CHANNEL
-        self.federation = Federation(self)
+        self.federation: Federation = Federation(self)
 
-        self._transaction_manager: Any | None = None
-        self._recovery_ready = False
-        self._closed = False
+        self._transaction_manager: CrossChainTransactionManager | None = None
+        self._recovery_ready: bool = False
+        self._closed: bool = False
 
         bootstrap.initialize(self, node_identity)
         self._recovery_ready = True
@@ -115,10 +122,10 @@ class HierarchyManager(
         return self.main_chain
 
     @staticmethod
-    def _create_storage() -> Any | None:
+    def _create_storage() -> StorageBackend | None:
         return storage_factory.create_storage_backend()
 
-    def set_main_chain(self, main_chain) -> None:
+    def set_main_chain(self, main_chain: MainChain) -> None:
         self.main_chain = main_chain
 
     def __str__(self) -> str:

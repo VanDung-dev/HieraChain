@@ -3,43 +3,79 @@
 from __future__ import annotations
 
 import threading
-from collections.abc import Callable
-from typing import TYPE_CHECKING, Any, Protocol, TypeVar
+from collections.abc import Callable, Mapping
+from typing import TYPE_CHECKING, NotRequired, Protocol, TypedDict, TypeVar
 
 if TYPE_CHECKING:
+    from hierachain.cluster.cross_level_sync import CrossLevelSyncManager
+    from hierachain.domains.chains.domain_chain import DomainChain
     from hierachain.hierarchical.channel import Channel
+    from hierachain.hierarchical.hierarchy_manager.storage_factory import StorageBackend
+    from hierachain.hierarchical.main_chain.base import MainChain
+    from hierachain.hierarchical.multi_org import MSPConfig, MultiOrgNetwork, Organization, OrganizationMember
+    from hierachain.hierarchical.private_data import PrivateCollection, PrivateCollectionSnapshot
     from hierachain.hierarchical.sub_chain import SubChain
+    from hierachain.hierarchical.transaction_manager import CrossChainTransactionManager
     from hierachain.security.identity_loader import NodeIdentity
 
 RegistryResult = TypeVar("RegistryResult")
 
 
+class SystemStatistics(TypedDict):
+    total_transactions: int
+    total_blocks: int
+    active_chains: int
+    system_uptime: NotRequired[float]
+
+
+class RegistryOrganization(TypedDict):
+    msp: MSPConfig
+    members: dict[str, OrganizationMember]
+
+
+class RegistryChannel(TypedDict):
+    organizations: list[str]
+    policy: dict[str, object]
+    status: str
+    private_collections: dict[str, PrivateCollectionSnapshot]
+    ledger: NotRequired[Mapping[str, object]]
+
+
+class HierarchyRegistrySnapshot(TypedDict):
+    organizations: dict[str, RegistryOrganization]
+    channels: dict[str, RegistryChannel]
+    chain_access: NotRequired[dict[str, dict[str, list[str]]]]
+    _revision: NotRequired[str]
+    _channel_ledger_version: NotRequired[int]
+    _private_collection_key_version: NotRequired[int]
+
+
 class HierarchyHost(Protocol):
     """Attributes and collaborators provided by the concrete composition root."""
 
-    main_chain: Any
-    sub_chains: dict[str, Any]
-    storage: Any
+    main_chain: MainChain
+    sub_chains: dict[str, DomainChain]
+    storage: StorageBackend | None
     auto_proof_submission: bool
     proof_submission_interval: int
     system_started_at: float
-    system_stats: dict[str, Any]
-    cross_level_sync: Any
-    organizations: dict[str, Any]
-    channels: dict[str, Any]
+    system_stats: SystemStatistics
+    cross_level_sync: CrossLevelSyncManager | None
+    organizations: dict[str, Organization]
+    channels: dict[str, Channel]
     chain_access: dict[str, dict[str, list[str]]]
-    private_collections: dict[str, Any]
-    network: Any
+    private_collections: dict[str, PrivateCollection]
+    network: MultiOrgNetwork | None
     node_identity: NodeIdentity
     _registry_lock: threading.RLock
-    _registry_state: dict[str, Any] | None
+    _registry_state: HierarchyRegistrySnapshot | None
     _registry_mutating: bool
-    _transaction_manager: Any
+    _transaction_manager: CrossChainTransactionManager | None
     _recovery_ready: bool
     _closed: bool
 
     @property
-    def transaction_manager(self) -> Any: ...
+    def transaction_manager(self) -> CrossChainTransactionManager: ...
 
     def _mutate_registry(
         self, change: Callable[[], RegistryResult], failure_message: str
@@ -49,9 +85,9 @@ class HierarchyHost(Protocol):
 
     def _persist_hierarchy_registry(self) -> bool: ...
 
-    def _hierarchy_registry_snapshot(self) -> dict[str, Any]: ...
+    def _hierarchy_registry_snapshot(self) -> HierarchyRegistrySnapshot: ...
 
-    def _apply_hierarchy_registry(self, state: dict[str, Any]) -> None: ...
+    def _apply_hierarchy_registry(self, state: Mapping[str, object]) -> None: ...
 
     def _channel_registry_revision(self) -> str | None: ...
 
@@ -59,6 +95,8 @@ class HierarchyHost(Protocol):
 
     def add_sub_chain(self, chain_name: str, sub_chain: SubChain, *, persist: bool = True) -> None: ...
 
-    def get_sub_chain(self, name: str) -> Any: ...
+    def get_sub_chain(self, name: str) -> DomainChain | None: ...
+
+    def get_organization(self, org_id: str) -> Organization | None: ...
 
     def submit_proof_to_main_chain(self, sub_chain_name: str) -> bool: ...

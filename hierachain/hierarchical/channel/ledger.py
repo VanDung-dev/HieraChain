@@ -5,13 +5,17 @@ ChannelLedger — block storage and event journaling for channels.
 import logging
 import threading
 import time
-from collections.abc import Iterable
+from _thread import RLock
+from collections.abc import Callable, Iterable, Mapping
 from copy import deepcopy
 from hashlib import sha256
 from itertools import islice
-from typing import Any, Callable
+from typing import TypedDict, cast
 
-from hierachain.core.block import Block, convert_events_to_arrow
+import pyarrow.compute as pc
+
+from hierachain.adapters.database.contract import ChannelLedgerStorage
+from hierachain.core.block import Block, BlockSnapshot, convert_events_to_arrow
 from hierachain.core.event_contract import (
     EventConflictError,
     canonical_event_content,
@@ -19,6 +23,7 @@ from hierachain.core.event_contract import (
     validate_storable_event,
 )
 from hierachain.hierarchical.channel.query import _filter_block_events
+from hierachain.hierarchical.channel.types import ChannelEventStatus
 from hierachain.security.identity_loader import NodeIdentity, block_signer, require_block_identity
 from hierachain.security.verify.block_verifier import get_block_verifier, sign_block
 
@@ -29,11 +34,16 @@ class ChannelEventConflict(EventConflictError):
     pass
 
 
-def _event_fingerprint(event: dict[str, Any]) -> bytes:
+class ChannelLedgerSnapshot(TypedDict):
+    blocks: list[BlockSnapshot]
+    pending_events: list[dict[str, object]]
+
+
+def _event_fingerprint(event: Mapping[str, object]) -> bytes:
     return sha256(canonical_event_content(event, ignored_fields=("timestamp", "channel_event"))).digest()
 
 
-def _index_events(index: dict[str, bytes | None], events: Iterable[dict[str, Any]]) -> None:
+def _index_events(index: dict[str, bytes | None], events: Iterable[Mapping[str, object]]) -> None:
     updates: dict[str, bytes | None] = {}
     for event in events:
         event_id = event.get("event_id")
@@ -46,6 +56,9 @@ def _index_events(index: dict[str, bytes | None], events: Iterable[dict[str, Any
 
 
 class ChannelLedger:
+    node_identity: NodeIdentity
+    trusted_public_keys: dict[str, bytes]
+
     def __init__(
         self,
         node_identity: NodeIdentity | None = None,
@@ -56,31 +69,34 @@ class ChannelLedger:
             node_identity, trusted_public_keys
         )
         self.blocks: list[Block] = []
-        self.current_block_events: list[dict[str, Any]] = []
-        self.height = 0
-        self.last_block_hash = "0"
-        self._lock = threading.RLock()
-        self._storage: Any | None = None
+        self.current_block_events: list[dict[str, object]] = []
+        self.height: int = 0
+        self.last_block_hash: str = "0"
+        self._lock: RLock = threading.RLock()
+        self._storage: ChannelLedgerStorage | None = None
         self._registry_revision: Callable[[], str | None] | None = None
-        self._sequence = 0
+        self._sequence: int = 0
         self._event_fingerprints: dict[str, bytes | None] = {}
         self.channel_id: str | None = channel_id
 
-    def bind_storage(self, storage: Any, registry_revision: Callable[[], str | None]) -> None:
+    def bind_storage(self, storage: object, registry_revision: Callable[[], str | None]) -> None:
         """Use an initialized durable channel stream instead of registry snapshots."""
         if not callable(getattr(storage, "append_channel_record", None)) or not callable(
             getattr(storage, "load_channel_records", None)
         ):
             raise RuntimeError("Storage does not support durable channel ledgers")
-        self._storage = storage
+        self._storage = cast(ChannelLedgerStorage, storage)
         self._registry_revision = registry_revision
 
-    def refresh(self) -> list[dict[str, Any]]:
+    def refresh(self) -> list[dict[str, object]]:
         """Validate and apply only unseen durable records, returning new accepted events."""
         if self._storage is None:
             return []
+        channel_id = self.channel_id
+        if channel_id is None:
+            raise RuntimeError("A durable channel ledger requires a channel ID")
         with self._lock:
-            suffix = self._storage.load_channel_records(self.channel_id, after_sequence=self._sequence)
+            suffix = self._storage.load_channel_records(channel_id, after_sequence=self._sequence)
             if (
                 not isinstance(suffix, dict) or not isinstance(suffix.get("revision"), int)
                 or not isinstance(suffix.get("records"), list)
@@ -92,7 +108,7 @@ class ChannelLedger:
             block_count, pending_count = len(previous_blocks), len(previous_pending)
             previous_sequence, previous_hash = self._sequence, self.last_block_hash
             accepted = []
-            indexed_count = 0
+            indexed_count: int = 0
             try:
                 for record in suffix["records"]:
                     accepted.extend(self._replay_record(record))
@@ -111,7 +127,7 @@ class ChannelLedger:
                 raise
             return accepted
 
-    def _replay_record(self, record: dict[str, Any]) -> list[dict[str, Any]]:
+    def _replay_record(self, record: object) -> list[dict[str, object]]:
         if not isinstance(record, dict):
             raise RuntimeError("Invalid durable channel ledger record")
         kind, data = record.get("kind"), record.get("data")
@@ -145,7 +161,7 @@ class ChannelLedger:
             return []
         raise RuntimeError("Invalid durable channel ledger record")
 
-    def _validate_pending_event(self, event: Any) -> None:
+    def _validate_pending_event(self, event: object) -> None:
         if (
             not isinstance(event, dict) or not event.get("entity_id") or not event.get("event")
             or (self.channel_id is not None and event.get("channel_id") != self.channel_id)
@@ -164,7 +180,7 @@ class ChannelLedger:
         ):
             raise RuntimeError("Invalid signed channel block history")
 
-    def snapshot(self) -> dict[str, Any]:
+    def snapshot(self) -> ChannelLedgerSnapshot:
         """Export both committed blocks and accepted events for durable recovery."""
         with self._lock:
             return {
@@ -172,7 +188,7 @@ class ChannelLedger:
                 "pending_events": deepcopy(self.current_block_events),
             }
 
-    def restore(self, snapshot: dict[str, Any]) -> None:
+    def restore(self, snapshot: Mapping[str, object]) -> None:
         """Validate the complete signed history before replacing local state."""
         if not isinstance(snapshot, dict):
             raise RuntimeError("Invalid channel ledger snapshot")
@@ -199,19 +215,22 @@ class ChannelLedger:
             self.height = len(blocks)
             self.last_block_hash = blocks[-1].hash if blocks else "0"
 
-    def _save(self, record: dict[str, Any]) -> bool:
+    def _save(self, record: Mapping[str, object]) -> bool:
         """A managed ledger must persist successfully before acknowledging a change."""
         if self._storage is None:
             return True
+        channel_id = self.channel_id
+        if channel_id is None:
+            raise RuntimeError("A durable channel ledger requires a channel ID")
         revision = self._registry_revision() if self._registry_revision is not None else None
         if self._storage.append_channel_record(
-            self.channel_id, record, expected_sequence=self._sequence, expected_registry_revision=revision,
+            channel_id, record, expected_sequence=self._sequence, expected_registry_revision=revision,
         ) is not True:
             raise RuntimeError("Failed to persist channel ledger")
         self._sequence += 1
         return True
 
-    def add_event(self, event: dict[str, Any]) -> bool:
+    def add_event(self, event: Mapping[str, object]) -> bool:
         if not isinstance(event, dict):
             logger.warning("ChannelLedger: Rejected event - not a dict")
             return False
@@ -237,15 +256,16 @@ class ChannelLedger:
             fingerprint = _event_fingerprint(accepted) if event_id is not None else None
             self._save({"kind": "event", "data": accepted})
             self.current_block_events.append(accepted)
-            if event_id is not None:
+            if isinstance(event_id, str):
                 self._event_fingerprints[event_id] = fingerprint
             return True
 
-    def is_event_retry(self, event: dict[str, Any]) -> bool:
+    def is_event_retry(self, event: Mapping[str, object]) -> bool:
         event_id = event.get("event_id")
         if event_id is None:
             return False
         validate_event_id(event_id)
+        assert isinstance(event_id, str)
         with self._lock:
             if event_id not in self._event_fingerprints:
                 return False
@@ -253,7 +273,7 @@ class ChannelLedger:
                 raise ChannelEventConflict("Event ID is already bound to different channel event content")
             return True
 
-    def get_event_status(self, event_id: str) -> str | None:
+    def get_event_status(self, event_id: str) -> ChannelEventStatus | None:
         with self._lock:
             if event_id not in self._event_fingerprints:
                 return None
@@ -291,8 +311,8 @@ class ChannelLedger:
         return block
 
     def get_events_by_filter(
-        self, filter_func, filter_expr: Any | None = None
-    ) -> list[dict[str, Any]]:
+        self, filter_func: Callable[[Mapping[str, object]], bool], filter_expr: pc.Expression | None = None
+    ) -> list[dict[str, object]]:
         events = []
         for block in self.blocks:
             events.extend(_filter_block_events(block, filter_func, filter_expr))

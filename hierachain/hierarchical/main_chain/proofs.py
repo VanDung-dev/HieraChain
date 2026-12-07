@@ -2,19 +2,42 @@
 Proof helper functions for Main Chain.
 """
 
+from __future__ import annotations
+
 import logging
 import time
-from collections.abc import Iterable
-from typing import Any
+from collections.abc import Iterable, Mapping
+from typing import TYPE_CHECKING, TypedDict, cast
 
 from hierachain.cluster.cross_level_sync_types import ProofAnchorConflict
 from hierachain.config.settings import settings
 from hierachain.consensus.ordering.storage import _block_from_dict
 from hierachain.core.block import Block
+from hierachain.core.event_contract import event_timestamp
 from hierachain.core.proof_contract import find_proof_at_index, iter_proof_events
-from hierachain.security.verify.zk_verifier import ZKVerificationError
+from hierachain.security.verify.zk_verifier import ZKVerificationError, ZKVerifier
+
+if TYPE_CHECKING:
+    from hierachain.hierarchical.main_chain.base import MainChain
 
 logger = logging.getLogger(__name__)
+
+
+class ProofReceipt(TypedDict):
+    proof_id: str | None
+    proof_hash: str
+    timestamp: float
+    block_index: int
+    latest_block_index: int | None
+    zk_proof_included: bool
+
+
+class RecentProof(TypedDict):
+    block_index: int
+    sub_chain: str
+    proof_hash: str
+    metadata: Mapping[str, object]
+    timestamp: float
 
 
 def _is_valid_hash_format(hash_str: str) -> bool:
@@ -29,7 +52,7 @@ def _is_valid_hash_format(hash_str: str) -> bool:
 
 
 def _find_proof_in_events(
-    events: Iterable[dict[str, Any]], proof_hash: str, sub_chain_name: str
+    events: Iterable[Mapping[str, object]], proof_hash: str, sub_chain_name: str
 ) -> bool:
     """Check if a proof exists in a list of events."""
     for event in events:
@@ -45,31 +68,32 @@ def _find_proof_in_events(
 
 
 def _proof_already_recorded(
-    chain: Any, sub_chain_name: str, proof_hash: str
+    chain: MainChain, sub_chain_name: str, proof_hash: str
 ) -> bool:
     """Find an existing pending or recorded proof while the MainChain is locked."""
     return _find_proof_in_events(iter_proof_events(chain, sub_chain_name), proof_hash, sub_chain_name)
 
 
 def _filter_proofs_by_sub_chain(
-    events: list[dict[str, Any]], sub_chain_name: str
-) -> list[dict[str, Any]]:
+    events: list[dict[str, object]], sub_chain_name: str
+) -> list[dict[str, object]]:
     """Filter events list for proof submissions from a specific sub-chain."""
     return [
         event
         for event in events
         if (
             event.get("event") == "proof_submission"
-            and event.get("details", {}).get("sub_chain_name") == sub_chain_name
+            and isinstance(details := event.get("details"), dict)
+            and details.get("sub_chain_name") == sub_chain_name
         )
     ]
 
 
 def _record_proof_on_main_chain(
-    chain: Any,
+    chain: MainChain,
     sub_chain_name: str,
     proof_hash: str,
-    sanitized_metadata: dict[str, Any],
+    sanitized_metadata: dict[str, object],
     zk_verified: bool,
     zk_proof: bytes | None,
     *,
@@ -80,9 +104,11 @@ def _record_proof_on_main_chain(
         anchored_index = sanitized_metadata.get("latest_block_index")
         existing = find_proof_at_index(chain, sub_chain_name, anchored_index) if type(anchored_index) is int else None
         if existing is not None:
+            details = cast(Mapping[str, object], existing["details"])
+            metadata = cast(Mapping[str, object], existing["metadata"])
             if (
-                existing["details"].get("proof_hash") == proof_hash
-                and existing["metadata"].get("latest_merkle_root") == sanitized_metadata.get("latest_merkle_root")
+                details.get("proof_hash") == proof_hash
+                and metadata.get("latest_merkle_root") == sanitized_metadata.get("latest_merkle_root")
             ):
                 return True
             if not allow_replacement:
@@ -91,7 +117,7 @@ def _record_proof_on_main_chain(
             return True
         proof_id = f"PROOF-{chain.proof_sequence + 1}"
         current_time = time.time()
-        event: dict[str, Any] = {
+        event: dict[str, object] = {
             "entity_id": sub_chain_name,
             "event": "proof_submission",
             "timestamp": current_time,
@@ -115,13 +141,14 @@ def _record_proof_on_main_chain(
         return True
 
 
-def _persist_main_chain_blocks(chain: Any, candidate: Block | None = None) -> bool:
+def _persist_main_chain_blocks(chain: MainChain, candidate: Block | None = None) -> bool:
     storage = chain.proof_storage
+    if storage is None:
+        return False
     checkpoint = chain._verified_proof_tip
-    use_checkpoint = checkpoint is not None and checkpoint[0] is storage
-    start_index = 0
-    previous_hash = "0"
-    if use_checkpoint:
+    start_index: int = 0
+    previous_hash: str = "0"
+    if checkpoint is not None and checkpoint[0] is storage:
         _, tip_index, tip_hash = checkpoint
         if tip_index >= len(chain.chain) or chain.chain[tip_index].hash != tip_hash:
             return False
@@ -139,9 +166,9 @@ def _persist_main_chain_blocks(chain: Any, candidate: Block | None = None) -> bo
     for index, block in enumerate(blocks, start=start_index):
         if block.index != index or block.previous_hash != previous_hash:
             return False
-        stored = storage.get_block_by_index(block.index, chain.name)
+        stored: Mapping[str, object] | None = storage.get_block_by_index(block.index, chain.name)
         if stored is None:
-            data = block.to_dict()
+            data = dict(block.to_dict())
             data["chain_name"] = chain.name
             data["metadata"] = {
                 "merkle_root": block.merkle_root,
@@ -157,53 +184,53 @@ def _persist_main_chain_blocks(chain: Any, candidate: Block | None = None) -> bo
         previous_hash = block.hash
 
     if confirmed:
-        _index_verified_proofs(chain, confirmed, reset=not use_checkpoint)
-        tip = confirmed[-1]
-        chain._verified_proof_tip = (storage, tip.index, tip.hash)
+        _index_verified_proofs(chain, confirmed, reset=start_index == 0)
+        confirmed_tip = confirmed[-1]
+        chain._verified_proof_tip = (storage, confirmed_tip.index, confirmed_tip.hash)
     return True
 
 
-def _refresh_durable_proofs(chain: Any) -> None:
+def _refresh_durable_proofs(chain: MainChain) -> None:
     """Build public proof counters and indexes from verified stored blocks."""
     _index_verified_proofs(chain, chain.chain, reset=True)
     tip = chain.chain[-1]
     chain._verified_proof_tip = (chain.proof_storage, tip.index, tip.hash)
 
 
-def _index_verified_proofs(chain: Any, blocks: Iterable[Any], *, reset: bool = False) -> None:
+def _index_verified_proofs(chain: MainChain, blocks: Iterable[Block], *, reset: bool = False) -> None:
     index: dict[str, list[int]] = {}
-    latest: dict[str, dict[str, Any]] = {}
-    recent: list[dict[str, Any]] = []
+    latest: dict[str, ProofReceipt] = {}
+    recent: list[RecentProof] = []
     for block in blocks:
         for event in block.to_event_list():
             if event.get("event") != "proof_submission":
                 continue
-            details = event.get("details", {})
-            sub_name = details.get("sub_chain_name")
-            proof_hash = details.get("proof_hash")
+            details = event.get("details")
+            sub_name = details.get("sub_chain_name") if isinstance(details, dict) else None
+            proof_hash = details.get("proof_hash") if isinstance(details, dict) else None
             if not isinstance(sub_name, str) or not isinstance(proof_hash, str):
                 raise ValueError("Invalid durable MainChain proof")
             block_indices = index.setdefault(sub_name, [])
             if not block_indices or block_indices[-1] != block.index:
                 block_indices.append(block.index)
+            proof_id = details.get("proof_id") if isinstance(details, dict) else None
+            metadata = event.get("metadata", {})
+            anchored_index = metadata.get("latest_block_index") if isinstance(metadata, dict) else None
+            timestamp = event_timestamp(event)
             latest[sub_name] = {
-                "proof_id": details.get("proof_id"),
+                "proof_id": proof_id if isinstance(proof_id, str) else None,
                 "proof_hash": proof_hash,
-                "timestamp": event["timestamp"],
+                "timestamp": timestamp,
                 "block_index": block.index,
-                "latest_block_index": (
-                    event.get("metadata", {}).get("latest_block_index")
-                    if isinstance(event.get("metadata"), dict)
-                    else None
-                ),
+                "latest_block_index": anchored_index if type(anchored_index) is int else None,
                 "zk_proof_included": event.get("zk_proof") is not None,
             }
             recent.append({
                 "block_index": block.index,
                 "sub_chain": sub_name,
                 "proof_hash": proof_hash,
-                "metadata": event.get("metadata", {}),
-                "timestamp": event["timestamp"],
+                "metadata": cast(Mapping[str, object], metadata),
+                "timestamp": timestamp,
             })
     if reset:
         chain.proof_count = 0
@@ -219,14 +246,14 @@ def _index_verified_proofs(chain: Any, blocks: Iterable[Any], *, reset: bool = F
 
 
 def _verify_proof_in_main_chain(
-    chain: Any, proof_hash: str, sub_chain_name: str
+    chain: MainChain, proof_hash: str, sub_chain_name: str
 ) -> bool:
     """Verify a proof exists in the Main Chain using the proof index."""
     # Use index to avoid full chain scan
     block_indices = chain.proof_index.get(sub_chain_name, [])
     for idx in block_indices:
         if idx < len(chain.chain):
-            events = _durable_block_events(chain, chain.chain[idx])
+            events: list[dict[str, object]] = _durable_block_events(chain, chain.chain[idx])
             if _find_proof_in_events(events, proof_hash, sub_chain_name):
                 return True
 
@@ -240,10 +267,10 @@ def _verify_proof_in_main_chain(
 
 
 def _get_proofs_by_sub_chain_from_main_chain(
-    chain: Any, sub_chain_name: str
-) -> list[dict[str, Any]]:
+    chain: MainChain, sub_chain_name: str
+) -> list[dict[str, object]]:
     """Get all proofs submitted by a specific Sub-Chain using the proof index."""
-    proofs: list[dict[str, Any]] = []
+    proofs: list[dict[str, object]] = []
     
     # Use index to avoid full chain scan
     block_indices = chain.proof_index.get(sub_chain_name, [])
@@ -256,10 +283,10 @@ def _get_proofs_by_sub_chain_from_main_chain(
 
 
 def _durable_block_events(
-    chain: Any, block: Any, *, strict: bool = False
-) -> list[dict[str, Any]]:
+    chain: MainChain, block: Block, *, strict: bool = False
+) -> list[dict[str, object]]:
     """Read only signed block events confirmed in durable storage."""
-    storage = getattr(chain, "proof_storage", None)
+    storage = chain.proof_storage
     if storage is None or not callable(getattr(storage, "get_block_by_index", None)):
         if strict:
             raise RuntimeError("Durable MainChain storage is unavailable")
@@ -280,10 +307,10 @@ def _durable_block_events(
 
 
 def _verify_zk_proof_helper(
-    zk_verifier: Any,
+    zk_verifier: ZKVerifier | None,
     sub_chain_name: str,
     proof_hash: str,
-    metadata: dict[str, Any],
+    metadata: Mapping[str, object],
     zk_proof: bytes | None
 ) -> bool:
     """Verify ZK proof if enabled and provided."""

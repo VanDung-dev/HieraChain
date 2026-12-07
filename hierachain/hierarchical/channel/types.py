@@ -2,9 +2,18 @@
 Shared types for the Channel package.
 """
 
+from collections.abc import Mapping
 from dataclasses import dataclass, field
 from enum import Enum
-from typing import Any
+from typing import Literal, TypeAlias, TypedDict
+
+ChannelEventStatus: TypeAlias = Literal["pending", "ordered"]
+
+
+class ChannelEventStatistics(TypedDict):
+    total_events: int
+    events_by_type: dict[str, int]
+    events_by_org: dict[str, int]
 
 
 class ChannelStatus(Enum):
@@ -26,9 +35,9 @@ class Organization:
     name: str
     msp_id: str
     endpoints: list[str]
-    certificates: dict[str, Any]
+    certificates: Mapping[str, object]
     roles: set[str]
-    member_registry: dict[str, dict[str, Any]] = field(
+    member_registry: Mapping[str, Mapping[str, object]] = field(
         default_factory=dict, repr=False, compare=False
     )
 

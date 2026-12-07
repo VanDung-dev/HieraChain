@@ -3,7 +3,7 @@ from __future__ import annotations
 import time
 from collections.abc import Callable
 from dataclasses import dataclass
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING
 from uuid import UUID
 
 from hierachain.consensus.proof_of_authority import ProofOfAuthority
@@ -51,9 +51,9 @@ class _FederationState:
         self.grants: dict[UUID, SignedFederationRecord] = {}
         self.revocations: dict[tuple[str, UUID], SignedFederationRecord] = {}
         self.receipts: dict[UUID, dict[tuple[str, str], SignedFederationRecord]] = {}
-        self.index = 0
+        self.index: int = 0
         self.head: str | None = None
-        self.last_recorded_at = 0
+        self.last_recorded_at: int = 0
 
     @staticmethod
     def artifact(publication: Publication) -> tuple[str, str, str]:
@@ -192,7 +192,7 @@ class Federation:
         )
 
     @staticmethod
-    def _replay(state: _FederationState, channel: Channel, issuer_org: str, events: list[dict[str, Any]]) -> None:
+    def _replay(state: _FederationState, channel: Channel, issuer_org: str, events: list[dict[str, object]]) -> None:
         identity = channel.ledger.node_identity
         for event in events:
             if event.get("event") != FEDERATION_EVENT:

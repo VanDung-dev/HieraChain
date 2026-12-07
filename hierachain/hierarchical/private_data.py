@@ -11,15 +11,16 @@ import json
 import logging
 import os
 import time
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from enum import Enum
-from typing import Any, cast
+from typing import NotRequired, TypedDict, cast
 
 from cryptography.exceptions import InvalidTag
 from cryptography.fernet import Fernet, InvalidToken
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 
-from hierachain.serialization import dumps_canonical_json, loads_json
+from hierachain.serialization import JSONValue, dumps_canonical_json, loads_json
 
 logger = logging.getLogger(__name__)
 
@@ -50,7 +51,7 @@ def _unwrap_collection_key(wrapped: str, channel_id: str, name: str) -> bytes:
         raise RuntimeError("Could not authenticate the stored private collection key") from exc
 
 
-def _check_submitter(entry: "PrivateDataEntry", query_params: dict[str, Any]) -> bool:
+def _check_submitter(entry: "PrivateDataEntry", query_params: Mapping[str, object]) -> bool:
     """Check if the submitter organization matches query parameters."""
     return (
         "submitter_org" not in query_params or
@@ -58,33 +59,33 @@ def _check_submitter(entry: "PrivateDataEntry", query_params: dict[str, Any]) ->
     )
 
 
-def _check_timestamp(entry: "PrivateDataEntry", query_params: dict[str, Any]) -> bool:
+def _check_timestamp(entry: "PrivateDataEntry", query_params: Mapping[str, object]) -> bool:
     """Check if the entry timestamp falls within query ranges."""
     if (
         "min_timestamp" in query_params and
-        entry.timestamp < query_params["min_timestamp"]
+        entry.timestamp < cast(float, query_params["min_timestamp"])
     ):
         return False
     if (
         "max_timestamp" in query_params and
-        entry.timestamp > query_params["max_timestamp"]
+        entry.timestamp > cast(float, query_params["max_timestamp"])
     ):
         return False
     return True
 
 
 def _check_block_height(
-    entry: "PrivateDataEntry", query_params: dict[str, Any]
+    entry: "PrivateDataEntry", query_params: Mapping[str, object]
 ) -> bool:
     """Check if the entry block height meets query criteria."""
     return (
         "min_block_height" not in query_params or
-        entry.block_height >= query_params["min_block_height"]
+        entry.block_height >= cast(int, query_params["min_block_height"])
     )
 
 
 def _entry_matches_query(
-    entry: "PrivateDataEntry", query_params: dict[str, Any]
+    entry: "PrivateDataEntry", query_params: Mapping[str, object]
 ) -> bool:
     """Check if a private data entry matches the query criteria."""
     return (
@@ -109,18 +110,58 @@ class EndorsementPolicy(Enum):
     SPECIFIC_COUNT = "SPECIFIC_COUNT"
 
 
-@dataclass
-class PrivateDataEntry:
-    """Private data entry with metadata"""
+class CollectionConfiguration(TypedDict):
+    block_to_purge: int
+    endorsement_policy: EndorsementPolicy
+    min_endorsements: int
+    max_peer_count: int
+    require_peer_count: int
+    member_only_read: bool
+    member_only_write: bool
+
+
+class CollectionStatistics(TypedDict):
+    total_entries: int
+    entries_by_org: dict[str, int]
+    purged_entries: int
+    failed_endorsements: int
+
+
+class PrivateEntrySnapshot(TypedDict):
     key: str
-    encrypted_value: bytes
-    metadata: dict[str, Any]
+    encrypted_value: str
+    metadata: dict[str, object]
     timestamp: float
     block_height: int
     endorsements: list[str]
     hash_value: str
 
-    def to_dict(self) -> dict[str, Any]:
+
+class PrivateCollectionSnapshot(TypedDict):
+    config: dict[str, object]
+    status: str
+    created_at: float
+    last_activity: float
+    current_block_height: int
+    data_store: dict[str, PrivateEntrySnapshot]
+    statistics: CollectionStatistics
+    organizations: list[str]
+    encryption_key: NotRequired[str]
+    wrapped_key: NotRequired[str]
+
+
+@dataclass
+class PrivateDataEntry:
+    """Private data entry with metadata"""
+    key: str
+    encrypted_value: bytes
+    metadata: dict[str, object]
+    timestamp: float
+    block_height: int
+    endorsements: list[str]
+    hash_value: str
+
+    def to_dict(self) -> PrivateEntrySnapshot:
         """Convert to dictionary for storage"""
         return {
             "key": self.key,
@@ -133,16 +174,17 @@ class PrivateDataEntry:
         }
 
     @classmethod
-    def from_dict(cls, data: dict[str, Any]) -> 'PrivateDataEntry':
+    def from_dict(cls, data: Mapping[str, object]) -> 'PrivateDataEntry':
         """Create from dictionary"""
+        entry = cast(PrivateEntrySnapshot, data)
         return cls(
-            key=data["key"],
-            encrypted_value=bytes.fromhex(data["encrypted_value"]),
-            metadata=data["metadata"],
-            timestamp=data["timestamp"],
-            block_height=data["block_height"],
-            endorsements=data["endorsements"],
-            hash_value=data["hash_value"]
+            key=entry["key"],
+            encrypted_value=bytes.fromhex(entry["encrypted_value"]),
+            metadata=entry["metadata"],
+            timestamp=entry["timestamp"],
+            block_height=entry["block_height"],
+            endorsements=entry["endorsements"],
+            hash_value=entry["hash_value"]
         )
 
 
@@ -156,7 +198,7 @@ class PrivateCollection:
     """
 
     def __init__(
-        self, name: str, organizations: dict[str, Any], config: dict[str, Any]
+        self, name: str, organizations: Mapping[str, object], config: Mapping[str, object]
     ) -> None:
         """
         Initialize private data collection.
@@ -167,38 +209,40 @@ class PrivateCollection:
             config: Collection configuration including block-to-purge and endorsements
         """
         self.name: str = name
-        self.organizations = organizations  # Dict[org_id, Organization]
-        self.config = config
-        self.status = CollectionStatus.ACTIVE
+        self.organizations: dict[str, object] = (
+            organizations if isinstance(organizations, dict) else dict(organizations)
+        )
+        self.config: Mapping[str, object] = config
+        self.status: CollectionStatus = CollectionStatus.ACTIVE
 
         # Private data store
         self.data_store: dict[str, PrivateDataEntry] = {}
 
         # Collection metadata
-        self.created_at = time.time()
-        self.last_activity = time.time()
-        self.current_block_height = 0
+        self.created_at: float = time.time()
+        self.last_activity: float = time.time()
+        self.current_block_height: int = 0
 
         # Configuration settings
-        self.metadata: dict[str, Any] = {
-            "block_to_purge": config.get("block_to_purge", 1000),
+        self.metadata: CollectionConfiguration = {
+            "block_to_purge": cast(int, config.get("block_to_purge", 1000)),
             "endorsement_policy": EndorsementPolicy(
                 config.get("endorsement_policy", "MAJORITY")
             ),
-            "min_endorsements": config.get("min_endorsements", 2),
-            "max_peer_count": config.get("max_peer_count", len(organizations)),
-            "require_peer_count": config.get("require_peer_count", 1),
-            "member_only_read": config.get("member_only_read", True),
-            "member_only_write": config.get("member_only_write", True)
+            "min_endorsements": cast(int, config.get("min_endorsements", 2)),
+            "max_peer_count": cast(int, config.get("max_peer_count", len(organizations))),
+            "require_peer_count": cast(int, config.get("require_peer_count", 1)),
+            "member_only_read": cast(bool, config.get("member_only_read", True)),
+            "member_only_write": cast(bool, config.get("member_only_write", True))
         }
 
         # Generate encryption key for this collection
-        self.encryption_key = Fernet.generate_key()
-        self.cipher_suite = Fernet(self.encryption_key)
-        self._persist: Any = None
+        self.encryption_key: bytes = Fernet.generate_key()
+        self.cipher_suite: Fernet = Fernet(self.encryption_key)
+        self._persist: Callable[[], bool] | None = None
 
         # Statistics
-        self.statistics: dict[str, Any] = {
+        self.statistics: CollectionStatistics = {
             "total_entries": 0,
             "entries_by_org": {org_id: 0 for org_id in organizations},
             "purged_entries": 0,
@@ -208,8 +252,8 @@ class PrivateCollection:
     def add_data(
         self,
         key: str,
-        value: Any,
-        event_metadata: dict[str, Any],
+        value: object,
+        event_metadata: Mapping[str, object],
         submitter_org_id: str,
     ) -> bool:
         """
@@ -230,7 +274,7 @@ class PrivateCollection:
                 return False
 
             # Verify endorsements
-            endorsements = event_metadata.get("endorsements", [])
+            endorsements = cast(list[str], event_metadata.get("endorsements", []))
             if not self._verify_endorsements(endorsements):
                 self.statistics["failed_endorsements"] += 1
                 return False
@@ -264,7 +308,7 @@ class PrivateCollection:
 
             # Update statistics
             self.statistics["total_entries"] += 1
-            cast(dict[str, int], self.statistics["entries_by_org"])[submitter_org_id] += 1
+            self.statistics["entries_by_org"][submitter_org_id] += 1
             self.last_activity = time.time()
 
             if callable(self._persist) and not self._persist():
@@ -273,7 +317,7 @@ class PrivateCollection:
                 else:
                     self.data_store[key] = previous
                 self.statistics["total_entries"] -= 1
-                cast(dict[str, int], self.statistics["entries_by_org"])[submitter_org_id] -= 1
+                self.statistics["entries_by_org"][submitter_org_id] -= 1
                 self.last_activity = previous_activity
                 return False
 
@@ -284,7 +328,7 @@ class PrivateCollection:
             logger.error("Failed to add private data: %s", e)
             return False
 
-    def get_data(self, key: str, requester_org_id: str) -> Any | None:
+    def get_data(self, key: str, requester_org_id: str) -> JSONValue:
         """
         Retrieve private data if requester has access.
 
@@ -341,7 +385,7 @@ class PrivateCollection:
 
         return entry.hash_value
 
-    def get_metadata(self, key: str, requester_org_id: str) -> dict[str, Any] | None:
+    def get_metadata(self, key: str, requester_org_id: str) -> dict[str, object] | None:
         """
         Get metadata for private data entry.
 
@@ -362,7 +406,7 @@ class PrivateCollection:
             return None
 
         # Return filtered metadata (remove sensitive fields)
-        filtered_metadata: dict[str, Any] = {
+        filtered_metadata: dict[str, object] = {
             "timestamp": entry.timestamp,
             "block_height": entry.block_height,
             "hash_value": entry.hash_value,
@@ -380,7 +424,7 @@ class PrivateCollection:
         return filtered_metadata
 
     def query_keys(
-        self, query_params: dict[str, Any], requester_org_id: str
+        self, query_params: Mapping[str, object], requester_org_id: str
     ) -> list[str]:
         """
         Query private data keys based on criteria.
@@ -404,7 +448,7 @@ class PrivateCollection:
         ]
 
         # Apply limit if specified
-        limit = query_params.get("limit", len(matching_keys))
+        limit = cast(int, query_params.get("limit", len(matching_keys)))
         return matching_keys[:limit]
 
     def update_block_height(self, new_height: int) -> None:
@@ -414,7 +458,7 @@ class PrivateCollection:
         # Trigger purging if needed
         self._purge_expired_data()
 
-    def add_organization(self, org_id: str, organization: Any) -> bool:
+    def add_organization(self, org_id: str, organization: object) -> bool:
         """
         Add organization to the private collection.
 
@@ -429,7 +473,7 @@ class PrivateCollection:
             return False
 
         self.organizations[org_id] = organization
-        cast(dict[str, int], self.statistics["entries_by_org"])[org_id] = 0
+        self.statistics["entries_by_org"][org_id] = 0
 
         return True
 
@@ -450,12 +494,12 @@ class PrivateCollection:
         self.organizations.pop(org_id)
 
         # Clean up statistics
-        if org_id in cast(dict[str, int], self.statistics["entries_by_org"]):
-            del cast(dict[str, int], self.statistics["entries_by_org"])[org_id]
+        if org_id in self.statistics["entries_by_org"]:
+            del self.statistics["entries_by_org"][org_id]
 
         return True
 
-    def get_collection_info(self) -> dict[str, Any]:
+    def get_collection_info(self) -> dict[str, object]:
         """Get comprehensive collection information"""
         return {
             "name": self.name,
@@ -495,7 +539,7 @@ class PrivateCollection:
         elif policy == EndorsementPolicy.ANY:
             return len(valid_endorsements) > 0
         elif policy == EndorsementPolicy.SPECIFIC_COUNT:
-            min_endorsements = cast(int, self.metadata.get("min_endorsements", 2))
+            min_endorsements = self.metadata.get("min_endorsements", 2)
             return len(valid_endorsements) >= min_endorsements
         else:
             return len(valid_endorsements) >= 1
@@ -510,7 +554,7 @@ class PrivateCollection:
         Returns:
             True if entry should be purged
         """
-        block_to_purge = cast(int, self.metadata["block_to_purge"])
+        block_to_purge = self.metadata["block_to_purge"]
         if block_to_purge <= 0:
             return False  # No purging configured
  
@@ -540,7 +584,7 @@ class PrivateCollection:
         Returns:
             Number of entries purged
         """
-        if cast(int, self.metadata["block_to_purge"]) <= 0:
+        if self.metadata["block_to_purge"] <= 0:
             return 0
 
         keys_to_purge = []
@@ -555,9 +599,9 @@ class PrivateCollection:
 
         return len(keys_to_purge)
 
-    def snapshot(self, *, channel_id: str | None = None) -> dict[str, Any]:
+    def snapshot(self, *, channel_id: str | None = None) -> PrivateCollectionSnapshot:
         """Serialize collection state, wrapping the key for persistent channels."""
-        state = {
+        state: PrivateCollectionSnapshot = {
             "config": dict(self.config),
             "status": self.status.value,
             "created_at": self.created_at,
@@ -566,7 +610,7 @@ class PrivateCollection:
             "data_store": {
                 key: entry.to_dict() for key, entry in self.data_store.items()
             },
-            "statistics": dict(self.statistics),
+            "statistics": self.statistics.copy(),
             "organizations": list(self.organizations),
         }
         if channel_id is None:
@@ -577,25 +621,26 @@ class PrivateCollection:
 
     @classmethod
     def restore(
-        cls, name: str, organizations: dict[str, Any], state: dict[str, Any],
+        cls, name: str, organizations: Mapping[str, object], state: Mapping[str, object],
         *, channel_id: str | None = None,
     ) -> "PrivateCollection":
-        collection = cls(name, organizations, state.get("config", {}))
-        collection.status = CollectionStatus(state.get("status", CollectionStatus.ACTIVE.value))
-        collection.created_at = state.get("created_at", collection.created_at)
-        collection.last_activity = state.get("last_activity", collection.last_activity)
-        collection.current_block_height = state.get("current_block_height", 0)
+        snapshot = cast(PrivateCollectionSnapshot, state)
+        collection = cls(name, organizations, snapshot.get("config", {}))
+        collection.status = CollectionStatus(snapshot.get("status", CollectionStatus.ACTIVE.value))
+        collection.created_at = snapshot.get("created_at", collection.created_at)
+        collection.last_activity = snapshot.get("last_activity", collection.last_activity)
+        collection.current_block_height = snapshot.get("current_block_height", 0)
         wrapped_key = state.get("wrapped_key")
         legacy_key = state.get("encryption_key")
         if isinstance(wrapped_key, str) and channel_id is not None and "encryption_key" not in state:
-            key = _unwrap_collection_key(wrapped_key, channel_id, name)
+            key: bytes = _unwrap_collection_key(wrapped_key, channel_id, name)
         elif isinstance(legacy_key, str) and "wrapped_key" not in state:
             key = legacy_key.encode("ascii")
         else:
             raise RuntimeError("Invalid stored private collection key")
         collection.data_store = {
             key: PrivateDataEntry.from_dict(entry)
-            for key, entry in state.get("data_store", {}).items()
+            for key, entry in snapshot.get("data_store", {}).items()
         }
         if channel_id is not None and wrapped_key is None:
             _collection_key_cipher()
@@ -605,7 +650,7 @@ class PrivateCollection:
         else:
             collection.encryption_key = key
             collection.cipher_suite = Fernet(key)
-        statistics = state.get("statistics")
+        statistics = snapshot.get("statistics")
         if isinstance(statistics, dict):
             collection.statistics = statistics
         return collection

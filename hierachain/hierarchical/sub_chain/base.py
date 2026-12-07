@@ -8,8 +8,9 @@ import os
 import re
 import threading
 import time
-from collections.abc import Callable
-from typing import Any
+from _thread import LockType, RLock
+from collections.abc import Callable, Mapping
+from typing import cast
 
 from hierachain.cluster.cross_level_sync_types import ProofAnchorConflict
 from hierachain.config.settings import settings, validate_ledger_runtime
@@ -19,27 +20,31 @@ from hierachain.consensus.proof_of_authority import ProofOfAuthority
 from hierachain.consensus.proof_of_federation import ProofOfFederation
 from hierachain.core.block import Block
 from hierachain.core.blockchain import Blockchain
+from hierachain.core.event_contract import event_timestamp
 from hierachain.core.proof_contract import has_unanchored_events
 from hierachain.core.utils import create_event, validate_event_structure
 from hierachain.hierarchical.sub_chain.block import (
+    FinalizedSubChainBlock,
     _consumer_loop,
     _finalize_sub_chain_block_for_chain,
     _flush_pending_and_finalize_for_sub_chain,
-    _force_block_creation,
     _process_and_finalize_single_block,
 )
 from hierachain.hierarchical.sub_chain.ordering import (
     _sync_chain_for_sub_chain,
 )
 from hierachain.hierarchical.sub_chain.proof import (
+    ProofAcknowledgement,
     _connect_sub_chain_to_main,
     _reconcile_proof_acknowledgements,
     _submit_proof_for_sub_chain,
     _update_local_state_after_proof,
 )
 from hierachain.hierarchical.sub_chain.stats import (
+    DomainStatistics,
     _get_domain_stats_summary,
 )
+from hierachain.security.identity_loader import NodeIdentity
 from hierachain.state.world_state import WorldState
 
 logger = logging.getLogger(__name__)
@@ -84,8 +89,8 @@ class SubChain(Blockchain):
         self,
         name: str,
         domain_type: str = "generic",
-        config: dict[str, Any] | None = None,
-        node_identity: Any | None = None,
+        config: Mapping[str, object] | None = None,
+        node_identity: NodeIdentity | None = None,
     ) -> None:
         """Initialize a Sub-Chain."""
         if not re.match(r"^[a-zA-Z0-9_\-]+$", name):
@@ -94,34 +99,34 @@ class SubChain(Blockchain):
                 "Allowed: alphanumeric, underscore, hyphen."
             )
 
-        consensus_type = (config or {}).get("consensus_type", "proof_of_authority")
+        consensus_type = cast(str, (config or {}).get("consensus_type", "proof_of_authority"))
         validate_ledger_runtime(settings, consensus_type)
         super().__init__(
             name,
             node_identity=node_identity,
-            trusted_public_keys=(config or {}).get("trusted_public_keys"),
+            trusted_public_keys=cast(dict[str, bytes] | None, (config or {}).get("trusted_public_keys")),
         )
         self.domain_type: str = domain_type
-        self.custom_config = config
+        self.custom_config: Mapping[str, object] | None = config
 
         # Consensus Loading: SubChain defaults to PoA for intra-organization domain events
         if consensus_type == "proof_of_federation":
-            new_consensus = ProofOfFederation(
+            new_consensus: ProofOfAuthority | ProofOfFederation = ProofOfFederation(
                 f"{name}_PoF",
                 signing_key_hex=self.node_identity.signing_keypair.private_key,
             )
         else:
             new_consensus = ProofOfAuthority(f"{name}_PoA", block_interval=settings.BLOCK_INTERVAL)
-        self.consensus: Any = new_consensus
+        self.consensus: ProofOfAuthority | ProofOfFederation = new_consensus
 
-        self.main_chain_connection: Any | None = None
+        self.main_chain_connection: object = None
         self.auto_proof_submission: bool = False
         self.proof_submission_interval: float = 60.0
         self.last_proof_submission: float = time.time()
         self.last_proof_block_index: int = 0
-        self._next_auto_proof_attempt = 0.0
+        self._next_auto_proof_attempt: float = 0.0
         self._next_proof_acknowledgement_attempt: float = 0.0
-        self._pending_proof_acknowledgements: dict[str, dict[str, Any]] = {}
+        self._pending_proof_acknowledgements: dict[str, ProofAcknowledgement] = {}
         self.completed_operations: int = 0
 
         if hasattr(self.consensus, "add_authority"):
@@ -136,9 +141,9 @@ class SubChain(Blockchain):
                 },
             )
 
-        self.world_state = WorldState()
-        self._block_processing_lock = threading.RLock()
-        self._async_sync_lock = threading.Lock()
+        self.world_state: WorldState = WorldState()
+        self._block_processing_lock: RLock = threading.RLock()
+        self._async_sync_lock: LockType = threading.Lock()
         self._start_ordering()
 
     def _start_ordering(self) -> None:
@@ -177,7 +182,7 @@ class SubChain(Blockchain):
         self.consumer_thread.start()
 
     def is_valid_new_block(
-        self, block: Any, public_key: bytes | None = None
+        self, block: Block, public_key: bytes | None = None
     ) -> bool:
         if not super().is_valid_new_block(block, public_key=public_key):
             return False
@@ -203,7 +208,7 @@ class SubChain(Blockchain):
         block.timestamp = time.time()
         block.hash = block.calculate_hash()
         if isinstance(self.consensus, ProofOfAuthority):
-            finalized_block = self.consensus.finalize_block(
+            finalized_block: Block = self.consensus.finalize_block(
                 block, self.name, private_key=self.node_identity.signing_keypair.private_key,
             )
         else:
@@ -229,7 +234,7 @@ class SubChain(Blockchain):
         return hasattr(self, '_shutdown_event') and self._shutdown_event.is_set()
 
     @property
-    def block_processing_lock(self):
+    def block_processing_lock(self) -> RLock:
         return self._block_processing_lock
 
     def shutdown(self) -> None:
@@ -298,16 +303,16 @@ class SubChain(Blockchain):
             retain_bootstrap=True,
         )
 
-    def add_event(self, event: dict[str, Any]) -> str:
+    def add_event(self, event: Mapping[str, object]) -> str:
         """Add event to Sub-Chain."""
         return self.add_event_result(event).event_id
 
-    def add_event_result(self, event: dict[str, Any]) -> EventAdmission:
+    def add_event_result(self, event: Mapping[str, object]) -> EventAdmission:
         if not isinstance(event, dict):
             raise ValueError("Event must be a dictionary")
 
         # Do not retain or normalize the caller's mutable event object.
-        event_snapshot = copy.deepcopy(event)
+        event_snapshot: dict[str, object] = copy.deepcopy(event)
 
         if "timestamp" not in event_snapshot:
             event_snapshot["timestamp"] = time.time()
@@ -345,14 +350,14 @@ class SubChain(Blockchain):
 
         return result
 
-    def connect_to_main_chain(self, main_chain: Any) -> bool:
+    def connect_to_main_chain(self, main_chain: object) -> bool:
         return _connect_sub_chain_to_main(self, main_chain)
 
     def start_operation(
         self,
         entity_id: str,
         operation_type: str,
-        details: dict[str, Any] | None = None,
+        details: Mapping[str, object] | None = None,
         transaction_id: str | None = None,
     ) -> bool:
         event = create_event(
@@ -377,7 +382,7 @@ class SubChain(Blockchain):
         self,
         entity_id: str,
         operation_type: str,
-        result: dict[str, Any] | None = None,
+        result: Mapping[str, object] | None = None,
         transaction_id: str | None = None,
     ) -> bool:
         event = create_event(
@@ -403,7 +408,7 @@ class SubChain(Blockchain):
         self,
         entity_id: str,
         operation_type: str,
-        details: dict[str, Any] | None = None,
+        details: Mapping[str, object] | None = None,
         transaction_id: str | None = None,
     ) -> bool:
         return self.start_operation(
@@ -414,7 +419,7 @@ class SubChain(Blockchain):
         self,
         entity_id: str,
         operation_type: str,
-        result: dict[str, Any] | None = None,
+        result: Mapping[str, object] | None = None,
         transaction_id: str | None = None,
     ) -> bool:
         return self.complete_operation(
@@ -426,8 +431,8 @@ class SubChain(Blockchain):
         old_status: str,
         new_status: str,
         reason: str | None,
-        details: dict[str, Any] | None,
-    ) -> dict[str, Any]:
+        details: Mapping[str, object] | None,
+    ) -> dict[str, object]:
         return {
             "old_status": old_status,
             "new_status": new_status,
@@ -442,7 +447,7 @@ class SubChain(Blockchain):
         self,
         entity_id: str,
         status: str,
-        details: dict[str, Any] | None = None,
+        details: Mapping[str, object] | None = None,
         reason: str | None = None,
     ) -> bool:
         event = create_event(
@@ -458,8 +463,8 @@ class SubChain(Blockchain):
 
     def submit_proof_to_main(
         self,
-        main_chain: Any,
-        metadata_filter: Callable | None = None,
+        main_chain: object,
+        metadata_filter: Callable[["SubChain"], Mapping[str, object]] | None = None,
         zk_proof: bytes | None = None,
         *,
         allow_replacement: bool = False,
@@ -472,7 +477,7 @@ class SubChain(Blockchain):
                 self, main_chain, metadata_filter, zk_proof, allow_replacement=allow_replacement,
             )
 
-    def acknowledge_durable_proof(self, main_chain: Any, block: Block) -> None:
+    def acknowledge_durable_proof(self, main_chain: object, block: Block) -> None:
         with self.lock:
             _update_local_state_after_proof(self, main_chain, block, None)
 
@@ -500,7 +505,7 @@ class SubChain(Blockchain):
             now = time.monotonic()
             if now < self._next_auto_proof_attempt or not has_unanchored_events(self, self.last_proof_block_index):
                 return False
-            submitted = False
+            submitted: bool = False
             try:
                 submitted = self.submit_proof_to_main(self.main_chain_connection)
                 return submitted
@@ -510,12 +515,12 @@ class SubChain(Blockchain):
             finally:
                 self._next_auto_proof_attempt = 0.0 if submitted else time.monotonic() + 5.0
 
-    def get_entity_history(self, entity_id: str) -> list[dict[str, Any]]:
+    def get_entity_history(self, entity_id: str) -> list[dict[str, object]]:
         entity_events = self.get_events_by_entity(entity_id)
-        entity_events.sort(key=lambda x: x.get("timestamp", 0))
+        entity_events.sort(key=event_timestamp)
         return entity_events
 
-    def get_domain_statistics(self) -> dict[str, Any]:
+    def get_domain_statistics(self) -> DomainStatistics:
         base_stats = self.get_chain_stats()
         domain_summary = _get_domain_stats_summary(
             self.chain, self.domain_type, self.completed_operations, sub_chain=self
@@ -529,18 +534,18 @@ class SubChain(Blockchain):
             "proof_submission_interval": self.proof_submission_interval,
         }
 
-    def finalize_sub_chain_block(self) -> dict[str, Any] | None:
+    def finalize_sub_chain_block(self) -> FinalizedSubChainBlock | None:
         with self._async_sync_lock:
             return _finalize_sub_chain_block_for_chain(self)
 
-    def _process_and_finalize_block(self, block: Any) -> bool:
+    def _process_and_finalize_block(self, block: Block) -> bool:
         return _process_and_finalize_single_block(self, block)
 
-    def flush_pending_and_finalize(self, timeout: float = 3.0) -> dict[str, Any] | None:
+    def flush_pending_and_finalize(self, timeout: float = 3.0) -> FinalizedSubChainBlock | None:
         return _flush_pending_and_finalize_for_sub_chain(self, timeout)
 
     def _force_ordering_block_creation(self, timeout: float) -> None:
-        _force_block_creation(self.ordering_service, timeout)
+        self.ordering_service.force_block_creation(timeout=timeout)
 
     def sync_chain(self) -> None:
         _sync_chain_for_sub_chain(self)

@@ -2,24 +2,94 @@
 Validation and reporting functions for HierarchyManager.
 """
 
+from __future__ import annotations
+
 import logging
 import time
+from collections.abc import Mapping
 from contextlib import nullcontext
-from typing import Any
+from typing import TYPE_CHECKING, Literal, NotRequired, TypedDict
 
+from hierachain.core.blockchain import Blockchain
 from hierachain.core.proof_contract import proof_covered_block
-from hierachain.security.verify.block_verifier import get_block_verifier
+from hierachain.security.verify.block_verifier import BlockVerifier, get_block_verifier
+
+if TYPE_CHECKING:
+    from hierachain.hierarchical.hierarchy_manager.contracts import HierarchyHost
+    from hierachain.hierarchical.main_chain.base import MainChain
+    from hierachain.hierarchical.sub_chain.base import SubChain
 
 logger = logging.getLogger(__name__)
 
 
-def _extract_chain_health(_name: str, chain: Any) -> tuple[dict[str, Any], bool]:
+class ChainHealth(TypedDict):
+    domain_type: str
+    blocks: int
+    events: int
+    entities: int
+    operations: int
+    valid: bool
+
+
+class IntegrityOverview(TypedDict):
+    total_sub_chains: int
+    total_sub_chain_blocks: int
+    total_sub_chain_events: int
+    system_uptime: float
+
+
+class ChainHeightStatus(TypedDict):
+    valid: bool
+    height: int
+
+
+IntegrityStatus = Literal["HEALTHY", "DEGRADED"]
+
+
+class SystemIntegrityReport(TypedDict):
+    timestamp: float
+    overall_status: IntegrityStatus
+    integrity_status: IntegrityStatus
+    system_overview: IntegrityOverview
+    main_chain: ChainHeightStatus
+    sub_chains: dict[str, ChainHeightStatus]
+    sub_chain_details: dict[str, ChainHealth]
+    issues: list[str]
+
+
+class ChainBlockVerification(TypedDict):
+    valid: bool
+    message: str
+
+
+class ProofConsistency(TypedDict):
+    consistent: bool
+    tip_anchored: bool
+    pending: bool
+    reason: str | None
+    chain_height: int
+    last_block_index: int | None
+    latest_proof_hash: NotRequired[str | None]
+    latest_block_hash: NotRequired[str | None]
+    latest_proof_block_index: NotRequired[int | None]
+
+
+class CrossChainConsistency(TypedDict):
+    timestamp: float
+    main_chain_valid: bool
+    overall_consistent: bool
+    block_verification: dict[str, ChainBlockVerification]
+    sub_chain_validation: dict[str, bool]
+    proof_consistency: dict[str, ProofConsistency]
+
+
+def _extract_chain_health(_name: str, chain: SubChain) -> tuple[ChainHealth, bool]:
     """Extract health metrics and validation status for a single sub-chain."""
     is_valid = chain.is_chain_valid()
-    chain_blocks = len(chain.chain)
-    chain_events = 0
-    chain_entities = 0
-    chain_operations = 0
+    chain_blocks: int = len(chain.chain)
+    chain_events: int = 0
+    chain_entities: int = 0
+    chain_operations: int = 0
 
     if hasattr(chain, "get_domain_statistics"):
         try:
@@ -31,7 +101,7 @@ def _extract_chain_health(_name: str, chain: Any) -> tuple[dict[str, Any], bool]
         except (AttributeError, KeyError, ValueError, RuntimeError):
             pass
 
-    details = {
+    details: ChainHealth = {
         "domain_type": chain.domain_type,
         "blocks": chain_blocks,
         "events": chain_events,
@@ -42,19 +112,19 @@ def _extract_chain_health(_name: str, chain: Any) -> tuple[dict[str, Any], bool]
     return details, is_valid
 
 
-def _verify_chain_blocks(verifier: Any, _name: str, chain: Any) -> dict[str, Any]:
+def _verify_chain_blocks(verifier: BlockVerifier, _name: str, chain: Blockchain) -> ChainBlockVerification:
     """Verify chain blocks using the provided verifier."""
     result = verifier.verify_chain(chain.chain, chain.trusted_public_keys)
     return {"valid": result.is_valid, "message": result.message}
 
 
 def _validate_all_sub_chains(
-    sub_chains: dict[str, Any], verifier: Any
-) -> tuple[dict, dict, bool]:
+    sub_chains: Mapping[str, SubChain], verifier: BlockVerifier
+) -> tuple[dict[str, bool], dict[str, ChainBlockVerification], bool]:
     """Perform validation for all sub-chains."""
     sub_validation = {}
     block_verification = {}
-    consistent = True
+    consistent: bool = True
 
     for name, chain in sub_chains.items():
         is_valid = chain.is_chain_valid()
@@ -69,13 +139,13 @@ def _validate_all_sub_chains(
     return sub_validation, block_verification, consistent
 
 
-def _compute_system_integrity_report(manager: Any) -> dict[str, Any]:
+def _compute_system_integrity_report(manager: HierarchyHost) -> SystemIntegrityReport:
     """Compute system integrity report."""
-    total_sub_chain_events = 0
-    total_sub_chain_blocks = 0
-    sub_chain_details: dict[str, dict[str, Any]] = {}
+    total_sub_chain_events: int = 0
+    total_sub_chain_blocks: int = 0
+    sub_chain_details: dict[str, ChainHealth] = {}
     issues: list[str] = []
-    overall_status = "HEALTHY"
+    overall_status: IntegrityStatus = "HEALTHY"
 
     if not manager.main_chain.is_chain_valid():
         overall_status = "DEGRADED"
@@ -115,10 +185,10 @@ def _compute_system_integrity_report(manager: Any) -> dict[str, Any]:
 
 
 def _compute_proof_consistency(
-    main_chain: Any, sub_chains: dict[str, Any]
-) -> dict[str, Any]:
+    main_chain: MainChain, sub_chains: Mapping[str, SubChain]
+) -> dict[str, ProofConsistency]:
     """Compute proof consistency between main chain and sub-chains."""
-    consistency_report: dict[str, Any] = {}
+    consistency_report: dict[str, ProofConsistency] = {}
     for name, chain in sub_chains.items():
         with getattr(chain, "lock", None) or nullcontext():
             latest_block = chain.get_latest_block()
@@ -137,7 +207,7 @@ def _compute_proof_consistency(
                     return True
 
             if not latest_proof:
-                pending = latest_block is not None and not submission_is_due()
+                pending: bool = latest_block is not None and not submission_is_due()
                 consistency_report[name] = {
                     "consistent": False,
                     "tip_anchored": False,
@@ -192,34 +262,25 @@ def _compute_proof_consistency(
     return consistency_report
 
 
-def _validate_cross_chain_consistency(manager: Any) -> dict[str, Any]:
+def _validate_cross_chain_consistency(manager: HierarchyHost) -> CrossChainConsistency:
     """Validate cross-chain consistency."""
     verifier = get_block_verifier()
-    results: dict[str, Any] = {
-        "timestamp": time.time(),
-        "main_chain_valid": manager.main_chain.is_chain_valid(),
-        "overall_consistent": True,
-    }
-
+    timestamp = time.time()
+    main_chain_valid = manager.main_chain.is_chain_valid()
     main_res = _verify_chain_blocks(verifier, "main_chain", manager.main_chain)
-    results["block_verification"] = {"main_chain": main_res}
-    if not main_res["valid"]:
-        results["overall_consistent"] = False
-
     sub_val, block_ver, sub_consistent = _validate_all_sub_chains(
         manager.sub_chains, verifier
     )
-    results["sub_chain_validation"] = sub_val
-    results["block_verification"].update(block_ver)
-    if not sub_consistent:
-        results["overall_consistent"] = False
-
-    results["proof_consistency"] = _compute_proof_consistency(
+    proof_consistency = _compute_proof_consistency(
         manager.main_chain, manager.sub_chains
     )
-    if any(
-        not proof["consistent"]
-        for proof in results["proof_consistency"].values()
-    ):
-        results["overall_consistent"] = False
-    return results
+    return {
+        "timestamp": timestamp,
+        "main_chain_valid": main_chain_valid,
+        "overall_consistent": (
+            main_res["valid"] and sub_consistent and all(proof["consistent"] for proof in proof_consistency.values())
+        ),
+        "block_verification": {"main_chain": main_res, **block_ver},
+        "sub_chain_validation": sub_val,
+        "proof_consistency": proof_consistency,
+    }

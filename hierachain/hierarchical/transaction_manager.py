@@ -10,7 +10,9 @@ import logging
 import threading
 import time
 import uuid
-from typing import Any
+from _thread import LockType, RLock
+from collections.abc import Callable, Iterable, Mapping
+from typing import Protocol, TypeGuard, cast
 
 from hierachain.config.settings import settings
 from hierachain.error_mitigation.journal import EventJournal
@@ -27,7 +29,31 @@ _UNRESOLVED_PHASES = {"begin", "prepared", "abort_pending", "commit", "commit_un
 _COMMIT_PHASES = {"commit", "commit_unknown"}
 
 
-def _supports_2pc(chain: Any) -> bool:
+class TransactionParticipant(Protocol):
+    def prepare_transaction(self, tx_id: str, payload: dict[str, object], /, *, is_source: bool) -> bool: ...
+
+    def commit_transaction(self, tx_id: str, /) -> bool: ...
+
+    def rollback_transaction(self, tx_id: str, /) -> bool: ...
+
+
+class TransactionJournalReader(Protocol):
+    def log_event(self, record: Mapping[str, object], /) -> bool: ...
+
+    def replay(self) -> Iterable[dict[str, object]]: ...
+
+    def close(self) -> None: ...
+
+
+class _TransactionHierarchy(Protocol):
+    def get_sub_chain(self, name: str, /) -> object: ...
+
+
+class _RecoverParticipant(Protocol):
+    def __call__(self, tx_id: str, payload: dict[str, object], /, *, is_source: bool) -> bool: ...
+
+
+def _supports_2pc(chain: object) -> TypeGuard[TransactionParticipant]:
     """Return whether a chain can participate in the transaction protocol."""
     return all(
         callable(getattr(chain, method, None))
@@ -38,23 +64,23 @@ def _supports_2pc(chain: Any) -> bool:
 class CrossChainTransactionManager:
     """Coordinates cross-chain transactions using durable forward recovery."""
 
-    def __init__(self, hierarchy_manager: Any, journal: Any | None = None) -> None:
-        self.hierarchy_manager = hierarchy_manager
+    def __init__(self, hierarchy_manager: object, journal: object = None) -> None:
+        self.hierarchy_manager: _TransactionHierarchy = cast(_TransactionHierarchy, hierarchy_manager)
         self._transactions: dict[str, CrossChainTransaction] = {}
         self._phases: dict[str, str] = {}
         self._journal_cursor: tuple[int, int] | None = None
-        self._durable_records: dict[str, dict[str, Any]] = {}
-        self._journal_lock = threading.RLock()
-        self._activity_lock = threading.Lock()
+        self._durable_records: dict[str, dict[str, object]] = {}
+        self._journal_lock: RLock = threading.RLock()
+        self._activity_lock: LockType = threading.Lock()
         self._active_owners: dict[str, int] = {}
-        self._recovery_lock = threading.Lock()
-        self._recovery_enabled = False
-        self._recovery_stop = threading.Event()
-        self._recovery_ready = threading.Event()
+        self._recovery_lock: LockType = threading.Lock()
+        self._recovery_enabled: bool = False
+        self._recovery_stop: threading.Event = threading.Event()
+        self._recovery_ready: threading.Event = threading.Event()
         self._recovery_thread: threading.Thread | None = None
-        self.journal = journal or TransactionJournal(
-            storage_dir="transactions",
-            active_log_name="cross_chain_2pc.arrow",
+        self.journal: TransactionJournalReader = (
+            cast(TransactionJournalReader, journal)
+            if journal else TransactionJournal(storage_dir="transactions", active_log_name="cross_chain_2pc.arrow")
         )
         try:
             self._load_journal()
@@ -100,7 +126,7 @@ class CrossChainTransactionManager:
         self.journal.close()
 
     def _journal_record(self, transaction: CrossChainTransaction, phase: str) -> bool:
-        record = {
+        record: dict[str, object] = {
             "entity_id": transaction.transaction_id,
             "event": _JOURNAL_EVENT,
             "timestamp": time.time(),
@@ -136,10 +162,14 @@ class CrossChainTransactionManager:
         self._phases[transaction.transaction_id] = phase
         return True
 
-    def _read_latest_records(self) -> dict[str, dict[str, Any]]:
-        latest: dict[str, dict[str, Any]] = {}
+    def _read_latest_records(self) -> dict[str, dict[str, object]]:
+        latest: dict[str, dict[str, object]] = {}
+        records: Iterable[dict[str, object]]
+        cursor: tuple[int, int] | None
         with self._journal_lock:
-            read_since = getattr(self.journal, "read_since", None)
+            read_since: Callable[
+                [tuple[int, int] | None], tuple[Iterable[dict[str, object]], tuple[int, int]],
+            ] | None = getattr(self.journal, "read_since", None)
             if callable(read_since):
                 records, cursor = read_since(self._journal_cursor)
                 latest = self._durable_records
@@ -170,11 +200,11 @@ class CrossChainTransactionManager:
             if not isinstance(source, str) or not isinstance(destination, str) or not isinstance(payload, dict):
                 raise RuntimeError(f"Invalid durable 2PC record for transaction {tx_id}")
 
-            phase = record["phase"]
+            phase: str = cast(str, record["phase"])
             if phase == "committed" and record.get("blocks_confirmed") is not True:
                 phase = "commit"
             if phase == "committed":
-                state = CrossChainState.COMMITTED
+                state: CrossChainState = CrossChainState.COMMITTED
             elif phase == "rolled_back":
                 state = CrossChainState.ROLLED_BACK
             elif phase == "failed":
@@ -188,14 +218,16 @@ class CrossChainTransactionManager:
                 destination_chain=destination,
                 payload=payload,
                 state=state,
-                created_at=record.get("created_at", record.get("timestamp", time.time())),
-                updated_at=record.get("updated_at", record.get("timestamp", time.time())),
-                error_message=record.get("error_message"),
+                created_at=cast(float, record.get("created_at", record.get("timestamp", time.time()))),
+                updated_at=cast(float, record.get("updated_at", record.get("timestamp", time.time()))),
+                error_message=cast(str | None, record.get("error_message")),
             )
             self._transactions[tx_id] = transaction
             self._phases[tx_id] = phase
 
-    def _get_participants(self, transaction: CrossChainTransaction) -> tuple[Any, Any] | None:
+    def _get_participants(
+        self, transaction: CrossChainTransaction
+    ) -> tuple[TransactionParticipant, TransactionParticipant] | None:
         source = self.hierarchy_manager.get_sub_chain(transaction.source_chain)
         destination = self.hierarchy_manager.get_sub_chain(transaction.destination_chain)
         if not _supports_2pc(source) or not _supports_2pc(destination):
@@ -223,8 +255,8 @@ class CrossChainTransactionManager:
     def _abort_before_decision(
         self,
         transaction: CrossChainTransaction,
-        source_chain: Any,
-        dest_chain: Any,
+        source_chain: TransactionParticipant,
+        dest_chain: TransactionParticipant,
     ) -> bool:
         tx_id = transaction.transaction_id
         if self._phases.get(tx_id) in _COMMIT_PHASES:
@@ -264,8 +296,8 @@ class CrossChainTransactionManager:
     def _prepare_participants(
         self,
         transaction: CrossChainTransaction,
-        source_chain: Any,
-        dest_chain: Any,
+        source_chain: TransactionParticipant,
+        dest_chain: TransactionParticipant,
     ) -> bool:
         tx_id = transaction.transaction_id
         try:
@@ -289,8 +321,8 @@ class CrossChainTransactionManager:
     def _commit_forward(
         self,
         transaction: CrossChainTransaction,
-        source_chain: Any,
-        dest_chain: Any,
+        source_chain: TransactionParticipant,
+        dest_chain: TransactionParticipant,
         *,
         restore_committed_state: bool = False,
     ) -> bool:
@@ -301,7 +333,7 @@ class CrossChainTransactionManager:
                     (transaction.source_chain, source_chain, True),
                     (transaction.destination_chain, dest_chain, False),
                 ):
-                    recover = getattr(chain, "recover_committed_transaction", None)
+                    recover: _RecoverParticipant | None = getattr(chain, "recover_committed_transaction", None)
                     if not callable(recover):
                         raise RuntimeError(
                             f"{chain_name} does not support committed-transaction recovery"
@@ -413,7 +445,7 @@ class CrossChainTransactionManager:
             if self._phases.get(tx_id) not in _UNRESOLVED_PHASES or not self._claim_transaction(tx_id):
                 continue
             try:
-                phase = self._phases.get(tx_id)
+                phase: str | None = self._phases.get(tx_id)
                 if phase == "commit_unknown":
                     self._refresh_unknown_decision(tx_id)
                     phase = self._phases.get(tx_id)
@@ -441,7 +473,7 @@ class CrossChainTransactionManager:
         self,
         source_chain_name: str,
         dest_chain_name: str,
-        payload: dict[str, Any],
+        payload: Mapping[str, object],
     ) -> str:
         """Start a transaction and return its identifier."""
         self._prune_resolved()
@@ -450,7 +482,7 @@ class CrossChainTransactionManager:
             transaction_id=tx_id,
             source_chain=source_chain_name,
             destination_chain=dest_chain_name,
-            payload=copy.deepcopy(payload),
+            payload=copy.deepcopy(dict(payload)),
         )
         self._transactions[tx_id] = transaction
         try:

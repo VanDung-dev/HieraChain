@@ -7,8 +7,10 @@ enterprise applications.
 
 import threading
 import time
+from _thread import LockType
+from collections.abc import Mapping
 from dataclasses import dataclass, field
-from typing import Any
+from typing import NotRequired, TypedDict
 
 from hierachain.hierarchical.types import (
     ConsensusError,
@@ -22,6 +24,18 @@ NetworkError = NetworkError
 ConsensusError = ConsensusError
 
 
+class MSPConfig(TypedDict):
+    ca_cert: str
+    tls_ca_cert: str
+    admin_certs: NotRequired[list[str]]
+
+
+class OrganizationMember(TypedDict):
+    identity: dict[str, object]
+    role: str
+    registered_at: NotRequired[float]
+
+
 @dataclass
 class HierarchicalMSP:
     """Hierarchical Membership Service Provider"""
@@ -30,7 +44,7 @@ class HierarchicalMSP:
     tls_ca_cert: str
     admin_certs: list[str] = field(default_factory=list)
 
-    def validate_identity(self, identity: dict[str, Any]) -> bool:
+    def validate_identity(self, identity: Mapping[str, object]) -> bool:
         """Validate identity credentials"""
         required_fields = ["user_id", "org_id", "role"]
 
@@ -47,7 +61,7 @@ class HierarchicalMSP:
 class Organization:
     """Enterprise organization with MSP integration"""
 
-    def __init__(self, org_id: str, msp_config: dict[str, Any]) -> None:
+    def __init__(self, org_id: str, msp_config: MSPConfig) -> None:
         """
         Initialize organization with MSP configuration
 
@@ -56,17 +70,17 @@ class Organization:
             msp_config: MSP configuration for the organization
         """
         self.org_id: str = org_id
-        self.msp = HierarchicalMSP(
+        self.msp: HierarchicalMSP = HierarchicalMSP(
             org_id=org_id,
             ca_cert=msp_config["ca_cert"],
             tls_ca_cert=msp_config["tls_ca_cert"],
             admin_certs=msp_config.get("admin_certs", [])
         )
-        self.members: dict[str, dict[str, Any]] = {}
-        self.lock = threading.Lock()
+        self.members: dict[str, OrganizationMember] = {}
+        self.lock: LockType = threading.Lock()
 
     def register_member(
-        self, member_id: str, identity: dict[str, Any], role: str
+        self, member_id: str, identity: dict[str, object], role: str
     ) -> str:
         """Register a member with organization"""
         with self.lock:
@@ -86,7 +100,7 @@ class MultiOrgNetwork:
 
     def __init__(self) -> None:
         self.organizations: dict[str, Organization] = {}
-        self.lock = threading.Lock()
+        self.lock: LockType = threading.Lock()
 
     def add_organization(self, organization: Organization) -> None:
         """Add organization to the network"""
@@ -111,7 +125,7 @@ def create_organization(
     org_id: str, _name: str, admin_users: list[str] | None = None
 ) -> Organization:
     """Factory function to create an organization with default MSP config"""
-    msp_config = {
+    msp_config: MSPConfig = {
         "ca_cert":
         f"-----BEGIN CERTIFICATE-----\n{org_id}_ca_cert\n-----END CERTIFICATE-----",
         "tls_ca_cert":
@@ -123,7 +137,7 @@ def create_organization(
     org = Organization(org_id, msp_config)
 
     for admin in (admin_users or [f"{org_id}_admin"]):
-        identity = {
+        identity: dict[str, object] = {
             "user_id": admin,
             "org_id": org_id,
             "role": "admin"

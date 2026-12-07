@@ -8,17 +8,26 @@ import logging
 import math
 import threading
 import time
+from _thread import RLock
+from collections.abc import Mapping
 from functools import wraps
-from typing import TYPE_CHECKING, Any, Callable, cast
+from typing import TYPE_CHECKING, Callable, Concatenate, ParamSpec, TypedDict, TypeVar, cast
 
+from hierachain.core.block import Block
+from hierachain.core.event_contract import new_event_id
 from hierachain.hierarchical.channel.ledger import ChannelLedger
 from hierachain.hierarchical.channel.policy import ChannelPolicy
 from hierachain.hierarchical.channel.query import (
     _build_query_expression,
     _create_query_filter,
 )
-from hierachain.hierarchical.channel.types import ChannelEventResult, ChannelStatus, Organization
-from hierachain.core.event_contract import new_event_id
+from hierachain.hierarchical.channel.types import (
+    ChannelEventResult,
+    ChannelEventStatistics,
+    ChannelEventStatus,
+    ChannelStatus,
+    Organization,
+)
 from hierachain.hierarchical.federation_records import FEDERATION_EVENT
 
 if TYPE_CHECKING:
@@ -27,11 +36,16 @@ if TYPE_CHECKING:
 
 logger = logging.getLogger(__name__)
 
+_Params = ParamSpec("_Params")
+_Result = TypeVar("_Result")
 
-def _registry_operation(method: Callable[..., Any]) -> Callable[..., Any]:
+
+def _registry_operation(
+    method: Callable[Concatenate[Channel, _Params], _Result],
+) -> Callable[Concatenate[Channel, _Params], _Result]:
     """Read current access state and serialize local registry operations."""
     @wraps(method)
-    def wrapped(self: "Channel", *args: Any, **kwargs: Any) -> Any:
+    def wrapped(self: Channel, *args: _Params.args, **kwargs: _Params.kwargs) -> _Result:
         with self._registry_lock:
             if self._refresh_registry is not None:
                 self._refresh_registry()
@@ -56,7 +70,7 @@ def _member_role(organization: Organization, user_id: str) -> str | None:
 
 
 def _load_private_collections(
-    organizations: dict[str, Organization], state: dict[str, Any],
+    organizations: dict[str, Organization], state: Mapping[str, object],
     *, channel_id: str | None = None, allow_legacy_keys: bool = True,
 ) -> dict[str, PrivateCollection]:
     from hierachain.hierarchical.private_data import PrivateCollection
@@ -78,39 +92,59 @@ def _load_private_collections(
     return restored
 
 
+class ChannelInfo(TypedDict):
+    channel_id: str
+    status: str
+    organizations: list[str]
+    private_collections: list[str]
+    created_at: float
+    last_activity: float
+    ledger_height: int
+    configuration: dict[str, object]
+    statistics: ChannelEventStatistics
+
+
+class ChannelOrganizationInfo(TypedDict):
+    org_id: str
+    name: str
+    msp_id: str
+    roles: list[str]
+    events_submitted: int
+
+
 class Channel:
     def __init__(
         self,
         channel_id: str,
         organizations: list[Organization],
-        policy_config: dict[str, Any],
+        policy_config: Mapping[str, object],
         *,
         node_identity: NodeIdentity | None = None,
         trusted_public_keys: dict[str, bytes] | None = None,
     ) -> None:
         self.channel_id: str = channel_id
-        self.organizations = {org.org_id: org for org in organizations}
-        self.policy = ChannelPolicy(policy_config)
+        self.organizations: dict[str, Organization] = {org.org_id: org for org in organizations}
+        self.policy: ChannelPolicy = ChannelPolicy(policy_config)
         self.private_collections: dict[str, PrivateCollection] = {}
-        self.ordering_service = None
-        self.ledger = ChannelLedger(node_identity, trusted_public_keys, channel_id)
-        self.status = ChannelStatus.ACTIVE
+        self.ordering_service: None = None
+        self.ledger: ChannelLedger = ChannelLedger(node_identity, trusted_public_keys, channel_id)
+        self.status: ChannelStatus = ChannelStatus.ACTIVE
         self._persist_registry: Callable[[], bool] | None = None
         self._refresh_registry: Callable[[], None] | None = None
-        self._registry_lock = threading.RLock()
+        self._registry_lock: RLock = threading.RLock()
         self.ledger._lock = self._registry_lock
         self._finalization_timer: threading.Timer | None = None
-        self._finalization_stopped = False
+        self._finalization_stopped: bool = False
 
-        self.created_at = time.time()
-        self.last_activity = time.time()
-        self.configuration = {
+        self.created_at: float = time.time()
+        self.last_activity: float = time.time()
+        self.configuration: dict[str, object] = {
             "block_size": policy_config.get("block_size", 500),
             "batch_timeout": policy_config.get("batch_timeout", 2.0),
             "max_message_size": policy_config.get("max_message_size", 1048576),
         }
 
-        self.event_statistics: dict[str, Any] = {
+        self.event_statistics: ChannelEventStatistics = {
             "total_events": 0,
             "events_by_type": {},
             "events_by_org": {org_id: 0 for org_id in self.organizations.keys()},
@@ -131,11 +165,11 @@ class Channel:
             return False
 
         self.organizations[organization.org_id] = organization
-        cast(dict[str, int], self.event_statistics["events_by_org"])[organization.org_id] = 0
+        self.event_statistics["events_by_org"][organization.org_id] = 0
 
         def rollback() -> None:
             self.organizations.pop(organization.org_id, None)
-            cast(dict[str, int], self.event_statistics["events_by_org"]).pop(
+            self.event_statistics["events_by_org"].pop(
                 organization.org_id, None
             )
 
@@ -171,7 +205,7 @@ class Channel:
             return False
 
         org_info = self.organizations.pop(org_id)
-        events_by_org = cast(dict[str, int], self.event_statistics["events_by_org"])
+        events_by_org = self.event_statistics["events_by_org"]
         event_count = events_by_org.pop(org_id, None)
 
         def rollback() -> None:
@@ -194,7 +228,7 @@ class Channel:
 
     @_registry_operation
     def create_private_collection(
-        self, name: str, member_org_ids: list[str], config: dict[str, Any]
+        self, name: str, member_org_ids: list[str], config: Mapping[str, object]
     ) -> bool:
         members = {}
         for org_id in member_org_ids:
@@ -221,7 +255,7 @@ class Channel:
 
         return True
 
-    def restore_private_collections(self, state: dict[str, Any]) -> None:
+    def restore_private_collections(self, state: Mapping[str, object]) -> None:
         self._set_private_collections(_load_private_collections(self.organizations, state))
 
     def _set_private_collections(self, collections: dict[str, PrivateCollection]) -> None:
@@ -236,7 +270,7 @@ class Channel:
 
     def submit_event(
         self,
-        event: dict[str, Any],
+        event: Mapping[str, object],
         submitter_org_id: str,
         *,
         submitter_user_id: str | None = None,
@@ -260,7 +294,7 @@ class Channel:
 
     @_registry_operation
     def submit_event_result(
-        self, event: dict[str, Any], submitter_org_id: str, *, submitter_user_id: str | None = None,
+        self, event: Mapping[str, object], submitter_org_id: str, *, submitter_user_id: str | None = None,
     ) -> ChannelEventResult:
         if event.get("event") == FEDERATION_EVENT or not self._can_submit_event(submitter_org_id, submitter_user_id):
             return ChannelEventResult.DENIED
@@ -313,7 +347,7 @@ class Channel:
 
     def _finalization_delay(self) -> float:
         configured = self.configuration.get("batch_timeout", 2.0)
-        timeout = 2.0
+        timeout: float = 2.0
         if (
             isinstance(configured, (int, float)) and not isinstance(configured, bool)
             and 0 < configured <= threading.TIMEOUT_MAX
@@ -374,7 +408,7 @@ class Channel:
         return False
 
     @_registry_operation
-    def get_event_status(self, event_id: str, user_id: str | None) -> str | None:
+    def get_event_status(self, event_id: str, user_id: str | None) -> ChannelEventStatus | None:
         if not self.can_read(user_id):
             raise PermissionError("Access to this channel is not permitted")
         return self.ledger.get_event_status(event_id)
@@ -383,22 +417,23 @@ class Channel:
         for event in self.ledger.refresh():
             self._record_event_statistics(event)
 
-    def _record_event_statistics(self, event: dict[str, Any]) -> None:
+    def _record_event_statistics(self, event: Mapping[str, object]) -> None:
         org_id = event.get("submitter_org")
-        if not org_id:
+        if not isinstance(org_id, str) or not org_id:
             return
         self.event_statistics["total_events"] += 1
         by_org = self.event_statistics["events_by_org"]
         if org_id in by_org:
             by_org[org_id] += 1
-        event_type = event.get("event", "unknown")
+        raw_event_type = event.get("event")
+        event_type = raw_event_type if isinstance(raw_event_type, str) else "unknown"
         by_type = self.event_statistics["events_by_type"]
         by_type[event_type] = by_type.get(event_type, 0) + 1
 
     @_registry_operation
     def query_events(
-        self, query_params: dict[str, Any], requester_org_id: str
-    ) -> list[dict[str, Any]] | None:
+        self, query_params: Mapping[str, object], requester_org_id: str
+    ) -> list[dict[str, object]] | None:
         if requester_org_id not in self.organizations:
             return None
         if not self.policy.evaluate_read_access(self.organizations[requester_org_id]):
@@ -409,11 +444,11 @@ class Channel:
 
         events = self.ledger.get_events_by_filter(event_filter, filter_expr=filter_expr)
 
-        limit = query_params.get("limit", len(events))
+        limit = cast(int, query_params.get("limit", len(events)))
         return events[:limit]
 
     @_registry_operation
-    def finalize_block(self) -> Any | None:
+    def finalize_block(self) -> Block | None:
         block = self.ledger.finalize_block()
         self._cancel_finalization()
         return block
@@ -422,17 +457,18 @@ class Channel:
         """Rebuild submission counters from the durable accepted event history."""
         events = [event for block in self.ledger.blocks for event in block.to_event_list()]
         events.extend(self.ledger.current_block_events)
-        statistics: dict[str, Any] = {
+        statistics: ChannelEventStatistics = {
             "total_events": 0,
             "events_by_type": {},
             "events_by_org": {org_id: 0 for org_id in self.organizations},
         }
         for event in events:
             org_id = event.get("submitter_org")
-            if not org_id:
+            if not isinstance(org_id, str) or not org_id:
                 continue
             statistics["total_events"] += 1
-            event_type = event.get("event", "unknown")
+            raw_event_type = event.get("event")
+            event_type = raw_event_type if isinstance(raw_event_type, str) else "unknown"
             by_type = statistics["events_by_type"]
             by_type[event_type] = by_type.get(event_type, 0) + 1
             if org_id in statistics["events_by_org"]:
@@ -440,7 +476,7 @@ class Channel:
         self.event_statistics = statistics
 
     @_registry_operation
-    def get_channel_info(self) -> dict[str, Any]:
+    def get_channel_info(self) -> ChannelInfo:
         return {
             "channel_id": self.channel_id,
             "status": self.status.value,
@@ -454,7 +490,7 @@ class Channel:
         }
 
     @_registry_operation
-    def get_organization_info(self, org_id: str) -> dict[str, Any] | None:
+    def get_organization_info(self, org_id: str) -> ChannelOrganizationInfo | None:
         if org_id not in self.organizations:
             return None
 
@@ -464,12 +500,12 @@ class Channel:
             "name": org.name,
             "msp_id": org.msp_id,
             "roles": list(org.roles),
-            "events_submitted": cast(dict[str, int], self.event_statistics["events_by_org"]).get(org_id, 0),
+            "events_submitted": self.event_statistics["events_by_org"].get(org_id, 0),
         }
 
     @_registry_operation
     def update_channel_policy(
-        self, new_policy_config: dict[str, Any], endorsements: list[str]
+        self, new_policy_config: Mapping[str, object], endorsements: list[str]
     ) -> bool:
         if not self.policy.evaluate_endorsement(
             endorsements,
@@ -553,7 +589,7 @@ class Channel:
 
         return True
 
-    def _log_channel_event(self, event_type: str, details: dict[str, Any]) -> bool:
+    def _log_channel_event(self, event_type: str, details: Mapping[str, object]) -> bool:
         channel_event = {
             "event": "channel_management",
             "entity_id": self.channel_id,

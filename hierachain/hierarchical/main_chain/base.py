@@ -2,9 +2,12 @@
 Main Chain class implementation for HieraChain Ledger.
 """
 
+from __future__ import annotations
+
 import logging
 import time
-from typing import Any
+from collections.abc import Mapping
+from typing import TYPE_CHECKING, TypedDict
 
 from hierachain.config.settings import settings, validate_ledger_runtime
 from hierachain.consensus.proof_of_authority import ProofOfAuthority
@@ -16,6 +19,8 @@ from hierachain.core.utils import (
     validate_proof_metadata,
 )
 from hierachain.hierarchical.main_chain.proofs import (
+    ProofReceipt,
+    RecentProof,
     _get_proofs_by_sub_chain_from_main_chain,
     _is_valid_hash_format,
     _persist_main_chain_blocks,
@@ -24,6 +29,9 @@ from hierachain.hierarchical.main_chain.proofs import (
     _verify_zk_proof_helper,
 )
 from hierachain.hierarchical.main_chain.registry import (
+    HierarchicalIntegrityReport,
+    MainChainStats,
+    SubChainSummary,
     _get_hierarchical_integrity_report_for_chain,
     _get_main_chain_stats_for_chain,
     _get_sub_chain_summary_from_main_chain,
@@ -31,7 +39,17 @@ from hierachain.hierarchical.main_chain.registry import (
 from hierachain.security.identity_loader import NodeIdentity
 from hierachain.security.verify.zk_verifier import ZKVerifier
 
+if TYPE_CHECKING:
+    from hierachain.cluster.cross_level_sync import SyncStorage
+
 logger = logging.getLogger(__name__)
+
+
+class FinalizedMainChainBlock(TypedDict):
+    block_index: int
+    block_hash: str
+    events_count: int
+    finalized_at: float
 
 
 class MainChain(Blockchain):
@@ -81,7 +99,7 @@ class MainChain(Blockchain):
 
         # Dynamic Consensus Loading
         if target_consensus == "proof_of_federation":
-            self.consensus = ProofOfFederation(
+            self.consensus: ProofOfAuthority | ProofOfFederation = ProofOfFederation(
                 "MainChain_PoF",
                 signing_key_hex=self.node_identity.signing_keypair.private_key,
             )
@@ -89,15 +107,15 @@ class MainChain(Blockchain):
             self.consensus = ProofOfAuthority("MainChain_PoA", block_interval=settings.BLOCK_INTERVAL)
 
         self.registered_sub_chains: set[str] = set()
-        self.sub_chain_metadata: dict[str, dict[str, Any]] = {}
+        self.sub_chain_metadata: dict[str, dict[str, object]] = {}
         self.proof_count: int = 0
         self.proof_sequence: int = 0
-        self.latest_proofs: dict[str, dict[str, Any]] = {}
-        self.recent_proofs: list[dict[str, Any]] = []
+        self.latest_proofs: dict[str, ProofReceipt] = {}
+        self.recent_proofs: list[RecentProof] = []
         self.proof_index: dict[str, list[int]] = {}  # sub_chain_name -> block_indices
-        self.proof_storage: Any = None
-        self._verified_proof_tip: tuple[Any, int, str] | None = None
-        self._pending_finalization: tuple[Block, list[dict[str, Any]]] | None = None
+        self.proof_storage: SyncStorage | None = None
+        self._verified_proof_tip: tuple[SyncStorage | None, int, str] | None = None
+        self._pending_finalization: tuple[Block, list[dict[str, object]]] | None = None
 
         # ZK Proof Verifier (initialized if ZK proofs are enabled)
         self.zk_verifier: ZKVerifier | None = None
@@ -146,7 +164,7 @@ class MainChain(Blockchain):
         return True
 
     def register_sub_chain(
-        self, sub_chain_name: str, metadata: dict[str, Any] | None = None
+        self, sub_chain_name: str, metadata: Mapping[str, object] | None = None
     ) -> bool:
         """
         Register a Sub-Chain with the Main Chain.
@@ -192,7 +210,7 @@ class MainChain(Blockchain):
                 self.registered_sub_chains.discard(sub_chain_name)
                 self.sub_chain_metadata.pop(sub_chain_name, None)
                 if authority_added:
-                    remover = getattr(self.consensus, "remove_authority", None)
+                    remover: object = getattr(self.consensus, "remove_authority", None)
                     if remover is None:
                         remover = getattr(self.consensus, "remove_validator", None)
                     if callable(remover):
@@ -208,7 +226,7 @@ class MainChain(Blockchain):
         self,
         sub_chain_name: str,
         proof_hash: str,
-        metadata: dict[str, Any] | None,
+        metadata: Mapping[str, object] | None,
         zk_proof: bytes | None = None,
         *,
         allow_replacement: bool = False,
@@ -281,7 +299,7 @@ class MainChain(Blockchain):
         self,
         sub_chain_name: str,
         proof_hash: str,
-        metadata: dict[str, Any],
+        metadata: Mapping[str, object],
         zk_proof: bytes | None
     ) -> bool:
         """Verify ZK proof if enabled and provided."""
@@ -302,7 +320,7 @@ class MainChain(Blockchain):
         """
         return _verify_proof_in_main_chain(self, proof_hash, sub_chain_name)
 
-    def get_proofs_by_sub_chain(self, sub_chain_name: str) -> list[dict[str, Any]]:
+    def get_proofs_by_sub_chain(self, sub_chain_name: str) -> list[dict[str, object]]:
         """
         Get all proofs submitted by a specific Sub-Chain.
 
@@ -314,7 +332,7 @@ class MainChain(Blockchain):
         """
         return _get_proofs_by_sub_chain_from_main_chain(self, sub_chain_name)
 
-    def get_sub_chain_summary(self, sub_chain_name: str) -> dict[str, Any]:
+    def get_sub_chain_summary(self, sub_chain_name: str) -> SubChainSummary:
         """
         Get summary information about a Sub-Chain.
 
@@ -357,7 +375,7 @@ class MainChain(Blockchain):
             self._pending_finalization = None
             return finalized_block
 
-    def get_main_chain_stats(self) -> dict[str, Any]:
+    def get_main_chain_stats(self) -> MainChainStats:
         """
         Get comprehensive statistics about the Main Chain.
 
@@ -366,7 +384,7 @@ class MainChain(Blockchain):
         """
         return _get_main_chain_stats_for_chain(self)
 
-    def finalize_main_chain_block(self) -> dict[str, Any] | None:
+    def finalize_main_chain_block(self) -> FinalizedMainChainBlock | None:
         """
         Finalize a block on the Main Chain using PoA consensus.
 
@@ -386,7 +404,7 @@ class MainChain(Blockchain):
     def _finalize_with_consensus(self, block: Block) -> Block:
         """Finalize and sign the immutable block after consensus adds its event."""
         if isinstance(self.consensus, ProofOfAuthority):
-            finalized = self.consensus.finalize_block(
+            finalized: Block = self.consensus.finalize_block(
                 block, "main_chain",
                 private_key=self.node_identity.signing_keypair.private_key,
             )
@@ -395,7 +413,7 @@ class MainChain(Blockchain):
         self._sign_block(finalized)
         return finalized
 
-    def validate_sub_chain_proof_format(self, proof_data: dict[str, Any]) -> bool:
+    def validate_sub_chain_proof_format(self, proof_data: Mapping[str, object]) -> bool:
         """
         Validate the format of a Sub-Chain proof submission.
 
@@ -412,7 +430,8 @@ class MainChain(Blockchain):
                 return False
 
         # Validate Sub-Chain is registered
-        if proof_data["sub_chain_name"] not in self.registered_sub_chains:
+        sub_chain_name = proof_data["sub_chain_name"]
+        if not isinstance(sub_chain_name, str) or sub_chain_name not in self.registered_sub_chains:
             return False
 
         # Validate metadata doesn't contain detailed domain data
@@ -421,7 +440,7 @@ class MainChain(Blockchain):
 
         return True
 
-    def get_hierarchical_integrity_report(self) -> dict[str, Any]:
+    def get_hierarchical_integrity_report(self) -> HierarchicalIntegrityReport:
         """
         Generate an integrity report for the entire hierarchical system.
 

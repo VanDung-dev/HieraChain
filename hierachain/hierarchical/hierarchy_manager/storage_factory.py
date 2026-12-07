@@ -1,19 +1,25 @@
 from __future__ import annotations
 
-from typing import Any
+from typing import TYPE_CHECKING, TypeAlias
 
 from hierachain.adapters.database.sqlite_adapter import SQLiteAdapter
 from hierachain.config.settings import settings
 
+if TYPE_CHECKING:
+    from hierachain.adapters.database.postgres_adapter import PostgresAdapter
+    from hierachain.adapters.database.redis_ledger import RedisLedgerAdapter
 
-def create_storage_backend() -> Any | None:
+    StorageBackend: TypeAlias = SQLiteAdapter | PostgresAdapter | RedisLedgerAdapter
+
+
+def create_storage_backend() -> StorageBackend | None:
     backend, database_location = settings.get_ledger_storage()
 
     if backend == "sqlite":
         return SQLiteAdapter(database_path=database_location)
 
     if backend == "postgres":
-        postgres = None
+        postgres: PostgresAdapter | None = None
         try:
             from hierachain.adapters.database.postgres_adapter import PostgresAdapter
 

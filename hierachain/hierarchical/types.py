@@ -10,7 +10,6 @@ from __future__ import annotations
 import time
 from dataclasses import dataclass, field
 from enum import Enum
-from typing import Any
 
 
 class OrganizationError(Exception):
@@ -43,7 +42,7 @@ class CrossChainTransaction:
     transaction_id: str
     source_chain: str
     destination_chain: str
-    payload: dict[str, Any]
+    payload: dict[str, object]
     state: CrossChainState = CrossChainState.PENDING
     created_at: float = field(default_factory=time.time)
     updated_at: float = field(default_factory=time.time)

@@ -1,12 +1,14 @@
 from __future__ import annotations
 
 import logging
+from collections.abc import Mapping
 from copy import deepcopy
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, cast
 
 from hierachain.hierarchical.hierarchy_manager.contracts import HierarchyHost
 
 if TYPE_CHECKING:
+    from hierachain.cluster.cross_level_sync import _SyncSubChain
     from hierachain.domains.chains.domain_chain import DomainChain
     from hierachain.hierarchical.sub_chain import SubChain
 
@@ -15,7 +17,7 @@ logger = logging.getLogger(__name__)
 
 class ChainOperationsMixin(HierarchyHost):
     def create_sub_chain(
-        self, name: str, domain_type: str, metadata: dict[str, Any] | None = None
+        self, name: str, domain_type: str, metadata: Mapping[str, object] | None = None
     ) -> bool:
         from hierachain.domains.chains.domain_chain import DomainChain
 
@@ -51,7 +53,7 @@ class ChainOperationsMixin(HierarchyHost):
         return True
 
     def _replace_sub_chain_placeholder(
-        self, name: str, placeholder: SubChain, metadata: dict[str, Any] | None,
+        self, name: str, placeholder: SubChain, metadata: Mapping[str, object] | None,
     ) -> None:
         from hierachain.domains.chains.domain_chain import DomainChain
 
@@ -87,7 +89,7 @@ class ChainOperationsMixin(HierarchyHost):
             raise
         self.sub_chains[name] = chain
 
-    def add_sub_chain(self, chain_name, sub_chain, *, persist: bool = True) -> None:
+    def add_sub_chain(self, chain_name: str, sub_chain: SubChain, *, persist: bool = True) -> None:
         with self._registry_lock:
             if chain_name in self.sub_chains:
                 raise ValueError(f"Sub-chain {chain_name} already exists")
@@ -95,10 +97,10 @@ class ChainOperationsMixin(HierarchyHost):
             main_chain = self.main_chain
             registered_before = chain_name in main_chain.registered_sub_chains
             pending_before = deepcopy(main_chain.pending_events)
-            previous_connection = getattr(
+            previous_connection: object = getattr(
                 sub_chain, "main_chain_connection", None
             )
-            sync_before = (
+            sync_before: _SyncSubChain | None = (
                 getattr(self.cross_level_sync, "_subchains", {}).get(chain_name)
                 if self.cross_level_sync
                 else None
@@ -126,7 +128,7 @@ class ChainOperationsMixin(HierarchyHost):
                     f"Failed to connect sub-chain to main chain: {chain_name}"
                 )
 
-            persist_attempted = False
+            persist_attempted: bool = False
             try:
                 if self.cross_level_sync:
                     self.cross_level_sync.connect_subchain(chain_name, sub_chain)
@@ -144,7 +146,7 @@ class ChainOperationsMixin(HierarchyHost):
                         raise RuntimeError(
                             f"Failed to persist sub-chain metadata: {chain_name}"
                         )
-                self.sub_chains[chain_name] = sub_chain
+                self.sub_chains[chain_name] = cast("DomainChain", sub_chain)
                 if hasattr(sub_chain, "auto_proof_submission"):
                     sub_chain.proof_submission_interval = self.proof_submission_interval
                     sub_chain.auto_proof_submission = self.auto_proof_submission
@@ -173,7 +175,7 @@ class ChainOperationsMixin(HierarchyHost):
             )
 
     def _restore_cross_level_registration(
-        self, chain_name: str, previous: Any | None
+        self, chain_name: str, previous: _SyncSubChain | None
     ) -> None:
         """Restore the cross-level mapping after a pre-commit registration failure."""
         if not self.cross_level_sync:
@@ -195,10 +197,10 @@ class ChainOperationsMixin(HierarchyHost):
     def _rollback_new_main_chain_registration(
         self,
         chain_name: str,
-        sub_chain: Any,
+        sub_chain: SubChain,
         registered_before: bool,
-        pending_before: list[dict[str, Any]],
-        previous_connection: Any | None,
+        pending_before: list[dict[str, object]],
+        previous_connection: object,
     ) -> None:
         """Undo an unpersisted registration that is still only pending in memory."""
         if registered_before:

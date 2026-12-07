@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import os
 from contextlib import ExitStack
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING
 
 from hierachain.cluster.cross_level_sync import CrossLevelSyncManager
 from hierachain.cluster.cross_level_sync_types import ConflictResolutionStrategy
@@ -10,10 +10,12 @@ from hierachain.config.settings import settings
 
 if TYPE_CHECKING:
     from hierachain.hierarchical.hierarchy_manager.base import HierarchyManager
+    from hierachain.hierarchical.main_chain.base import MainChain
+    from hierachain.security.identity_loader import NodeIdentity
 
 
 def _build_cross_level_sync(
-    main_chain: Any, node_identity: Any | None
+    main_chain: MainChain, node_identity: NodeIdentity | None
 ) -> CrossLevelSyncManager | None:
     if not settings.CROSS_LEVEL_SYNC_ENABLED:
         return None
@@ -30,7 +32,7 @@ def _build_cross_level_sync(
     return sync
 
 
-def initialize(manager: HierarchyManager, node_identity: Any | None) -> None:
+def initialize(manager: HierarchyManager, node_identity: NodeIdentity | None) -> None:
     with ExitStack() as cleanup:
         cleanup.callback(manager._close_transaction_manager)
         if os.path.lexists(os.path.join("data", "transactions")):

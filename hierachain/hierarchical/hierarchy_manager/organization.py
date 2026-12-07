@@ -2,18 +2,25 @@
 Organization and channel helpers for HierarchyManager.
 """
 
-from typing import Any
+from __future__ import annotations
+
+from collections.abc import Mapping
+from typing import TYPE_CHECKING
 
 from hierachain.hierarchical.channel import Organization as ChannelOrganization
-from hierachain.hierarchical.multi_org import create_organization
+from hierachain.hierarchical.multi_org import Organization, create_organization
+
+if TYPE_CHECKING:
+    from hierachain.hierarchical.hierarchy_manager.contracts import HierarchyHost
+    from hierachain.hierarchical.sub_chain.base import SubChain
 
 
-def _is_organization_admin(organization: Any, user_id: str) -> bool:
+def _is_organization_admin(organization: Organization | None, user_id: str) -> bool:
     """Resolve an administrator from the current, internally consistent member registry."""
     return _organization_member_role(organization, user_id) == "admin"
 
 
-def _organization_member_role(organization: Any, user_id: str) -> str | None:
+def _organization_member_role(organization: Organization | None, user_id: str) -> str | None:
     if organization is None:
         return None
     member = organization.members.get(user_id)
@@ -32,8 +39,8 @@ def _organization_member_role(organization: Any, user_id: str) -> str | None:
 
 
 def _trace_entity_history(
-    sub_chains: dict[str, Any], entity_id: str
-) -> dict[str, list[dict[str, Any]]]:
+    sub_chains: Mapping[str, SubChain], entity_id: str
+) -> dict[str, list[dict[str, object]]]:
     """Trace an entity across all sub-chains."""
     trace_result = {}
     for name, chain in sub_chains.items():
@@ -48,14 +55,14 @@ def _trace_entity_history(
 
 def _init_organization_msp(
     org_id: str, name: str, admin_users: list[str] | None
-) -> Any:
+) -> Organization:
     """Initialize organization and its network integration."""
     org = create_organization(org_id, name, admin_users or [])
     return org
 
 
 def _build_channel_orgs(
-    org_ids: list[str], registered: dict[str, Any],
+    org_ids: list[str], registered: Mapping[str, Organization],
 ) -> list[ChannelOrganization]:
     """Build channel organization objects from IDs."""
     organizations = []
@@ -63,7 +70,7 @@ def _build_channel_orgs(
         org = registered.get(org_id)
         if not org:
             raise ValueError(f"Organization {org_id} not found")
-        member_registry = getattr(org, "members", None)
+        member_registry = org.members
         if not isinstance(member_registry, dict):
             raise ValueError(f"Organization {org_id} has no valid member registry")
 
@@ -81,7 +88,7 @@ def _build_channel_orgs(
     return organizations
 
 
-def _build_collection_orgs(org_ids: list[str], manager: Any) -> dict[str, Any]:
+def _build_collection_orgs(org_ids: list[str], manager: HierarchyHost) -> dict[str, ChannelOrganization]:
     """Build collection organization mapping."""
     organizations = {}
     for org_id in org_ids:

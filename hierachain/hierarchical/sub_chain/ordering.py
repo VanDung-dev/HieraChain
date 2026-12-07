@@ -4,17 +4,20 @@ Ordering service rehydration and sync functions for Sub-Chain.
 
 import logging
 from queue import Empty
-from typing import Any
+from typing import TYPE_CHECKING
 
 from hierachain.consensus.ordering.storage import _verify_chain_links
 from hierachain.core.block import Block
 from hierachain.core.blockchain import Blockchain
 
+if TYPE_CHECKING:
+    from hierachain.hierarchical.sub_chain.base import SubChain
+
 logger = logging.getLogger(__name__)
 
 
 def _check_divergence_and_rehydrate(
-    sub_chain: Any, latest_local: Any, latest_db: Any
+    sub_chain: "SubChain", latest_local: Block, latest_db: Block
 ) -> bool:
     """Check for state divergence between local and database. Returns True if rehydrate is needed."""
     if latest_local.index > latest_db.index:
@@ -57,7 +60,7 @@ def _check_divergence_and_rehydrate(
     return True
 
 
-def _apply_rehydrated_blocks(sub_chain: Any, all_blocks: list[Block]) -> None:
+def _apply_rehydrated_blocks(sub_chain: "SubChain", all_blocks: list[Block]) -> None:
     """Refresh local state from blocks verified by the ordering storage handler."""
     if all_blocks and (
         all_blocks[0].previous_hash != "0"
@@ -74,10 +77,10 @@ def _apply_rehydrated_blocks(sub_chain: Any, all_blocks: list[Block]) -> None:
         Blockchain._rebuild_event_indexes(sub_chain)
 
 def _rehydrate_chain_from_ordering_service(
-    sub_chain: Any, _latest_block_os: Any
+    sub_chain: "SubChain", _latest_block_os: Block | None
 ) -> None:
     """Rehydrate the local chain from the Ordering Service."""
-    all_blocks = sub_chain.ordering_service.take_bootstrap_blocks()
+    all_blocks: list[Block] | None = sub_chain.ordering_service.take_bootstrap_blocks()
     if all_blocks is None:
         all_blocks = sub_chain.ordering_service.storage_handler.get_blocks_from_db(start_index=0)
 
@@ -99,13 +102,13 @@ def _rehydrate_chain_from_ordering_service(
     )
 
 
-def _sync_chain_for_sub_chain(sub_chain: Any) -> None:
+def _sync_chain_for_sub_chain(sub_chain: "SubChain") -> None:
     """Synchronize local chain with Ordering Service (Rehydration)."""
     _rehydrate_chain_from_ordering_service(sub_chain, None)
     _discard_rehydrated_blocks_from_queue(sub_chain)
 
 
-def _discard_rehydrated_blocks_from_queue(sub_chain: Any) -> None:
+def _discard_rehydrated_blocks_from_queue(sub_chain: "SubChain") -> None:
     """Drop queued blocks already present in the rehydrated chain."""
     # Called from SubChain.__init__ before registration or consumer startup, so
     # no caller can submit new events while this startup queue is reconciled.

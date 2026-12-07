@@ -1,7 +1,7 @@
 """Transaction coordination behavior for :class:`HierarchyManager`."""
 
 import logging
-from typing import Any
+from collections.abc import Mapping
 
 from hierachain.cluster.cross_level_sync_types import ProofAnchorConflict
 from hierachain.hierarchical.hierarchy_manager.contracts import HierarchyHost
@@ -37,7 +37,7 @@ class TransactionCoordinationMixin(HierarchyHost):
             self._transaction_manager.close()
 
     def initiate_cross_chain_transaction(
-        self, source_chain_name: str, dest_chain_name: str, payload: dict[str, Any],
+        self, source_chain_name: str, dest_chain_name: str, payload: Mapping[str, object],
     ) -> str | None:
         return self.transaction_manager.initiate_transaction(
             source_chain_name, dest_chain_name, payload
@@ -48,7 +48,7 @@ class TransactionCoordinationMixin(HierarchyHost):
         sub_chain_name: str,
         entity_id: str,
         operation_type: str,
-        details: dict[str, Any] | None = None
+        details: Mapping[str, object] | None = None
     ) -> bool:
         chain = self.get_sub_chain(sub_chain_name)
         if not chain:
@@ -60,7 +60,7 @@ class TransactionCoordinationMixin(HierarchyHost):
         sub_chain_name: str,
         entity_id: str,
         operation_type: str,
-        result: dict[str, Any] | None = None
+        result: Mapping[str, object] | None = None
     ) -> bool:
         chain = self.get_sub_chain(sub_chain_name)
         if not chain:

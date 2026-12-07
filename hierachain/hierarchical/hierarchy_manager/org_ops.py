@@ -1,7 +1,7 @@
 """Organization, channel and access-control behavior for :class:`HierarchyManager`."""
 
+from collections.abc import Mapping
 from copy import deepcopy
-from typing import Any
 
 from hierachain.hierarchical.channel import Channel
 from hierachain.hierarchical.hierarchy_manager.contracts import HierarchyHost
@@ -12,7 +12,7 @@ from hierachain.hierarchical.hierarchy_manager.organization import (
     _is_organization_admin,
     _organization_member_role,
 )
-from hierachain.hierarchical.multi_org import MultiOrgNetwork
+from hierachain.hierarchical.multi_org import MultiOrgNetwork, Organization
 from hierachain.hierarchical.private_data import PrivateCollection
 
 
@@ -21,8 +21,8 @@ class OrganizationOperationsMixin(HierarchyHost):
 
     def create_organization(
         self, org_id: str, name: str, admin_users: list[str] | None = None
-    ) -> Any:
-        def change() -> Any:
+    ) -> Organization:
+        def change() -> Organization:
             if org_id in self.organizations:
                 raise ValueError(f"Organization {org_id} already exists")
 
@@ -34,14 +34,14 @@ class OrganizationOperationsMixin(HierarchyHost):
             return org
         return self._mutate_registry(change, "Failed to persist organization registry")
 
-    def get_organization(self, org_id: str) -> Any:
+    def get_organization(self, org_id: str) -> Organization | None:
         with self._registry_lock:
             if not self._registry_mutating:
                 self._restore_hierarchy_registry()
             return self.organizations.get(org_id)
 
     def register_organization_member(
-        self, org_id: str, member_id: str, identity: dict[str, Any], role: str,
+        self, org_id: str, member_id: str, identity: dict[str, object], role: str,
         *, actor_user_id: str | None = None,
     ) -> str:
         def change() -> str:
@@ -66,7 +66,7 @@ class OrganizationOperationsMixin(HierarchyHost):
         self,
         channel_id: str,
         org_ids: list[str],
-        policy_config: dict[str, Any] | None = None,
+        policy_config: Mapping[str, object] | None = None,
     ) -> Channel:
         def change() -> Channel:
             if channel_id in self.channels:
@@ -113,7 +113,7 @@ class OrganizationOperationsMixin(HierarchyHost):
         self,
         name: str,
         org_ids: list[str],
-        config: dict[str, Any] | None = None
+        config: Mapping[str, object] | None = None
     ) -> PrivateCollection:
         if name in self.private_collections:
             raise ValueError(f"Private collection {name} already exists")
@@ -136,7 +136,7 @@ class OrganizationOperationsMixin(HierarchyHost):
         self,
         name: str,
         org_ids: list[str],
-        config: dict[str, Any] | None = None,
+        config: Mapping[str, object] | None = None,
     ) -> PrivateCollection:
         return self.create_private_collection(name, org_ids, config)
 

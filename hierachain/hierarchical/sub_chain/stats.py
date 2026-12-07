@@ -2,15 +2,32 @@
 Domain statistics functions for Sub-Chain.
 """
 
-from typing import Any
+from collections.abc import Sequence
+from typing import TypedDict
+
+from hierachain.core.block import Block
+from hierachain.core.blockchain import Blockchain, BlockchainStats
+
+
+class DomainSummary(TypedDict):
+    domain_type: str
+    unique_entities: int
+    completed_operations: int
+    operation_types: dict[str, int]
+
+
+class DomainStatistics(BlockchainStats, DomainSummary):
+    main_chain_connected: bool
+    last_proof_submission: float
+    proof_submission_interval: float
 
 
 def _get_domain_stats_summary(
-    chain: list[Any],
+    chain: Sequence[Block],
     domain_type: str,
     completed_ops: int,
-    sub_chain: Any | None = None,
-) -> dict[str, Any]:
+    sub_chain: Blockchain | None = None,
+) -> DomainSummary:
     """Calculate domain-specific statistics summary.
 
     Uses pre-aggregated counters from the SubChain object when available
@@ -28,7 +45,7 @@ def _get_domain_stats_summary(
             "operation_types": dict(sub_chain.event_type_counts),
         }
 
-    all_events: list[dict[str, Any]] = []
+    all_events: list[dict[str, object]] = []
     for block in chain:
         events = (
             block.to_event_list()
@@ -44,6 +61,8 @@ def _get_domain_stats_summary(
         if event.get("entity_id") is not None:
             unique_entities.add(event["entity_id"])
         event_type = event.get("event", "unknown")
+        if not isinstance(event_type, str):
+            raise TypeError("Block event type must be a string")
         operation_types[event_type] = operation_types.get(event_type, 0) + 1
 
     return {

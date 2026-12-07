@@ -1,18 +1,17 @@
 from __future__ import annotations
 
-from collections.abc import Callable
-from typing import Any
+from collections.abc import Callable, Mapping
 
 from hierachain.hierarchical.channel import Channel
 from hierachain.hierarchical.hierarchy_manager import recovery, registry
-from hierachain.hierarchical.hierarchy_manager.contracts import HierarchyHost, RegistryResult
+from hierachain.hierarchical.hierarchy_manager.contracts import HierarchyHost, HierarchyRegistrySnapshot, RegistryResult
 
 
 class StateOperationsMixin(HierarchyHost):
     def _restore_main_chain(self) -> None:
         return recovery._restore_main_chain(self)
 
-    def _hierarchy_registry_snapshot(self) -> dict[str, Any]:
+    def _hierarchy_registry_snapshot(self) -> HierarchyRegistrySnapshot:
         return registry._hierarchy_registry_snapshot(self)
 
     def _persist_hierarchy_registry(self) -> bool:
@@ -29,7 +28,7 @@ class StateOperationsMixin(HierarchyHost):
         if self.storage is not None:
             channel.ledger.bind_storage(self.storage, self._channel_registry_revision)
 
-    def _apply_hierarchy_registry(self, state: dict[str, Any]) -> None:
+    def _apply_hierarchy_registry(self, state: Mapping[str, object]) -> None:
         return registry._apply_hierarchy_registry(self, state)
 
     def _mutate_registry(self, change: Callable[[], RegistryResult], failure_message: str) -> RegistryResult:

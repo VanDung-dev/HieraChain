@@ -10,7 +10,7 @@ from __future__ import annotations
 import math
 from contextlib import ExitStack
 from copy import deepcopy
-from typing import Any, cast
+from typing import cast
 
 from hierachain.hierarchical.hierarchy_manager.contracts import HierarchyHost
 
@@ -48,7 +48,7 @@ def _restore_main_chain(self: HierarchyHost) -> None:
     # replace the original registration metadata.
     from hierachain.core.utils import get_block_events
 
-    registrations: dict[str, tuple[dict[str, Any], float]] = {}
+    registrations: dict[str, tuple[dict[str, object], float]] = {}
     for block in main.chain:
         for event in get_block_events(block):
             if event.get("event") != "sub_chain_registration":
@@ -77,7 +77,7 @@ def _restore_main_chain(self: HierarchyHost) -> None:
                 raise RuntimeError("Invalid signed sub-chain registration event")
             event_timestamp = event.get("timestamp")
             try:
-                valid_timestamp = (
+                valid_timestamp: bool = (
                     isinstance(event_timestamp, (int, float))
                     and not isinstance(event_timestamp, bool)
                     and math.isfinite(event_timestamp)
@@ -145,6 +145,8 @@ def _restore_sub_chains(self: HierarchyHost) -> None:
             name = metadata["name"]
             domain_type = metadata.get("domain_type") or "generic"
             chain_type = metadata.get("chain_type", "sub")
+            if not isinstance(name, str) or not isinstance(domain_type, str):
+                raise RuntimeError("Invalid persisted chain name or domain")
             if chain_type not in {"sub", "domain"}:
                 raise RuntimeError(
                     f"Invalid persisted chain type for sub-chain {name}"
@@ -160,7 +162,7 @@ def _restore_sub_chains(self: HierarchyHost) -> None:
             if is_domain:
                 from hierachain.domains.chains.domain_chain import DomainChain
 
-                chain = DomainChain(
+                chain: SubChain = DomainChain(
                     name,
                     domain_type,
                     config=config,

@@ -9,15 +9,16 @@ from __future__ import annotations
 
 import logging
 import uuid
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from copy import deepcopy
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, cast
 
 from hierachain.hierarchical.channel import Channel
 from hierachain.hierarchical.channel.channel import _load_private_collections
 from hierachain.hierarchical.channel.policy import ChannelPolicy
 from hierachain.hierarchical.channel.types import ChannelStatus
-from hierachain.hierarchical.hierarchy_manager.contracts import HierarchyHost, RegistryResult
+from hierachain.hierarchical.channel.types import Organization as ChannelOrganization
+from hierachain.hierarchical.hierarchy_manager.contracts import HierarchyHost, HierarchyRegistrySnapshot, RegistryResult
 from hierachain.hierarchical.hierarchy_manager.organization import _build_channel_orgs
 from hierachain.hierarchical.multi_org import MultiOrgNetwork, Organization
 
@@ -26,7 +27,7 @@ if TYPE_CHECKING:
 
 logger = logging.getLogger(__name__)
 
-def _hierarchy_registry_snapshot(self: HierarchyHost) -> dict[str, Any]:
+def _hierarchy_registry_snapshot(self: HierarchyHost) -> HierarchyRegistrySnapshot:
     for channel in self.channels.values():
         for org_id, channel_org in channel.organizations.items():
             organization = self.organizations.get(org_id)
@@ -35,9 +36,8 @@ def _hierarchy_registry_snapshot(self: HierarchyHost) -> dict[str, Any]:
                 or channel_org.member_registry is not organization.members
             ):
                 raise ValueError("Channel organization is not in the manager registry")
-    return {
+    snapshot: HierarchyRegistrySnapshot = {
         "_channel_ledger_version": 1,
-        **({"_private_collection_key_version": 1} if self.storage is not None else {}),
         "chain_access": deepcopy(self.chain_access),
         "organizations": {
             org_id: {
@@ -71,6 +71,9 @@ def _hierarchy_registry_snapshot(self: HierarchyHost) -> dict[str, Any]:
             for channel_id, channel in self.channels.items()
         },
     }
+    if self.storage is not None:
+        snapshot["_private_collection_key_version"] = 1
+    return snapshot
 
 
 def _persist_hierarchy_registry(self: HierarchyHost) -> bool:
@@ -133,7 +136,7 @@ def _restore_hierarchy_registry(self: HierarchyHost) -> None:
     raise RuntimeError("Failed to migrate hierarchy registry")
 
 
-def _apply_hierarchy_registry(self: HierarchyHost, state: dict[str, Any]) -> None:
+def _apply_hierarchy_registry(self: HierarchyHost, state: Mapping[str, object]) -> None:
     """Refresh access metadata; existing ledgers consume their own durable suffix."""
     if (
         not isinstance(state, dict)
@@ -145,8 +148,9 @@ def _apply_hierarchy_registry(self: HierarchyHost, state: dict[str, Any]) -> Non
     ):
         raise RuntimeError("Invalid hierarchy registry snapshot")
 
+    snapshot = cast(HierarchyRegistrySnapshot, state)
     organizations: dict[str, Organization] = {}
-    for org_id, saved in state["organizations"].items():
+    for org_id, saved in snapshot["organizations"].items():
         if not isinstance(org_id, str) or not isinstance(saved, dict):
             raise RuntimeError("Invalid organization in hierarchy registry")
         msp = saved.get("msp")
@@ -184,9 +188,9 @@ def _apply_hierarchy_registry(self: HierarchyHost, state: dict[str, Any]) -> Non
     from hierachain.hierarchical.channel.ledger import ChannelLedger
 
     legacy = state.get("_channel_ledger_version") != 1
-    prepared: dict[str, tuple[list[Any], ChannelPolicy, ChannelStatus, ChannelLedger | None]] = {}
+    prepared: dict[str, tuple[list[ChannelOrganization], ChannelPolicy, ChannelStatus, ChannelLedger | None]] = {}
     private_collections: dict[str, dict[str, PrivateCollection]] = {}
-    for channel_id, saved in state["channels"].items():
+    for channel_id, saved in snapshot["channels"].items():
         if not isinstance(channel_id, str) or not isinstance(saved, dict):
             raise RuntimeError("Invalid channel in hierarchy registry")
         org_ids = saved.get("organizations")
@@ -199,7 +203,7 @@ def _apply_hierarchy_registry(self: HierarchyHost, state: dict[str, Any]) -> Non
             channel_id=channel_id if self.storage is not None else None,
             allow_legacy_keys=state.get("_private_collection_key_version") is None,
         )
-        ledger = None
+        ledger: ChannelLedger | None = None
         if legacy or channel_id not in self.channels:
             ledger = ChannelLedger(self.main_chain.node_identity, self.main_chain.trusted_public_keys, channel_id)
             if legacy:
@@ -220,23 +224,22 @@ def _apply_hierarchy_registry(self: HierarchyHost, state: dict[str, Any]) -> Non
             existing.members.clear()
             existing.members.update(org.members)
             organizations[org_id] = existing
-            org = existing
-        network.add_organization(org)
+        network.add_organization(organizations[org_id])
     channels: dict[str, Channel] = {}
     for channel_id, (channel_orgs, policy, channel_status, ledger) in prepared.items():
         for org in channel_orgs:
             org.member_registry = organizations[org.org_id].members
-        channel = self.channels.get(channel_id)
+        channel: Channel | None = self.channels.get(channel_id)
         if channel is None:
             channel = Channel(
-                channel_id, channel_orgs, state["channels"][channel_id]["policy"],
+                channel_id, channel_orgs, snapshot["channels"][channel_id]["policy"],
                 node_identity=self.main_chain.node_identity,
                 trusted_public_keys=self.main_chain.trusted_public_keys,
             )
         else:
             channel.organizations = {org.org_id: org for org in channel_orgs}
             channel.policy = policy
-            saved_policy = state["channels"][channel_id]["policy"]
+            saved_policy = snapshot["channels"][channel_id]["policy"]
             for key in channel.configuration.keys() & saved_policy.keys():
                 channel.configuration[key] = saved_policy[key]
             counts = channel.event_statistics["events_by_org"]
@@ -263,7 +266,7 @@ def _apply_hierarchy_registry(self: HierarchyHost, state: dict[str, Any]) -> Non
     self.network = network
     self.channels = channels
     self.chain_access = deepcopy(chain_access)
-    self._registry_state = deepcopy(state)
+    self._registry_state = deepcopy(snapshot)
 
 
 def _mutate_registry(
