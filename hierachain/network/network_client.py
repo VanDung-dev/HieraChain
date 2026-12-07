@@ -12,10 +12,16 @@ import logging
 import time
 import uuid
 from dataclasses import dataclass, field
-from typing import Any
+from typing import TYPE_CHECKING, TypeVar
+
+from hierachain.serialization import JSONObject
+
+if TYPE_CHECKING:
+    from hierachain.network.zmq_transport import ZmqNode
 
 logger = logging.getLogger(__name__)
 PEER_TIMEOUT = 60.0
+_MessageValue = TypeVar("_MessageValue")
 
 
 @dataclass
@@ -70,8 +76,8 @@ class NetworkClient:
         Args:
             config: Network configuration. If None, uses defaults.
         """
-        self.config = config or NetworkClientConfig()
-        self._zmq_node: Any = None
+        self.config: NetworkClientConfig = config or NetworkClientConfig()
+        self._zmq_node: ZmqNode | None = None
         self._is_running: bool = False
         self._peers: dict[str, PeerInfo] = {}
 
@@ -81,10 +87,12 @@ class NetworkClient:
         if "@" in seed:
             # Format: peer_id@ip:port[:public_key]
             peer_id, rest = seed.split("@", 1)
-            parts = rest.split(":")
+            parts: list[str] = rest.split(":")
             if len(parts) >= 2:
-                address = f"tcp://{parts[0]}:{parts[1]}"
-                pub_key = ":".join(parts[2:]).replace("$$", "$").encode('utf-8') if len(parts) >= 3 else None
+                address: str = f"tcp://{parts[0]}:{parts[1]}"
+                pub_key: bytes | None = (
+                    ":".join(parts[2:]).replace("$$", "$").encode("utf-8") if len(parts) >= 3 else None
+                )
                 return peer_id, address, pub_key
             return None, f"tcp://{rest}", None
 
@@ -258,19 +266,19 @@ class NetworkClient:
         if self._peers.pop(peer_id, None) is not None:
             logger.debug("Unregistered peer: %s", peer_id)
 
-    async def send_direct(self, target_peer_id: str, message: dict[str, Any]) -> bool:
+    async def send_direct(self, target_peer_id: str, message: dict[str, _MessageValue]) -> bool:
         """Send a message directly to a peer."""
         if not self._zmq_node or not self._is_running:
             return False
         return await self._zmq_node.send_direct(target_peer_id, message)
 
-    async def broadcast(self, message: dict[str, Any]) -> None:
+    async def broadcast(self, message: dict[str, _MessageValue]) -> None:
         """Broadcast a message to all known peers."""
         if not self._zmq_node or not self._is_running:
             return
         await self._zmq_node.broadcast(message)
 
-    async def _on_message_received(self, message: dict[str, Any], sender_id: str) -> None:
+    async def _on_message_received(self, message: JSONObject, sender_id: str) -> None:
         """Handle incoming messages."""
         logger.debug("Received message from %s: %s", sender_id, message.get("type"))
         peer = self._peers.get(sender_id)

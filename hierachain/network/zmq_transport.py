@@ -14,18 +14,27 @@ import json
 import logging
 import math
 import time
-from collections.abc import Callable
-from typing import Any, cast
+from collections.abc import Awaitable, Callable, Mapping
+from typing import TypeAlias, TypedDict, TypeVar
 
 import zmq
 import zmq.asyncio
 
-from hierachain.serialization import dumps_json, loads_json
+from hierachain.serialization import JSONObject, JSONValue, dumps_json, loads_json
 
 logger = logging.getLogger(__name__)
 MAX_REPLAY_ENTRIES = 1000
 MAX_NONCE_LENGTH = 128
 MAX_MESSAGE_BYTES = 1024 * 1024
+
+_MessageValue = TypeVar("_MessageValue")
+MessageHandler: TypeAlias = Callable[[JSONObject, str], Awaitable[None] | None]
+MessageValidator: TypeAlias = Callable[[JSONObject, str], bool]
+
+
+class _PeerAddress(TypedDict):
+    address: str
+    public_key: bytes | None
 
 
 class NetworkError(Exception):
@@ -54,21 +63,21 @@ class ZmqNode:
         self.node_id: str = node_id
         self.host: str = host
         self.port: int = port
-        self.address = f"tcp://{host}:{port}"
-        self.peers: dict[str, dict[str, Any]] = {}  # peer_id -> {address, public_key}
+        self.address: str = f"tcp://{host}:{port}"
+        self.peers: dict[str, _PeerAddress] = {}  # peer_id -> {address, public_key}
         
         # CurveZMQ keys (Curve25519)
         self.server_secret: bytes | None = server_secret_key
         self.server_public: bytes | None = server_public_key
         
-        self.ctx = zmq.asyncio.Context()
-        self._stop_event = asyncio.Event()
-        self._message_handler: Callable[[dict[str, Any], str], Any] | None = None
+        self.ctx: zmq.asyncio.Context = zmq.asyncio.Context()
+        self._stop_event: asyncio.Event = asyncio.Event()
+        self._message_handler: MessageHandler | None = None
 
         # Replay Protection
         self.replay_buffer: set[tuple[float, str]] = set()  # (timestamp, nonce)
         self.peer_replay_buffers: dict[str, set[tuple[float, str]]] = {}
-        self._message_validator: Callable[[dict[str, Any], str], bool] | None = None
+        self._message_validator: MessageValidator | None = None
         self.replay_tolerance: int = 60  # seconds
         
         # Sockets
@@ -81,11 +90,11 @@ class ZmqNode:
         return self._stop_event
 
     @property
-    def message_handler(self) -> Callable[[dict[str, Any], str], Any] | None:
+    def message_handler(self) -> MessageHandler | None:
         """Get the message handler."""
         return self._message_handler
 
-    def _is_valid_replay(self, message_data: dict[str, Any]) -> bool:
+    def _is_valid_replay(self, message_data: Mapping[str, object]) -> bool:
         """Validate message replay protection."""
         return _is_valid_replay(self, message_data)
 
@@ -146,15 +155,15 @@ class ZmqNode:
         if socket is not None:
             socket.close(linger=0)
 
-    def set_handler(self, handler: Callable[[dict[str, Any], str], Any]) -> None:
+    def set_handler(self, handler: MessageHandler) -> None:
         """Set the callback function for processing received messages."""
         self._message_handler = handler
 
-    def set_message_validator(self, validator: Callable[[dict[str, Any], str], bool]) -> None:
+    def set_message_validator(self, validator: MessageValidator) -> None:
         """Authenticate a message before reserving replay state."""
         self._message_validator = validator
 
-    async def send_direct(self, target_peer_id: str, message: dict[str, Any]) -> bool:
+    async def send_direct(self, target_peer_id: str, message: dict[str, _MessageValue]) -> bool:
         """
         Send a message directly to a peer.
         
@@ -176,7 +185,7 @@ class ZmqNode:
             return False
 
     async def broadcast(
-        self, message: dict[str, Any], exclude: list[str] | None = None
+        self, message: dict[str, _MessageValue], exclude: list[str] | None = None
     ) -> None:
         """Broadcast message to all registered peers."""
         exclude = exclude or []
@@ -188,7 +197,7 @@ class ZmqNode:
 
 
 def _is_valid_replay(
-    node: ZmqNode, message_data: dict[str, Any], buffer: set[tuple[float, str]] | None = None,
+    node: ZmqNode, message_data: Mapping[str, object], buffer: set[tuple[float, str]] | None = None,
 ) -> bool:
     """
     Check if message is a replay.
@@ -211,8 +220,11 @@ def _is_valid_replay(
         return False
 
     now = time.time()
+    if not isinstance(timestamp, (str, int, float, bytes, bytearray)):
+        logger.warning("Invalid message timestamp")
+        return False
     try:
-        ts_val = float(cast(Any, timestamp))
+        ts_val = float(timestamp)
     except (TypeError, ValueError, OverflowError):
         logger.warning("Invalid message timestamp")
         return False
@@ -294,8 +306,8 @@ async def _receive_once(node: ZmqNode) -> None:
     if router is None:
         raise NetworkError("Router socket is not initialized")
     msg_parts = []
-    frame_count = 0
-    oversized = False
+    frame_count: int = 0
+    oversized: bool = False
     while True:
         frame = await router.recv()
         frame_count += 1
@@ -340,7 +352,7 @@ async def _handle_received_message(node: ZmqNode, msg_parts: list[bytes]) -> Non
 
 
 async def _process_message_data(
-    node: ZmqNode, message_data: dict[str, Any], sender_id: str,
+    node: ZmqNode, message_data: JSONValue, sender_id: str,
 ) -> None:
     """Process received message data."""
     if not isinstance(message_data, dict):
