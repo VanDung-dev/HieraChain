@@ -15,6 +15,7 @@ Usage:
 import os
 import sys
 from pathlib import Path
+from typing import TypedDict
 
 from dotenv import load_dotenv
 
@@ -274,8 +275,16 @@ def init_env_config(
     return example_created
 
 
+class EnvStatus(TypedDict):
+    env_file_exists: bool
+    has_hrc_config: bool
+    current_env: str | None
+    auto_config_enabled: bool
+    example_file_exists: bool
+
+
 # Convenience function for CLI usage
-def status(env_file: Path = ENV_FILE) -> dict:
+def status(env_file: Path = ENV_FILE) -> EnvStatus:
     """
     Get status of environment configuration.
     

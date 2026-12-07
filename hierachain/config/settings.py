@@ -11,12 +11,52 @@ provides validation mechanisms to ensure system integrity.
 
 import os
 from pathlib import Path
-from typing import Any
+from typing import TypedDict, cast
 
 from dotenv import load_dotenv
 
 from hierachain.config.storage import DEFAULT_POSTGRES_URL, resolve_storage, storage_backend_from_url
 from hierachain.config.version import VERSION, get_version
+
+
+class BruteForceConfig(TypedDict, total=False):
+    max_failures: int
+    lockout_duration: int
+    tracking_window: int
+    storage_backend: str
+    storage_path: str
+    redis_url: str | None
+
+
+class AuthConfig(TypedDict, total=False):
+    enabled: bool
+    key_location: str
+    key_name: str
+    cache_ttl: int
+    revocation_check: str
+    brute_force: BruteForceConfig
+
+
+class APIConfig(TypedDict):
+    version: str
+    host: str
+    port: int
+    trusted_proxies: str
+
+
+class P2PConfig(TypedDict):
+    enabled: bool
+    host: str
+    port: int
+    seed_nodes: list[str]
+
+
+class CORSConfig(TypedDict):
+    allow_origins: list[str]
+    allow_credentials: bool
+    allow_methods: list[str]
+    allow_headers: list[str]
+
 
 # Environment-backed class attributes below are captured during import. Load
 # the configured dotenv file first, before any Settings subclass is defined.
@@ -113,7 +153,7 @@ class Settings:
             if backend not in {"memory", "redis", "sqlite", "postgres", "postgresql"}:
                 raise ValueError(f"Unsupported HRC_STORAGE_BACKEND value: {backend!r}")
             return backend
-        database_url = self.DATABASE_URL
+        database_url: str = self.DATABASE_URL
         if database_url == _INITIAL_DATABASE_URL:
             database_url = _configured_database_url()
         return storage_backend_from_url(database_url) or self.DEFAULT_STORAGE_BACKEND
@@ -121,7 +161,7 @@ class Settings:
     def get_ledger_storage(self) -> tuple[str, str]:
         backend = self.STORAGE_BACKEND
         configured_url = _configured_database_url()
-        database_url = self.DATABASE_URL
+        database_url: str = self.DATABASE_URL
         if configured_url and database_url == _INITIAL_DATABASE_URL:
             database_url = configured_url
         if backend == "sqlite" and not configured_url and database_url == DEFAULT_POSTGRES_URL:
@@ -240,7 +280,7 @@ class Settings:
     CROSS_LEVEL_SYNC_TIMEOUT = float(os.getenv("HRC_CROSS_LEVEL_TIMEOUT", "30.0"))
 
     @classmethod
-    def get_api_config(cls) -> dict[str, Any]:
+    def get_api_config(cls) -> APIConfig:
         """Get API configuration"""
         return {
             "version": cls.API_VERSION,
@@ -250,7 +290,7 @@ class Settings:
         }
 
     @classmethod
-    def get_auth_config(cls) -> dict[str, Any]:
+    def get_auth_config(cls) -> AuthConfig:
         """Get authentication configuration"""
         lockout_backend = (
             "redis" if cls.AUTH_STATE_REDIS_URL else
@@ -273,7 +313,7 @@ class Settings:
         }
 
     @classmethod
-    def get_p2p_config(cls) -> dict[str, Any]:
+    def get_p2p_config(cls) -> P2PConfig:
         """Get P2P network security configuration"""
         return {
             "enabled": cls.P2P_ENABLED,
@@ -283,7 +323,7 @@ class Settings:
         }
 
     @classmethod
-    def get_cors_config(cls) -> dict[str, Any]:
+    def get_cors_config(cls) -> CORSConfig:
         """
         Get CORS middleware configuration based on current settings.
         
@@ -384,16 +424,16 @@ class _LazySettings:
     _instance: Settings | None = None
 
     def _resolve(self) -> Settings:
-        instance = object.__getattribute__(self, "_instance")
+        instance: Settings | None = object.__getattribute__(self, "_instance")
         if instance is None:
             instance = get_settings()
             object.__setattr__(self, "_instance", instance)
         return instance
 
-    def __getattr__(self, name: str) -> Any:
+    def __getattr__(self, name: str) -> object:
         return getattr(self._resolve(), name)
 
-    def __setattr__(self, name: str, value: Any) -> None:
+    def __setattr__(self, name: str, value: object) -> None:
         if name == "_instance":
             object.__setattr__(self, name, value)
             return
@@ -403,4 +443,4 @@ class _LazySettings:
         return repr(self._resolve())
 
 
-settings: Any = _LazySettings()
+settings = cast(Settings, _LazySettings())
