@@ -6,9 +6,9 @@ the base event classes for common business scenarios. These events follow
 Ledger guidelines and can be used as templates for custom domain implementations.
 """
 
-from typing import Any
+from collections.abc import Mapping
 
-from hierachain.domains.events.base_event import BaseEvent
+from hierachain.domains.events.base_event import BaseEvent, mutable_event_details
 
 
 class DomainEvent(BaseEvent):
@@ -24,7 +24,7 @@ class DomainEvent(BaseEvent):
         entity_id: str,
         event_type: str,
         domain_type: str,
-        details: dict[str, Any] | None = None,
+        details: Mapping[str, object] | None = None,
         timestamp: float | None = None
     ) -> None:
         """
@@ -40,7 +40,7 @@ class DomainEvent(BaseEvent):
         self.domain_type: str = domain_type
         
         # Add domain info to details
-        domain_details = details or {}
+        domain_details = mutable_event_details(details)
         domain_details["domain_type"] = domain_type
         
         super().__init__(entity_id, event_type, domain_details, timestamp)

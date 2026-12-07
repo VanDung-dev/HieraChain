@@ -8,23 +8,83 @@ across multiple Sub-Chains while maintaining Ledger guidelines.
 
 import time
 from collections import defaultdict
-from typing import Any
+from collections.abc import Mapping, Sequence
+from typing import Literal, NotRequired, TypedDict
 
+from hierachain.core.event_contract import event_timestamp
 from hierachain.domains.utils.lifecycle import (
+    ChainTraceDetails,
+    CrossChainInteractions,
+    LifecycleStage,
+    StatusTransition,
     _analyze_cross_chain_interactions,
     _analyze_status_transitions,
     _identify_lifecycle_stages,
+    event_details,
 )
 from hierachain.hierarchical.hierarchy_manager import HierarchyManager
 
 
-def _get_current_status(events: list[dict[str, Any]]) -> str | None:
+class _MissingTrace(TypedDict):
+    entity_id: str
+    found: Literal[False]
+    chains: list[str]
+    total_events: int
+    first_seen: None
+    last_seen: None
+
+
+class _EntityTrace(TypedDict):
+    entity_id: str
+    found: Literal[True]
+    chains: list[str]
+    total_events: int
+    first_seen: float | None
+    last_seen: float | None
+    chain_details: dict[str, ChainTraceDetails]
+    traced_at: float
+
+
+class _EntityLifecycle(_EntityTrace):
+    lifecycle_stages: list[LifecycleStage]
+    lifecycle_duration: float
+    status_transitions: list[StatusTransition]
+    cross_chain_interactions: CrossChainInteractions
+    current_status: str | None
+    active_chains: int
+
+
+class _ActivitySummary(TypedDict):
+    total_events: int
+    active_chains: int
+    lifecycle_duration: float
+    last_activity: float | None
+
+
+class _PerformanceSummary(TypedDict):
+    entity_id: str
+    found: bool
+    performance_metrics: NotRequired[dict[str, float]]
+    activity_summary: NotRequired[_ActivitySummary]
+
+
+class _ChainTrace(TypedDict):
+    entity_id: str
+    chain: str
+    found: bool
+    events: list[dict[str, object]]
+    total_events: NotRequired[int]
+    error: NotRequired[str]
+
+
+def _get_current_status(events: Sequence[Mapping[str, object]]) -> str | None:
     """Get the current status of an entity from its events."""
     # Find the most recent status update
     status_events = [e for e in events if e.get("event") == "status_update"]
     if status_events:
-        latest_status_event = max(status_events, key=lambda x: x.get("timestamp", 0))
-        return latest_status_event.get("details", {}).get("new_status")
+        latest_status_event = max(status_events, key=event_timestamp)
+        status = event_details(latest_status_event).get("new_status")
+        return status if isinstance(status, str) else None
 
     # If no status updates, check for registration
     registration_events = [e for e in events if e.get("event") == "entity_registration"]
@@ -35,11 +95,10 @@ def _get_current_status(events: list[dict[str, Any]]) -> str | None:
 
 
 def _extract_relationships_from_event(
-    event: dict[str, Any],
+    event: Mapping[str, object],
     related_entities: dict[str, list[str]]
 ) -> None:
     """Extract entity relationships from a single event."""
-    details = event.get("details", {})
     event_type = event.get("event")
     if not isinstance(event_type, str):
         return
@@ -55,8 +114,8 @@ def _extract_relationships_from_event(
 
     if event_type in rel_map:
         category, detail_key = rel_map[event_type]
-        entity_id = details.get(detail_key)
-        if entity_id:
+        entity_id = event_details(event).get(detail_key)
+        if isinstance(entity_id, str) and entity_id:
             related_entities[category].append(entity_id)
 
 
@@ -76,7 +135,7 @@ def _filter_and_deduplicate_relationships(
 
 
 def _handle_quality_counter(
-    details: dict[str, Any],
+    details: Mapping[str, object],
     counters: dict[str, int]
 ) -> None:
     """Handle quality check counters."""
@@ -86,7 +145,7 @@ def _handle_quality_counter(
 
 
 def _handle_approval_counter(
-    details: dict[str, Any],
+    details: Mapping[str, object],
     counters: dict[str, int]
 ) -> None:
     """Handle approval counters."""
@@ -96,7 +155,7 @@ def _handle_approval_counter(
 
 
 def _handle_compliance_counter(
-    details: dict[str, Any],
+    details: Mapping[str, object],
     counters: dict[str, int]
 ) -> None:
     """Handle compliance counters."""
@@ -106,23 +165,22 @@ def _handle_compliance_counter(
 
 
 def _update_performance_counters(
-    event: dict[str, Any],
+    event: Mapping[str, object],
     counters: dict[str, int]
 ) -> None:
     """Update performance counters based on event type."""
     event_type = event.get("event")
-    details = event.get("details", {})
 
     if event_type == "operation_start":
         counters["total_operations"] += 1
     elif event_type == "operation_complete":
         counters["completed_operations"] += 1
     elif event_type == "quality_check":
-        _handle_quality_counter(details, counters)
+        _handle_quality_counter(event_details(event), counters)
     elif event_type == "approval":
-        _handle_approval_counter(details, counters)
+        _handle_approval_counter(event_details(event), counters)
     elif event_type == "compliance_check":
-        _handle_compliance_counter(details, counters)
+        _handle_compliance_counter(event_details(event), counters)
 
 
 def _calculate_performance_metrics(c: dict[str, int]) -> dict[str, float]:
@@ -169,7 +227,7 @@ class EntityTracer:
         self,
         entity_id: str,
         include_details: bool = True
-    ) -> dict[str, Any]:
+    ) -> _EntityTrace | _MissingTrace:
         """
         Trace an entity across all Sub-Chains in the hierarchy.
 
@@ -194,21 +252,17 @@ class EntityTracer:
             }
 
         # Analyze the trace
-        total_events = 0
+        total_events: int = 0
         first_seen: float = float('inf')
         last_seen: float = 0.0
-        chain_summaries = {}
+        chain_summaries: dict[str, ChainTraceDetails] = {}
 
         for chain_name, events in entity_trace.items():
             total_events += len(events)
 
             if events:
-                chain_first = min(
-                    event.get("timestamp", 0) for event in events
-                )
-                chain_last = max(
-                    event.get("timestamp", 0) for event in events
-                )
+                chain_first = min(event_timestamp(event) for event in events)
+                chain_last = max(event_timestamp(event) for event in events)
 
                 first_seen = min(first_seen, chain_first)
                 last_seen = max(last_seen, chain_last)
@@ -237,7 +291,7 @@ class EntityTracer:
     def get_entity_lifecycle(
         self,
         entity_id: str
-    ) -> dict[str, Any]:
+    ) -> _EntityLifecycle | _MissingTrace:
         """
         Get comprehensive lifecycle information for an entity.
 
@@ -253,12 +307,12 @@ class EntityTracer:
             return trace
 
         # Analyze lifecycle stages
-        all_events = []
+        all_events: list[dict[str, object]] = []
         for chain_details in trace["chain_details"].values():
             all_events.extend(chain_details["events"])
 
         # Sort events by timestamp
-        all_events.sort(key=lambda x: x.get("timestamp", 0))
+        all_events.sort(key=event_timestamp)
 
         # Identify lifecycle stages
         lifecycle_stages = _identify_lifecycle_stages(all_events)
@@ -305,7 +359,7 @@ class EntityTracer:
         Returns:
             Dictionary mapping relationship types to lists of related entity IDs
         """
-        related_entities = defaultdict(list)
+        related_entities: defaultdict[str, list[str]] = defaultdict(list)
         trace = self.trace_entity(entity_id, include_details=True)
 
         if not trace["found"]:
@@ -319,7 +373,7 @@ class EntityTracer:
             related_entities, relationship_types
         )
 
-    def get_entity_performance_summary(self, entity_id: str) -> dict[str, Any]:
+    def get_entity_performance_summary(self, entity_id: str) -> _PerformanceSummary:
         """
         Get performance summary for an entity across all chains.
 
@@ -366,7 +420,7 @@ class EntityTracer:
         self,
         entity_id: str,
         sub_chain: str
-    ) -> dict[str, Any]:
+    ) -> _ChainTrace:
         """
         Trace an entity through a specific sub-chain.
 
@@ -402,7 +456,7 @@ class EntityTracer:
     def trace_entity_across_chains(
         self,
         entity_id: str
-    ) -> dict[str, list[dict[str, Any]]]:
+    ) -> dict[str, list[dict[str, object]]]:
         """
         Trace an entity across all sub-chains.
 
@@ -412,7 +466,7 @@ class EntityTracer:
         Returns:
             Dictionary mapping chain names to lists of entity events
         """
-        result = {}
+        result: dict[str, list[dict[str, object]]] = {}
 
         # Trace entity in all sub-chains
         for name, chain in self.hierarchy_manager.sub_chains.items():

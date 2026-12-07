@@ -13,14 +13,16 @@ Behavior is composed from responsibility-specific mixins:
 """
 
 import threading
-from typing import Any
+from _thread import RLock
+from collections.abc import Mapping
 
 from hierachain.domains.chains.base_chain import BaseChain
 from hierachain.domains.chains.domain_operations import DomainOperationsMixin
 from hierachain.domains.chains.metrics import OperationMetricsTracker
 from hierachain.domains.chains.operation_validation import validate_operation_data
 from hierachain.domains.chains.transaction_operations import TransactionOperationsMixin
-from hierachain.domains.chains.tx_manager import TransactionManager
+from hierachain.domains.chains.tx_manager import PendingTransaction, TransactionManager
+from hierachain.security.identity_loader import NodeIdentity
 
 __all__ = ["DomainChain", "validate_operation_data"]
 
@@ -38,9 +40,9 @@ class DomainChain(DomainOperationsMixin, TransactionOperationsMixin, BaseChain):
         self,
         name: str,
         domain_type: str = "generic",
-        metadata: dict[str, Any] | None = None,
-        config: dict[str, Any] | None = None,
-        node_identity: Any | None = None,
+        metadata: Mapping[str, object] | None = None,
+        config: Mapping[str, object] | None = None,
+        node_identity: NodeIdentity | None = None,
     ) -> None:
         """
         Initialize a domain chain.
@@ -58,19 +60,19 @@ class DomainChain(DomainOperationsMixin, TransactionOperationsMixin, BaseChain):
         )
 
         # Store metadata if provided
-        self.metadata = metadata or {}
+        self.metadata: Mapping[str, object] = metadata or {}
 
         # Add domain-specific business rules
         self._setup_default_business_rules()
 
         # Track domain-specific metrics
-        self._metrics = OperationMetricsTracker()
+        self._metrics: OperationMetricsTracker = OperationMetricsTracker()
 
         # 2PC transaction manager
-        self._tx_manager = TransactionManager()
-        self._tx_commit_lock = threading.RLock()
+        self._tx_manager: TransactionManager = TransactionManager()
+        self._tx_commit_lock: RLock = threading.RLock()
         self._transaction_event_markers: dict[
-            tuple[str, str], dict[str, Any] | None
+            tuple[str, str], dict[str, object] | None
         ] | None = None
 
         # Replay domain projections only after this class has initialized its
@@ -86,7 +88,7 @@ class DomainChain(DomainOperationsMixin, TransactionOperationsMixin, BaseChain):
         return self._metrics.copy()
 
     @property
-    def pending_transactions(self) -> dict[str, dict[str, Any]]:
+    def pending_transactions(self) -> dict[str, PendingTransaction]:
         """Read-only access to pending transactions."""
         return self._tx_manager.pending_transactions
 

@@ -7,7 +7,7 @@ transaction lifecycle code lives in its own module.
 import copy
 import logging
 import threading
-from typing import Any
+from collections.abc import Mapping
 
 from hierachain.core.event_contract import EventStorageError, validate_storable_event
 from hierachain.domains.chains.base_chain import BaseChain
@@ -25,7 +25,7 @@ class TransactionOperationsMixin(BaseChain):
     def prepare_transaction(
         self,
         transaction_id: str,
-        payload: dict[str, Any],
+        payload: Mapping[str, object],
         is_source: bool = True
     ) -> bool:
         """Prepare once under the participant commit lock."""
@@ -37,7 +37,7 @@ class TransactionOperationsMixin(BaseChain):
     def _prepare_transaction_locked(
         self,
         transaction_id: str,
-        payload: dict[str, Any],
+        payload: Mapping[str, object],
         is_source: bool,
     ) -> bool:
         """
@@ -78,6 +78,8 @@ class TransactionOperationsMixin(BaseChain):
             return False
 
         details = payload_snapshot.get("details", {})
+        if not isinstance(details, dict):
+            return False
 
         try:
             validate_storable_event({
@@ -97,7 +99,7 @@ class TransactionOperationsMixin(BaseChain):
     def recover_committed_transaction(
         self,
         transaction_id: str,
-        payload: dict[str, Any],
+        payload: Mapping[str, object],
         is_source: bool = True,
     ) -> bool:
         """Restore participant input after the coordinator's durable COMMIT decision."""
@@ -155,7 +157,7 @@ class TransactionOperationsMixin(BaseChain):
         self,
         entity_id: str,
         operation_type: str,
-        details: dict[str, Any],
+        details: Mapping[str, object],
     ) -> bool:
         """Validate domain rules and operation data for a 2PC prepare."""
         validation_op = f"prepare_{operation_type}"
@@ -181,7 +183,7 @@ class TransactionOperationsMixin(BaseChain):
             if pending_data is None:
                 if not self._load_transaction_event_markers():
                     return False
-                markers = self._transaction_event_markers
+                markers: dict[tuple[str, str], dict[str, object] | None] | None = self._transaction_event_markers
                 if markers is None:
                     return False
                 if all(
@@ -225,7 +227,7 @@ class TransactionOperationsMixin(BaseChain):
         read_since = getattr(journal, "read_since", None)
         if self._transaction_event_markers is not None and not callable(read_since):
             return True
-        markers: dict[tuple[str, str], dict[str, Any] | None] = self._transaction_event_markers or {}
+        markers: dict[tuple[str, str], dict[str, object] | None] = self._transaction_event_markers or {}
         try:
             if callable(read_since):
                 cursor = (
@@ -263,7 +265,7 @@ class TransactionOperationsMixin(BaseChain):
                 return False
         return True
 
-    def _reconcile_journal_event(self, event: dict[str, Any]) -> bool:
+    def _reconcile_journal_event(self, event: Mapping[str, object]) -> bool:
         reconcile = getattr(
             getattr(self, "ordering_service", None),
             "reconcile_journal_event",
@@ -280,16 +282,20 @@ class TransactionOperationsMixin(BaseChain):
             return False
 
     def _execute_commit(
-        self, transaction_id: str, pending_data: dict[str, Any]
+        self, transaction_id: str, pending_data: Mapping[str, object]
     ) -> bool:
         """Execute the on-chain operations for a 2PC commit."""
         if not self._load_transaction_event_markers():
             return False
 
         payload = pending_data["payload"]
+        if not isinstance(payload, Mapping):
+            return False
         entity_id = payload.get("entity_id")
         operation_type = payload.get("operation_type")
         details = payload.get("details", {})
+        if not isinstance(entity_id, str) or not isinstance(operation_type, str) or not isinstance(details, Mapping):
+            return False
 
         try:
             markers = self._transaction_event_markers
@@ -304,7 +310,7 @@ class TransactionOperationsMixin(BaseChain):
                     return False
             else:
                 if recovery_commit:
-                    success = self.start_operation(
+                    success: bool = self.start_operation(
                         entity_id,
                         operation_type,
                         details,

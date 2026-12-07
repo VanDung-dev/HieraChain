@@ -8,9 +8,23 @@ It ensures proper event structure following Ledger guidelines.
 
 import time
 from abc import ABC, abstractmethod
-from typing import Any
+from collections.abc import Mapping
+from typing import TypedDict, cast
 
 from hierachain.core.utils import validate_event_structure
+
+
+class EventSummary(TypedDict):
+    event_type: str
+    entity_id: str
+    timestamp: float
+    has_details: bool
+
+
+def mutable_event_details(details: Mapping[str, object] | None) -> dict[str, object]:
+    if not details:
+        return {}
+    return details if isinstance(details, dict) else dict(details)
 
 
 class BaseEvent(ABC):
@@ -27,7 +41,7 @@ class BaseEvent(ABC):
     def __init__(
         self,
         entity_id: str, event_type: str,
-        details: dict[str, Any] | None = None,
+        details: Mapping[str, object] | None = None,
         timestamp: float | None = None
     ) -> None:
         """
@@ -41,8 +55,8 @@ class BaseEvent(ABC):
         """
         self.entity_id: str = entity_id  # Metadata field, not block identifier
         self.event_type: str = event_type
-        self.details = details or {}
-        self.timestamp = timestamp or time.time()
+        self.details: dict[str, object] = mutable_event_details(details)
+        self.timestamp: float = timestamp or time.time()
         
         # Validate the event structure
         self._validate_event()
@@ -83,7 +97,7 @@ class BaseEvent(ABC):
             "Subclasses must implement validate_domain_specific()"
         )
     
-    def to_dict(self) -> dict[str, Any]:
+    def to_dict(self) -> dict[str, object]:
         """
         Convert event to dictionary representation.
         
@@ -98,7 +112,7 @@ class BaseEvent(ABC):
         }
     
     @classmethod
-    def from_dict(cls, data: dict[str, Any]) -> 'BaseEvent':
+    def from_dict(cls, data: Mapping[str, object]) -> 'BaseEvent':
         """
         Create an event instance from dictionary data.
         
@@ -109,13 +123,13 @@ class BaseEvent(ABC):
             Event instance
         """
         return cls(
-            entity_id=data["entity_id"],
-            event_type=data["event"],
-            details=data.get("details", {}),
-            timestamp=data.get("timestamp")
+            entity_id=cast(str, data["entity_id"]),
+            event_type=cast(str, data["event"]),
+            details=cast(Mapping[str, object] | None, data.get("details", {})),
+            timestamp=cast(float | None, data.get("timestamp"))
         )
     
-    def add_detail(self, key: str, value: Any) -> None:
+    def add_detail(self, key: str, value: object) -> None:
         """
         Add a detail to the event.
         
@@ -125,7 +139,7 @@ class BaseEvent(ABC):
         """
         self.details[key] = value
     
-    def get_detail(self, key: str, default: Any = None) -> Any:
+    def get_detail(self, key: str, default: object = None) -> object:
         """
         Get a detail from the event.
         
@@ -138,7 +152,7 @@ class BaseEvent(ABC):
         """
         return self.details.get(key, default)
     
-    def update_details(self, new_details: dict[str, Any]) -> None:
+    def update_details(self, new_details: Mapping[str, object]) -> None:
         """
         Update event details.
         
@@ -160,7 +174,7 @@ class BaseEvent(ABC):
         except ValueError:
             return False
     
-    def get_event_summary(self) -> dict[str, Any]:
+    def get_event_summary(self) -> EventSummary:
         """
         Get a summary of the event (suitable for Main Chain metadata).
         

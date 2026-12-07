@@ -5,10 +5,10 @@ root while the public API remains unchanged.
 """
 
 import logging
-from typing import Any
+from collections.abc import Mapping
 
 from hierachain.core.utils import get_block_events as _get_block_events
-from hierachain.domains.chains.base_chain import BaseChain
+from hierachain.domains.chains.base_chain import BaseChain, BaseDomainStatistics
 from hierachain.domains.chains.metrics import OperationMetricsTracker
 from hierachain.domains.chains.operation_validation import validate_operation_data
 from hierachain.domains.events.event_creators import (
@@ -21,6 +21,13 @@ from hierachain.domains.events.event_creators import (
 logger = logging.getLogger(__name__)
 
 
+class OperationStatistics(BaseDomainStatistics):
+    operation_metrics: dict[str, int]
+    success_rate: float
+    quality_pass_rate: float
+    approval_rate: float
+
+
 class DomainOperationsMixin(BaseChain):
     """Business operations, validation and statistics for a domain chain."""
 
@@ -30,24 +37,24 @@ class DomainOperationsMixin(BaseChain):
         """Setup default business rules for the domain chain."""
 
         def entity_must_be_registered(
-            entity_info: dict[str, Any], _operation: str
+            entity_info: Mapping[str, object], _operation: str
         ) -> bool:
             """Rule: Entity must be registered before operations."""
             return entity_info.get("status") != "unregistered"
 
         def no_concurrent_operations(
-            entity_info: dict[str, Any], _operation: str
+            entity_info: Mapping[str, object], _operation: str
         ) -> bool:
             """Rule: No concurrent operations on same entity."""
             return entity_info.get("current_operation") is None
 
         def quality_check_before_approval(
-            entity_info: dict[str, Any], operation: str
+            entity_info: Mapping[str, object], operation: str
         ) -> bool:
             """Rule: Quality check must pass before approval."""
             if operation.startswith("approval"):
                 last_qc = entity_info.get("last_quality_check", {})
-                return last_qc.get("result") == "passed"
+                return isinstance(last_qc, Mapping) and last_qc.get("result") == "passed"
             return True
 
         self.add_domain_rule("entity_registered", entity_must_be_registered)
@@ -58,7 +65,7 @@ class DomainOperationsMixin(BaseChain):
         self,
         entity_id: str,
         operation_type: str,
-        details: dict[str, Any] | None = None,
+        details: Mapping[str, object] | None = None,
         transaction_id: str | None = None,
     ) -> bool:
         """
@@ -95,7 +102,7 @@ class DomainOperationsMixin(BaseChain):
         self,
         entity_id: str,
         operation_type: str,
-        result: dict[str, Any] | None = None,
+        result: Mapping[str, object] | None = None,
         transaction_id: str | None = None,
     ) -> bool:
         """
@@ -123,7 +130,7 @@ class DomainOperationsMixin(BaseChain):
         resource_type: str,
         resource_id: str,
         allocation_type: str = "assigned",
-        details: dict[str, Any] | None = None
+        details: Mapping[str, object] | None = None
     ) -> bool:
         """
         Allocate a resource to an entity.
@@ -154,7 +161,7 @@ class DomainOperationsMixin(BaseChain):
         check_type: str,
         check_result: str,
         inspector_id: str | None = None,
-        details: dict[str, Any] | None = None
+        details: Mapping[str, object] | None = None
     ) -> bool:
         """
         Perform a quality check on an entity.
@@ -186,7 +193,7 @@ class DomainOperationsMixin(BaseChain):
         self,
         entity_id: str,
         status: str,
-        details: dict[str, Any] | None = None,
+        details: Mapping[str, object] | None = None,
         reason: str | None = None
     ) -> bool:
         """
@@ -206,7 +213,8 @@ class DomainOperationsMixin(BaseChain):
             if not entity_info:
                 return False
 
-            old_status = entity_info.get("status", "unknown")
+            previous_status = entity_info.get("status", "unknown")
+            old_status = previous_status if isinstance(previous_status, str) else "unknown"
             event = create_status_update(
                 entity_id=entity_id,
                 old_status=old_status,
@@ -225,7 +233,7 @@ class DomainOperationsMixin(BaseChain):
         approval_type: str,
         approval_status: str,
         approver_id: str,
-        details: dict[str, Any] | None = None
+        details: Mapping[str, object] | None = None
     ) -> bool:
         """
         Process an approval for an entity.
@@ -263,7 +271,7 @@ class DomainOperationsMixin(BaseChain):
         self,
         entity_id: str,
         operation_type: str,
-        operation_data: dict[str, Any]
+        operation_data: Mapping[str, object]
     ) -> bool:
         """
         Validate a domain-specific operation.
@@ -280,7 +288,7 @@ class DomainOperationsMixin(BaseChain):
             return False
         return validate_operation_data(operation_type, operation_data)
 
-    def get_domain_statistics(self) -> dict[str, Any]:
+    def get_domain_statistics(self) -> OperationStatistics:
         """
         Get domain-specific statistics.
 
@@ -288,17 +296,17 @@ class DomainOperationsMixin(BaseChain):
             Domain-specific statistics
         """
         base_stats = self.get_base_domain_statistics()
-        base_stats.update({
+        return {
+            **base_stats,
             "operation_metrics": self._metrics.copy(),
             "success_rate": self._metrics.success_rate,
             "quality_pass_rate": self._metrics.quality_pass_rate,
             "approval_rate": self._metrics.approval_rate,
-        })
-        return base_stats
+        }
 
-    def _get_compliance_events(self, entity_id: str) -> list[dict[str, Any]]:
+    def _get_compliance_events(self, entity_id: str) -> list[dict[str, object]]:
         """Filter compliance check events for a specific entity."""
-        compliance_events: list[dict[str, Any]] = []
+        compliance_events: list[dict[str, object]] = []
         for block in self.chain:
             for event in _get_block_events(block):
                 if (

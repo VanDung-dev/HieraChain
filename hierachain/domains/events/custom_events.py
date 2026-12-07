@@ -3,8 +3,9 @@ Concrete domain-specific event implementations for HieraChain Ledger.
 """
 
 import time
-from typing import Any
+from collections.abc import Mapping
 
+from hierachain.domains.events.base_event import mutable_event_details
 from hierachain.domains.events.domain_event import DomainEvent
 
 
@@ -23,7 +24,7 @@ class ResourceAllocationEvent(DomainEvent):
         resource_id: str,
         allocation_type: str = "assigned",
         domain_type: str = "generic",
-        details: dict[str, Any] | None = None,
+        details: Mapping[str, object] | None = None,
         timestamp: float | None = None
     ) -> None:
         """
@@ -46,7 +47,7 @@ class ResourceAllocationEvent(DomainEvent):
         event_type = f"resource_{allocation_type}"
         
         # Add resource info to details
-        resource_details = details or {}
+        resource_details = mutable_event_details(details)
         resource_details.update({
             "resource_type": resource_type,
             "resource_id": resource_id,
@@ -102,7 +103,7 @@ class QualityCheckEvent(DomainEvent):
         check_result: str,
         inspector_id: str | None = None,
         domain_type: str = "generic",
-        details: dict[str, Any] | None = None,
+        details: Mapping[str, object] | None = None,
         timestamp: float | None = None
     ) -> None:
         """
@@ -125,7 +126,7 @@ class QualityCheckEvent(DomainEvent):
         event_type = "quality_check"
         
         # Add quality check info to details
-        quality_details = details or {}
+        quality_details = mutable_event_details(details)
         quality_details.update({
             "check_type": check_type,
             "check_result": check_result,
@@ -173,7 +174,7 @@ class StatusUpdateEvent(DomainEvent):
         old_status: str,
         new_status: str,
         reason: str | None = None, domain_type: str = "generic",
-        details: dict[str, Any] | None = None,
+        details: Mapping[str, object] | None = None,
         timestamp: float | None = None
     ) -> None:
         """
@@ -196,7 +197,7 @@ class StatusUpdateEvent(DomainEvent):
         event_type = "status_update"
         
         # Add status info to details
-        status_details = details or {}
+        status_details = mutable_event_details(details)
         status_details.update({
             "old_status": old_status,
             "new_status": new_status,
@@ -246,7 +247,7 @@ class ApprovalEvent(DomainEvent):
         approval_status: str,
         approver_id: str,
         domain_type: str = "generic",
-        details: dict[str, Any] | None = None,
+        details: Mapping[str, object] | None = None,
         timestamp: float | None = None
     ) -> None:
         """
@@ -269,7 +270,7 @@ class ApprovalEvent(DomainEvent):
         event_type = "approval"
         
         # Add approval info to details
-        approval_details = details or {}
+        approval_details = mutable_event_details(details)
         approval_details.update({
             "approval_type": approval_type,
             "approval_status": approval_status,
@@ -322,7 +323,7 @@ class ComplianceEvent(DomainEvent):
         compliance_status: str,
         regulation_reference: str | None = None,
         domain_type: str = "generic",
-        details: dict[str, Any] | None = None,
+        details: Mapping[str, object] | None = None,
         timestamp: float | None = None
     ) -> None:
         """
@@ -346,7 +347,7 @@ class ComplianceEvent(DomainEvent):
         event_type = "compliance_check"
         
         # Add compliance info to details
-        compliance_details = details or {}
+        compliance_details = mutable_event_details(details)
         compliance_details.update({
             "compliance_type": compliance_type,
             "compliance_status": compliance_status,

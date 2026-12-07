@@ -4,18 +4,26 @@ Two-phase-commit (2PC) transaction manager for HieraChain Ledger.
 
 import copy
 import time
-from typing import Any
+from collections.abc import Mapping
+from typing import TypedDict
+
+
+class PendingTransaction(TypedDict):
+    payload: dict[str, object]
+    is_source: bool
+    recovery_commit: bool
+    timestamp: float
 
 
 class TransactionManager:
     """Manages two-phase-commit (2PC) transaction lifecycle."""
 
     def __init__(self) -> None:
-        self._pending: dict[str, dict[str, Any]] = {}
+        self._pending: dict[str, PendingTransaction] = {}
         self._committed: set[str] = set()
 
     @property
-    def pending_transactions(self) -> dict[str, dict[str, Any]]:
+    def pending_transactions(self) -> dict[str, PendingTransaction]:
         """Return a detached snapshot of pending transactions."""
         return copy.deepcopy(self._pending)
 
@@ -34,13 +42,13 @@ class TransactionManager:
     def store_pending(
         self,
         transaction_id: str,
-        payload: dict[str, Any],
+        payload: Mapping[str, object],
         is_source: bool,
         recovery_commit: bool = False,
     ) -> bool:
         """Store an isolated snapshot of a prepared transaction."""
         try:
-            payload_snapshot = copy.deepcopy(payload)
+            payload_snapshot = copy.deepcopy(dict(payload))
         except Exception:
             return False
         self._pending[transaction_id] = {
@@ -59,7 +67,7 @@ class TransactionManager:
         pending["recovery_commit"] = True
         return True
 
-    def pop_pending(self, transaction_id: str) -> dict[str, Any] | None:
+    def pop_pending(self, transaction_id: str) -> PendingTransaction | None:
         """Remove and return the pending transaction data."""
         return self._pending.pop(transaction_id, None)
 

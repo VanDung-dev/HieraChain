@@ -2,6 +2,9 @@
 Event creation helper functions for domain-specific events.
 """
 
+from collections.abc import Mapping
+from typing import TypedDict, Unpack
+
 from hierachain.domains.events.custom_events import (
     ApprovalEvent,
     ComplianceEvent,
@@ -11,13 +14,30 @@ from hierachain.domains.events.custom_events import (
 )
 
 
+class EventOptions(TypedDict, total=False):
+    details: Mapping[str, object] | None
+    timestamp: float | None
+
+
+class QualityCheckOptions(EventOptions, total=False):
+    inspector_id: str | None
+
+
+class StatusUpdateOptions(EventOptions, total=False):
+    reason: str | None
+
+
+class ComplianceOptions(EventOptions, total=False):
+    regulation_reference: str | None
+
+
 def create_resource_allocation(
     entity_id: str,
     resource_type: str,
     resource_id: str,
     allocation_type: str = "assigned",
     domain_type: str = "generic",
-    **kwargs
+    **kwargs: Unpack[EventOptions]
 ) -> ResourceAllocationEvent:
     """Create a resource allocation event."""
     return ResourceAllocationEvent(
@@ -35,7 +55,7 @@ def create_quality_check(
     check_type: str,
     check_result: str,
     domain_type: str = "generic",
-    **kwargs
+    **kwargs: Unpack[QualityCheckOptions]
 ) -> QualityCheckEvent:
     """Create a quality check event."""
     return QualityCheckEvent(
@@ -52,7 +72,7 @@ def create_status_update(
     old_status: str,
     new_status: str,
     domain_type: str = "generic",
-    **kwargs
+    **kwargs: Unpack[StatusUpdateOptions]
 ) -> StatusUpdateEvent:
     """Create a status update event."""
     return StatusUpdateEvent(
@@ -70,7 +90,7 @@ def create_approval(
     approval_status: str,
     approver_id: str,
     domain_type: str = "generic",
-    **kwargs
+    **kwargs: Unpack[EventOptions]
 ) -> ApprovalEvent:
     """Create an approval event."""
     return ApprovalEvent(
@@ -88,7 +108,7 @@ def create_compliance_check(
     compliance_type: str,
     compliance_status: str,
     domain_type: str = "generic",
-    **kwargs
+    **kwargs: Unpack[ComplianceOptions]
 ) -> ComplianceEvent:
     """Create a compliance event."""
     return ComplianceEvent(
