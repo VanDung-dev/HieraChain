@@ -145,7 +145,11 @@ icon: material/history
 
         * **Cluster**: Removed `StateSyncManager` (`hierachain/cluster/state_sync_manager.py`) and associated exports from `hierachain/cluster/__init__.py`.
 
-??? note "Improvements (93)"
+??? note "Improvements (94)"
+
+    * 2026-12-07
+
+        * **Typing (Core Contract Hardening)**: Strengthen explicit type contracts across CLI, config, core, consensus/ordering, domains, error-mitigation journal, hierarchical (channel/manager/main/sub-chain), network, security, SDK, state, cluster sync, and SQL/Redis storage adapters (`hierachain/*`). Boundary validation now rejects malformed decoded JSON, key/signature/verification payloads, recovered chain metadata, replayed domain events, and invalid transaction/event values earlier while keeping runtime behavior intact.
 
     * 2026-12-05
 
@@ -327,7 +331,11 @@ icon: material/history
         * **Consensus (Ordering Service)**: Added capacity bounding for `event_pool` using `Settings.EVENT_POOL_MAX_SIZE` in `hierachain/consensus/ordering/service.py` to prevent unbounded memory growth, and added maintenance mode check in `submit_event` to wait for active status (`wait_for_active()`) and reject event submissions when not active.
         * **API (Ledger Events)**: Updated `/api/ledger/events` (`hierachain/api/ledger/events.py`) in `add_event` to return the authoritative `event_id` directly from `sub_chain.add_event(event)` instead of generating a synthetic positional identifier.
 
-??? warning "Fix (67)"
+??? warning "Fix (68)"
+
+    * 2026-12-07
+
+        * **Network, Storage & Sync (Boundary Guards)**: Reject unsupported timestamp types during ZMQ replay validation (`hierachain/network/zmq_transport.py`), reject channel-ledger record appends when registry channel metadata is malformed (`hierachain/adapters/database/channel_ledger_sql.py`, `hierachain/adapters/database/redis_adapter.py`), and return a sync failure when a Sub-chain has no block before tip synchronization (`hierachain/cluster/cross_level_sync.py`).
 
     * 2026-12-05
 

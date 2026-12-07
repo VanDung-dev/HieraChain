@@ -145,7 +145,11 @@ icon: material/history
 
         * **Cluster**: Loại bỏ `StateSyncManager` (`hierachain/cluster/state_sync_manager.py`) và các export liên quan khỏi `hierachain/cluster/__init__.py`.
 
-??? note "Improvements (93)"
+??? note "Improvements (94)"
+
+    * 2026-12-07
+
+        * **Typing (Củng cố Hợp đồng Core)**: Củng cố hợp đồng kiểu tường minh trên CLI, config, core, consensus/ordering, domains, journal error-mitigation, hierarchical (channel/manager/main/sub-chain), network, security, SDK, state, cluster sync và các adapter lưu trữ SQL/Redis (`hierachain/*`). Validation ở biên nay từ chối sớm JSON giải mã sai định dạng, payload key/chữ ký/xác minh, metadata chain khôi phục, domain event replay và giá trị transaction/event không hợp lệ, trong khi vẫn giữ nguyên hành vi runtime.
 
     * 2026-12-05
 
@@ -327,7 +331,11 @@ icon: material/history
         * **Đồng thuận (Ordering Service)**: Giới hạn dung lượng hàng đợi `event_pool` bằng `Settings.EVENT_POOL_MAX_SIZE` trong `hierachain/consensus/ordering/service.py` nhằm chống tràn bộ nhớ, đồng thời bổ sung xử lý chế độ bảo trì trong `submit_event` để chờ kích hoạt (`wait_for_active()`) và từ chối gửi event khi dịch vụ không ở trạng thái hoạt động.
         * **API (Ledger Events)**: Cập nhật endpoint `add_event` tại `/api/ledger/events` (`hierachain/api/ledger/events.py`) để trả về `event_id` có thẩm quyền trực tiếp từ `sub_chain.add_event(event)` thay vì tạo mã định danh vị trí giả lập.
 
-??? warning "Fix (67)"
+??? warning "Fix (68)"
+
+    * 2026-12-07
+
+        * **Network, Storage & Sync (Chốt Chặn Biên)**: Từ chối kiểu timestamp không hỗ trợ khi xác thực replay ZMQ (`hierachain/network/zmq_transport.py`), từ chối append bản ghi channel-ledger khi metadata channel trong registry sai định dạng (`hierachain/adapters/database/channel_ledger_sql.py`, `hierachain/adapters/database/redis_adapter.py`), và trả lỗi sync khi Sub-chain chưa có block trước khi đồng bộ tip (`hierachain/cluster/cross_level_sync.py`).
 
     * 2026-12-05
 
