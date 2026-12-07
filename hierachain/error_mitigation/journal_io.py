@@ -21,7 +21,7 @@ def _validate_path_component(comp: str) -> None:
 
 def _get_clean_path_input(storage_dir: str) -> str:
     """Strip Windows drive prefix and leading slashes."""
-    _s = storage_dir
+    _s: str = storage_dir
     m = re.match(r"^([a-zA-Z]:[\\/])(.*)$", _s)
     if m:
         _s = m.group(2)
@@ -67,11 +67,11 @@ def _build_absolute_storage_path(data_root: Path, abs_path_str: str) -> Path:
         )
     # Compute relative path string safely
     try:
-        rel_str = os.path.relpath(abs_path_str, start=str(data_root))
+        rel_str: str = os.path.relpath(abs_path_str, start=str(data_root))
     except (ValueError, OSError):
         rel_str = "."
 
-    rel_parts = [] if rel_str in (".", "") else re.split(r"[\\/]+", rel_str)
+    rel_parts: list[str] = [] if rel_str in (".", "") else re.split(r"[\\/]+", rel_str)
     rel_parts = [p for p in rel_parts if p]
 
     # Validate each component
@@ -95,7 +95,7 @@ def _build_storage_path(data_root: Path, storage_dir: str) -> Path:
 
     # Relative path case
     _s = _get_clean_path_input(storage_dir)
-    comps = [c for c in re.split(r"[\\/]+", _s) if c]
+    comps: list[str] = [c for c in re.split(r"[\\/]+", _s) if c]
     if comps and comps[0].lower() == "data":
         comps = comps[1:]
 
@@ -131,7 +131,7 @@ def _read_next_batch(f: BinaryIO) -> bytes | None:
 def _open_storage_directory(path: Path, create: bool = False) -> int:
     """Walk the directory using pinned descriptors and reject every symlink."""
     absolute = path.absolute()
-    descriptor = os.open(absolute.anchor, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+    descriptor: int = os.open(absolute.anchor, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
     try:
         for component in absolute.parts[1:]:
             if create:
@@ -182,7 +182,7 @@ def _rename_safe_file(source: Path, target: Path) -> None:
 def _repair_truncated_active_file(path: Path) -> None:
     """Discard an incomplete final frame before the active file is opened for append."""
     file_size = path.stat().st_size
-    valid_end = 0
+    valid_end: int = 0
     with _open_safe_file(path, "r+b", buffering=0) as handle:
         while valid_end < file_size:
             handle.seek(valid_end)

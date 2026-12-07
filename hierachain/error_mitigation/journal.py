@@ -16,9 +16,10 @@ import re
 import struct
 import threading
 import time
-from collections.abc import Generator
+from _thread import LockType
+from collections.abc import Generator, Mapping
 from pathlib import Path
-from typing import Any, BinaryIO
+from typing import BinaryIO
 
 import pyarrow as pa
 import pyarrow.parquet as pq
@@ -97,7 +98,7 @@ class EventJournal:
         data_root = Path("data").absolute()
 
         # Build a safe storage path anchored to data_root from sanitized components
-        self.storage_path = _build_storage_path(data_root, storage_dir)
+        self.storage_path: Path = _build_storage_path(data_root, storage_dir)
 
         # Enforce storage_path stays within data_root as an additional guard
         in_root = (
@@ -115,8 +116,8 @@ class EventJournal:
         self._validate_filename(safe_log_name)
 
         # Build active log file path strictly inside storage_path
-        self.active_log_file = self.storage_path / safe_log_name
-        self._legacy_active_file = (
+        self.active_log_file: Path = self.storage_path / safe_log_name
+        self._legacy_active_file: Path | None = (
             self.active_log_file.with_suffix(".parquet")
             if self.active_log_file.suffix != ".parquet"
             else None
@@ -135,9 +136,9 @@ class EventJournal:
 
         self._journal_file: BinaryIO | None = None
         self._lease_file: BinaryIO | None = None
-        self._schema = _EVENT_SCHEMA
-        self._lock = threading.Lock()
-        self._write_poisoned = False
+        self._schema: pa.Schema = _EVENT_SCHEMA
+        self._lock: LockType = threading.Lock()
+        self._write_poisoned: bool = False
         self._synced_file_state: tuple[int, int, int, int, int] | None = None
 
         # Ensure directory exists
@@ -221,12 +222,12 @@ class EventJournal:
                 except (OSError, ValueError, RuntimeError) as ex:
                     logger.debug("Error reopening journal after rotation failure: %s", ex)
 
-    def _dict_to_arrow_batch(self, event_data: dict[str, Any]) -> pa.RecordBatch:
+    def _dict_to_arrow_batch(self, event_data: Mapping[str, object]) -> pa.RecordBatch:
         """
         Convert a raw event dictionary to an Arrow RecordBatch.
         Handles packing of extra fields into 'data' binary column.
         """
-        ev = event_data.copy()
+        ev = dict(event_data)
         _process_details_field(ev)
         _pack_extra_fields(ev, event_data)
         _serialize_data_field(ev)
@@ -261,7 +262,7 @@ class EventJournal:
             )
             return False
 
-    def _write_event_to_file(self, event_data: dict[str, Any]) -> bool:
+    def _write_event_to_file(self, event_data: Mapping[str, object]) -> bool:
         """Perform actual file write operations."""
         with self._lock:
             if self._write_poisoned:
@@ -279,7 +280,7 @@ class EventJournal:
             except (OSError, ValueError) as e:
                 logger.critical("Could not inspect journal before append: %s", e)
                 return False
-            append_started = False
+            append_started: bool = False
             try:
                 batch = self._dict_to_arrow_batch(event_data)
                 payload = _serialize_arrow_batch(batch)
@@ -288,7 +289,7 @@ class EventJournal:
                         f"Serialized journal frame exceeds {_JOURNAL_MAX_FRAME_SIZE} bytes"
                     )
                 for chunk in (struct.pack("<I", len(payload)), payload):
-                    remaining = memoryview(chunk)
+                    remaining: memoryview[int] = memoryview(chunk)
                     while remaining:
                         self._synced_file_state = None
                         append_started = True
@@ -317,12 +318,12 @@ class EventJournal:
                 except (OSError, ValueError) as ex:
                     logger.debug("Error flushing journal on flush: %s", ex)
 
-    def log_event(self, event_data: dict[str, Any]) -> bool:
+    def log_event(self, event_data: Mapping[str, object]) -> bool:
         """Synchronously write and fsync an event before returning."""
         return self._write_event_to_file(event_data)
 
     def _get_journal_files(self) -> list[Path]:
-        files = list(self.storage_path.glob(f"{self.active_log_file.stem}_*.parquet"))
+        files: list[Path] = list(self.storage_path.glob(f"{self.active_log_file.stem}_*.parquet"))
         files += list(self.storage_path.glob(f"{self.active_log_file.stem}_*.arrow"))
         files += list(self.storage_path.glob(f"{self.active_log_file.stem}_*.log"))
         if self._legacy_active_file and self._legacy_active_file.exists():
@@ -337,20 +338,20 @@ class EventJournal:
 
     def _journal_file_order(self, path: Path) -> tuple[int, int]:
         prefix = f"{self.active_log_file.stem}_"
-        suffix = path.stem.removeprefix(prefix) if path.stem.startswith(prefix) else path.stem
+        suffix: str = path.stem.removeprefix(prefix) if path.stem.startswith(prefix) else path.stem
         if suffix.startswith("legacy_"):
             suffix = suffix.removeprefix("legacy_")
-            rank = 0
+            rank: int = 0
         else:
             rank = 1
         marker = suffix.split("_", 1)[0]
         try:
-            timestamp = int(marker)
+            timestamp: int = int(marker)
         except ValueError:
             timestamp = 0
         return rank, timestamp
 
-    def _iter_parquet_file(self, path: Path) -> Generator[dict[str, Any], None, None]:
+    def _iter_parquet_file(self, path: Path) -> Generator[dict[str, object], None, None]:
         if path.suffix == ".parquet":
             try:
                 with _open_safe_file(path, "rb") as handle:
@@ -365,7 +366,7 @@ class EventJournal:
         with _open_safe_file(path, "rb") as handle:
             yield from _iterate_journal_batches(handle, self._schema)
 
-    def replay(self) -> Generator[dict[str, Any], None, None]:
+    def replay(self) -> Generator[dict[str, object], None, None]:
         """
         Replay all events from the journal.
         Reads binary Arrow batches and yields them as Dictionaries.
@@ -383,7 +384,7 @@ class EventJournal:
 
     def read_since(
         self, cursor: tuple[int, int] | None = None,
-    ) -> tuple[list[dict[str, Any]], tuple[int, int]]:
+    ) -> tuple[list[dict[str, object]], tuple[int, int]]:
         """Read durable frames after an inode/offset cursor, including rotated files.
 
         A removed or truncated cursor fails closed. Legacy Parquet is read only
@@ -404,7 +405,7 @@ class EventJournal:
                 self._synced_file_state = _file_write_state(self._journal_file.fileno())
             # ponytail: enumerate archive names per tail read; compact archives
             # only when file-count profiling warrants a persistent manifest.
-            files = self._get_journal_files()
+            files: list[Path] = self._get_journal_files()
             if not files or files[-1] != self.active_log_file:
                 raise ValueError("Active journal file is missing")
             active_state = self.active_log_file.stat()
@@ -417,7 +418,7 @@ class EventJournal:
                 files = files[position:]
                 if cursor[1] > files[0].stat().st_size:
                     raise ValueError("Journal cursor file was truncated")
-            records: list[dict[str, Any]] = []
+            records: list[dict[str, object]] = []
             for i, path in enumerate(files):
                 if path.suffix == ".parquet":
                     records.extend(self._iter_parquet_file(path))
