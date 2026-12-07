@@ -12,7 +12,9 @@ import time
 from _thread import LockType
 from dataclasses import dataclass, field
 from enum import Enum
-from typing import Any
+from typing import Self
+
+from hierachain.serialization import JSONObject, JSONValue, require_json_object, require_json_string
 
 logger = logging.getLogger(__name__)
 
@@ -121,6 +123,21 @@ class EventResult:
     status: str
     message: str = ""
 
+    @classmethod
+    def from_response(cls, data: JSONValue) -> Self:
+        fields = require_json_object(data)
+        return cls(
+            event_id=require_json_string(fields.get("event_id", "")),
+            status=require_json_string(fields.get("status", "unknown")),
+            message=require_json_string(fields.get("message", "")),
+        )
+
+
+def _response_integer(value: JSONValue) -> int:
+    if not isinstance(value, int):
+        raise TypeError("Expected an integer in the API response")
+    return value
+
 
 @dataclass
 class NodeStatus:
@@ -130,6 +147,20 @@ class NodeStatus:
     chains_active: int
     license_active: bool
     uptime: str
+
+    @classmethod
+    def from_response(cls, data: JSONValue) -> Self:
+        fields = require_json_object(data)
+        license_active = fields.get("license_active", False)
+        if not isinstance(license_active, bool):
+            raise TypeError("Expected a boolean license_active in the API response")
+        return cls(
+            status=require_json_string(fields.get("status", "unknown")),
+            version=require_json_string(fields.get("version", "unknown")),
+            chains_active=_response_integer(fields.get("chains_active", 0)),
+            license_active=license_active,
+            uptime=require_json_string(fields.get("uptime", "unknown")),
+        )
 
 
 @dataclass
@@ -142,10 +173,37 @@ class ChainStats:
     proof_count: int | None = None
     registered_sub_chains: int | None = None
 
+    @classmethod
+    def from_response(cls, data: JSONValue, chain_name: str) -> Self:
+        fields = require_json_object(data)
+        proof_count = fields.get("proof_count")
+        registered = fields.get("registered_sub_chains")
+        return cls(
+            chain_name=require_json_string(fields.get("chain_name", chain_name)),
+            total_blocks=_response_integer(fields.get("total_blocks", 0)),
+            total_events=_response_integer(fields.get("total_events", 0)),
+            unique_entities=_response_integer(fields.get("unique_entities", 0)),
+            proof_count=_response_integer(proof_count) if proof_count is not None else None,
+            registered_sub_chains=_response_integer(registered) if registered is not None else None,
+        )
+
 
 @dataclass
 class EntityTrace:
     """Trace result for an entity."""
     entity_id: str
     chains: list[str]
-    events: list[dict[str, Any]]
+    events: list[JSONObject]
+
+    @classmethod
+    def from_response(cls, data: JSONValue, entity_id: str) -> Self:
+        fields = require_json_object(data)
+        chains = fields.get("chains", [])
+        events = fields.get("events", [])
+        if not isinstance(chains, list) or not isinstance(events, list):
+            raise TypeError("Expected arrays for chains and events in the API response")
+        return cls(
+            entity_id=require_json_string(fields.get("entity_id", entity_id)),
+            chains=[require_json_string(chain) for chain in chains],
+            events=[require_json_object(event) for event in events],
+        )

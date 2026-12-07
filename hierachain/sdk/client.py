@@ -10,8 +10,9 @@ from __future__ import annotations
 import json
 import logging
 import time
+from collections.abc import Mapping
 from http import HTTPStatus
-from typing import Any
+from typing import TypeVar
 from urllib.parse import quote
 
 import requests
@@ -35,9 +36,10 @@ from hierachain.sdk.types import (
     HieraChainClientConfig,
     NodeStatus,
 )
-from hierachain.serialization import dumps_json, loads_json
+from hierachain.serialization import JSONObject, JSONValue, dumps_json, loads_json, require_json_object
 
 logger = logging.getLogger(__name__)
+_PayloadValue = TypeVar("_PayloadValue")
 
 __all__ = [
     "ChainStats",
@@ -71,8 +73,8 @@ class HieraChainClient:
     """
 
     def __init__(self, config: HieraChainClientConfig | None = None) -> None:
-        self.config = config or HieraChainClientConfig()
-        self._circuit = CircuitBreaker(
+        self.config: HieraChainClientConfig = config or HieraChainClientConfig()
+        self._circuit: CircuitBreaker = CircuitBreaker(
             failure_threshold=self.config.circuit_failure_threshold,
             recovery_timeout=self.config.circuit_recovery_timeout,
         )
@@ -105,7 +107,7 @@ class HieraChainClient:
             )
         return state == CircuitState.HALF_OPEN
 
-    def _handle_response(self, response: requests.Response) -> dict[str, Any]:
+    def _handle_response(self, response: requests.Response) -> JSONValue:
         if response.headers.get("X-Lockdown-Mode") == "true":
             raise LockdownError("Node is in lockdown mode", status_code=503)
 
@@ -126,9 +128,9 @@ class HieraChainClient:
         self,
         method: str,
         url: str,
-        data: dict[str, Any] | None,
-        params: dict[str, Any] | None,
-    ) -> dict[str, Any]:
+        data: dict[str, _PayloadValue] | None,
+        params: Mapping[str, str | int | float] | None,
+    ) -> JSONValue:
         session = self._get_session()
         response = session.request(
             method=method,
@@ -176,9 +178,9 @@ class HieraChainClient:
         self,
         method: str,
         endpoint: str,
-        data: dict[str, Any] | None = None,
-        params: dict[str, Any] | None = None,
-    ) -> dict[str, Any]:
+        data: dict[str, _PayloadValue] | None = None,
+        params: Mapping[str, str | int | float] | None = None,
+    ) -> JSONValue:
         probe = self._check_circuit_breaker()
         url = f"{self.config.base_url}{endpoint}"
         retries = (
@@ -214,48 +216,31 @@ class HieraChainClient:
         copy.verify_use(decision, request, issuer_public_key)
         return decision
 
-    def submit_event(self, chain_name: str, event_data: dict[str, Any]) -> EventResult:
+    def submit_event(self, chain_name: str, event_data: dict[str, _PayloadValue]) -> EventResult:
         url = f"/api/ledger/chains/{chain_name}/events"
         response = self._request("POST", url, data=event_data)
-        return EventResult(
-            event_id=response.get("event_id", ""),
-            status=response.get("status", "unknown"),
-            message=response.get("message", ""),
-        )
+        return EventResult.from_response(response)
 
     def get_block(
         self,
         chain_name: str,
         index_or_hash: str | int,
         resolve_cid: bool = False
-    ) -> dict[str, Any]:
+    ) -> JSONObject:
         params = {"resolve_cid": str(resolve_cid).lower()}
         url = f"/api/ledger/chains/{chain_name}/blocks/{index_or_hash}"
-        return self._request("GET", url, params=params)
+        return require_json_object(self._request("GET", url, params=params))
 
     def get_node_status(self) -> NodeStatus:
         response = self._request("GET", "/api/admin/status")
-        return NodeStatus(
-            status=response.get("status", "unknown"),
-            version=response.get("version", "unknown"),
-            chains_active=response.get("chains_active", 0),
-            license_active=response.get("license_active", False),
-            uptime=response.get("uptime", "unknown"),
-        )
+        return NodeStatus.from_response(response)
 
     def get_chain_stats(self, chain_name: str) -> ChainStats:
         response = self._request("GET", f"/api/ledger/chains/{chain_name}/stats")
-        return ChainStats(
-            chain_name=response.get("chain_name", chain_name),
-            total_blocks=response.get("total_blocks", 0),
-            total_events=response.get("total_events", 0),
-            unique_entities=response.get("unique_entities", 0),
-            proof_count=response.get("proof_count"),
-            registered_sub_chains=response.get("registered_sub_chains")
-        )
+        return ChainStats.from_response(response, chain_name)
 
-    def submit_proof(self, chain_name: str) -> dict[str, Any]:
-        return self._request("POST", f"/api/ledger/chains/{chain_name}/submit-proof")
+    def submit_proof(self, chain_name: str) -> JSONObject:
+        return require_json_object(self._request("POST", f"/api/ledger/chains/{chain_name}/submit-proof"))
 
     def trace_entity(
         self,
@@ -268,16 +253,12 @@ class HieraChainClient:
             params["chain_name"] = chain_name
         url = f"/api/ledger/entities/{quote(entity_id, safe='')}/trace"
         response = self._request("GET", url, params=params)
-        return EntityTrace(
-            entity_id=response.get("entity_id", entity_id),
-            chains=response.get("chains", []),
-            events=response.get("events", [])
-        )
+        return EntityTrace.from_response(response, entity_id)
 
     def health_check(self) -> bool:
         try:
             response = self._request("GET", "/api/ledger/health")
-            return response.get("status") == "healthy"
+            return isinstance(response, dict) and response.get("status") == "healthy"
         except (HieraChainAPIError, CircuitOpenError):
             return False
 

@@ -10,8 +10,9 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
+from collections.abc import Mapping
 from http import HTTPStatus
-from typing import Any
+from typing import TypeVar, cast
 from urllib.parse import quote
 
 import aiohttp
@@ -32,9 +33,10 @@ from hierachain.sdk.types import (
     HieraChainClientConfig,
     NodeStatus,
 )
-from hierachain.serialization import dumps_json, loads_json
+from hierachain.serialization import JSONObject, JSONValue, dumps_json, loads_json, require_json_object
 
 logger = logging.getLogger(__name__)
+_PayloadValue = TypeVar("_PayloadValue")
 
 
 class HieraChainAsyncClient:
@@ -50,8 +52,8 @@ class HieraChainAsyncClient:
     """
 
     def __init__(self, config: HieraChainClientConfig | None = None) -> None:
-        self.config = config or HieraChainClientConfig()
-        self._circuit = CircuitBreaker(
+        self.config: HieraChainClientConfig = config or HieraChainClientConfig()
+        self._circuit: CircuitBreaker = CircuitBreaker(
             failure_threshold=self.config.circuit_failure_threshold,
             recovery_timeout=self.config.circuit_recovery_timeout,
         )
@@ -80,7 +82,7 @@ class HieraChainAsyncClient:
             )
         return state == CircuitState.HALF_OPEN
 
-    async def _handle_response(self, response: aiohttp.ClientResponse) -> dict[str, Any]:
+    async def _handle_response(self, response: aiohttp.ClientResponse) -> JSONValue:
         if response.headers.get("X-Lockdown-Mode") == "true":
             raise LockdownError("Node is in lockdown mode", 503)
 
@@ -90,15 +92,15 @@ class HieraChainAsyncClient:
         if not 200 <= response.status < 300:
             raise HieraChainAPIError(f"HTTP {response.status}", status_code=response.status)
 
-        return {} if response.status == HTTPStatus.NO_CONTENT else await response.json(loads=loads_json)
+        return {} if response.status == HTTPStatus.NO_CONTENT else cast(JSONValue, await response.json(loads=loads_json))
 
     async def _execute_request(
         self,
         method: str,
         url: str,
-        data: dict[str, Any] | None,
-        params: dict[str, Any] | None,
-    ) -> dict[str, Any]:
+        data: dict[str, _PayloadValue] | None,
+        params: Mapping[str, str | int | float] | None,
+    ) -> JSONValue:
         session = await self._get_session()
         async with session.request(
             method=method,
@@ -146,9 +148,9 @@ class HieraChainAsyncClient:
         self,
         method: str,
         endpoint: str,
-        data: dict[str, Any] | None = None,
-        params: dict[str, Any] | None = None,
-    ) -> dict[str, Any]:
+        data: dict[str, _PayloadValue] | None = None,
+        params: Mapping[str, str | int | float] | None = None,
+    ) -> JSONValue:
         probe = self._check_circuit_breaker()
         url = f"{self.config.base_url}{endpoint}"
         retries = (
@@ -188,48 +190,31 @@ class HieraChainAsyncClient:
         copy.verify_use(decision, request, issuer_public_key)
         return decision
 
-    async def submit_event(self, chain_name: str, event_data: dict[str, Any]) -> EventResult:
+    async def submit_event(self, chain_name: str, event_data: dict[str, _PayloadValue]) -> EventResult:
         url = f"/api/ledger/chains/{chain_name}/events"
         response = await self._request("POST", url, data=event_data)
-        return EventResult(
-            event_id=response.get("event_id", ""),
-            status=response.get("status", "unknown"),
-            message=response.get("message", ""),
-        )
+        return EventResult.from_response(response)
 
     async def get_block(
         self,
         chain_name: str,
         index_or_hash: str | int,
         resolve_cid: bool = False
-    ) -> dict[str, Any]:
+    ) -> JSONObject:
         params = {"resolve_cid": str(resolve_cid).lower()}
         url = f"/api/ledger/chains/{chain_name}/blocks/{index_or_hash}"
-        return await self._request("GET", url, params=params)
+        return require_json_object(await self._request("GET", url, params=params))
 
     async def get_node_status(self) -> NodeStatus:
         response = await self._request("GET", "/api/admin/status")
-        return NodeStatus(
-            status=response.get("status", "unknown"),
-            version=response.get("version", "unknown"),
-            chains_active=response.get("chains_active", 0),
-            license_active=response.get("license_active", False),
-            uptime=response.get("uptime", "unknown"),
-        )
+        return NodeStatus.from_response(response)
 
     async def get_chain_stats(self, chain_name: str) -> ChainStats:
         response = await self._request("GET", f"/api/ledger/chains/{chain_name}/stats")
-        return ChainStats(
-            chain_name=response.get("chain_name", chain_name),
-            total_blocks=response.get("total_blocks", 0),
-            total_events=response.get("total_events", 0),
-            unique_entities=response.get("unique_entities", 0),
-            proof_count=response.get("proof_count"),
-            registered_sub_chains=response.get("registered_sub_chains")
-        )
+        return ChainStats.from_response(response, chain_name)
 
-    async def submit_proof(self, chain_name: str) -> dict[str, Any]:
-        return await self._request("POST", f"/api/ledger/chains/{chain_name}/submit-proof")
+    async def submit_proof(self, chain_name: str) -> JSONObject:
+        return require_json_object(await self._request("POST", f"/api/ledger/chains/{chain_name}/submit-proof"))
 
     async def trace_entity(
         self,
@@ -242,16 +227,12 @@ class HieraChainAsyncClient:
             params["chain_name"] = chain_name
         url = f"/api/ledger/entities/{quote(entity_id, safe='')}/trace"
         response = await self._request("GET", url, params=params)
-        return EntityTrace(
-            entity_id=response.get("entity_id", entity_id),
-            chains=response.get("chains", []),
-            events=response.get("events", [])
-        )
+        return EntityTrace.from_response(response, entity_id)
 
     async def health_check(self) -> bool:
         try:
             response = await self._request("GET", "/api/ledger/health")
-            return response.get("status") == "healthy"
+            return isinstance(response, dict) and response.get("status") == "healthy"
         except (HieraChainAPIError, CircuitOpenError):
             return False
 
