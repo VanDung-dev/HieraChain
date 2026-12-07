@@ -4,16 +4,15 @@ Event management commands.
 
 import json
 import time
-from typing import Any
 
 import click
 
 from hierachain.cli.store import get_sub_chain
-from hierachain.serialization import loads_json
+from hierachain.serialization import JSONObject, loads_json
 
 
 @click.group()
-def event_group():
+def event_group() -> None:
     """Event management commands."""
 
 
@@ -42,7 +41,7 @@ def add_event(
             raise click.ClickException(f"Sub-chain not found: {chain_name}")
         
         # Parse additional details
-        event_details: dict[str, Any] = {}
+        event_details: JSONObject = {}
         if details:
             try:
                 parsed_details = loads_json(details)
@@ -72,11 +71,11 @@ def add_event(
 
 
 def _create_event_payload(
-    event_type: str, entity_id: str, event_details: dict[str, Any]
-) -> dict[str, Any] | None:
+    event_type: str, entity_id: str, event_details: JSONObject
+) -> dict[str, object] | None:
     """Helper to create event payload based on type"""
     timestamp = time.time()
-    event = {
+    event: dict[str, object] = {
         "entity_id": entity_id,
         "event": "unknown",
         "timestamp": timestamp,
@@ -109,7 +108,7 @@ def _create_event_payload(
     return event
 
 
-def _append_event_to_chain(chain: Any, event: dict[str, Any]) -> str:
+def _append_event_to_chain(chain: object, event: dict[str, object]) -> str:
     """Submit an event through the chain's durable ordering service."""
     add_event_method = getattr(chain, "add_event", None)
     if not callable(add_event_method):
@@ -152,7 +151,7 @@ def show_events(ctx: click.Context, chain_name: str, entity_id: str | None) -> N
         raise click.ClickException(f"Could not show events: {exc}") from exc
 
 
-def _get_events_from_chain(chain: Any, entity_id: str | None = None) -> list[dict[str, Any]]:
+def _get_events_from_chain(chain: object, entity_id: str | None = None) -> list[dict[str, object]]:
     """Helper to retrieve and filter events from chain"""
     events = []
     # Safe traversal of attributes

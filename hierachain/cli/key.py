@@ -11,7 +11,7 @@ from hierachain.serialization import dumps_json, loads_json
 
 
 @click.group()
-def key_group():
+def key_group() -> None:
     """Key management commands."""
 
 
@@ -57,15 +57,17 @@ def _read_key_file(input_file: str) -> dict[str, str]:
         with open(input_file, 'rb') as file:
             payload = file.read()
         if payload.lstrip().startswith(b'{'):
-            data = loads_json(payload)
+            data: object = loads_json(payload)
             if not isinstance(data, dict):
                 raise ValueError("Expected a key object")
         else:
             private_key, public_key = payload.decode('ascii').splitlines()
             data = {"private_key": private_key, "public_key": public_key}
-        if not isinstance(data.get('private_key'), str) or not isinstance(data.get('public_key'), str):
+        private_key = data.get("private_key")
+        public_key = data.get("public_key")
+        if not isinstance(private_key, str) or not isinstance(public_key, str):
             raise ValueError("Expected private_key and public_key strings")
-        return data
+        return {"private_key": private_key, "public_key": public_key}
     except (OSError, UnicodeError, ValueError) as exc:
         raise click.ClickException(f"Could not read key file {input_file}: {exc}") from exc
 

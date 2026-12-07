@@ -8,7 +8,7 @@ from hierachain.cli.store import get_all_chains, get_hierarchy_manager
 
 
 @click.group()
-def chain_group():
+def chain_group() -> None:
     """Chain management commands."""
 
 

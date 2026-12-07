@@ -12,7 +12,7 @@ from hierachain.adapters.database.sqlite_adapter import SQLiteAdapter
 from hierachain.config.settings import settings
 from hierachain.core.block import Block
 from hierachain.security.identity_loader import load_trusted_block_keys
-from hierachain.security.verify.block_verifier import BlockVerifier
+from hierachain.security.verify.block_verifier import BlockVerifier, VerificationResult
 from hierachain.security.verify.signature_verifier import SignatureVerifier
 
 # Setup logging for CLI
@@ -116,7 +116,7 @@ def _load_blocks_from_backend(backend: SQLBase, chain_name: str) -> list[Block]:
     return blocks
 
 
-def _report_verification_result(result) -> None:
+def _report_verification_result(result: VerificationResult) -> None:
     """Helper to format and display verification results."""
     if result.is_valid:
         click.secho("✅ CHAIN INTEGRITY VERIFIED", fg='green', bold=True)
@@ -125,8 +125,10 @@ def _report_verification_result(result) -> None:
         click.secho("❌ CHAIN VERIFICATION FAILED", fg='red', bold=True)
         click.echo(result.message)
         if result.details and "invalid_blocks" in result.details:
-            for err in result.details["invalid_blocks"]:
-                click.echo(f"  - Block {err['index']}: {err['errors']}")
+            invalid_blocks = result.details["invalid_blocks"]
+            if isinstance(invalid_blocks, list):
+                for err in invalid_blocks:
+                    click.echo(f"  - Block {err['index']}: {err['errors']}")
 
 
 @verify_group.command(name="signatures")
@@ -201,9 +203,9 @@ def _run_audit_loop(
     return stats
 
 
-def _get_audit_range(tip, limit):
+def _get_audit_range(tip: int, limit: int) -> tuple[int, int]:
     """Helper to determine the range of blocks to audit."""
-    start = 0
+    start: int = 0
     if tip > limit > 0:
         start = tip - limit + 1
         click.echo(f"Verifying last {limit} blocks (Index {start}-{tip})")
@@ -241,7 +243,7 @@ def _audit_event_signatures(
 
 
 def _verify_single_event_signature(
-    event: dict, sig_verifier: SignatureVerifier
+    event: dict[str, object], sig_verifier: SignatureVerifier
 ) -> bool | None:
     """Return None for an unsigned event, false for incomplete signing data."""
     signature = event.get('signature')
@@ -252,7 +254,7 @@ def _verify_single_event_signature(
     )
     if not signature and not public_key:
         return None
-    if not signature or not public_key:
+    if not signature or not isinstance(public_key, str) or not public_key:
         return False
     return sig_verifier.verify_event_signature(event, public_key)
 
