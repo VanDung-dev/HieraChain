@@ -1,18 +1,18 @@
 """Live HTTP tests with explicitly simulated application-level failures."""
 
-import os
-import time
-import random
 import logging
+import os
+import random
 import threading
+import time
 from dataclasses import dataclass, field
-from typing import Any, Dict, List
+from typing import Dict, List
 
 import pytest
 import requests
 import requests.exceptions
 
-from docker.stress.real_stress_client import RealStressClient, NodeStatus
+from docker.stress.real_stress_client import NodeStatus
 
 logger = logging.getLogger(__name__)
 
@@ -32,7 +32,7 @@ DEFAULT_CHAIN_NAME = os.getenv("STRESS_CHAIN_NAME", "stress_test")
 class FailureScenario:
     """Failure scenario for stress testing."""
     scenario_type: str  # e.g., "latency", "packet_loss", etc.
-    config: Dict[str, Any] = field(default_factory=dict)
+    config: dict[str, int] = field(default_factory=dict)
     description: str = ""
     severity: int = 0  # 0-100
     
@@ -41,7 +41,7 @@ class FailureScenario:
         if not self.config:
             self.config = self._get_default_config()
     
-    def _get_default_config(self) -> Dict[str, Any]:
+    def _get_default_config(self) -> dict[str, int]:
         """Get default config for this scenario."""
         if self.scenario_type == "latency":
             return {"base_latency": 200, "extra_latency": 100}
@@ -56,7 +56,7 @@ class FailureScenario:
         
         return {}
     
-    def apply(self, client: RealStressClient) -> None:
+    def apply(self, client: 'NetworkFailureTestResult') -> None:
         """Apply this scenario to the stress client."""
         client.apply_network_condition(self.scenario_type, self.config)
 
@@ -72,13 +72,13 @@ class NetworkFailureTestResult:
     # Network failure scenarios
     scenarios: List[FailureScenario] = field(default_factory=list)
     condition_type: str = ""
-    condition_config: Dict[str, Any] = field(default_factory=dict)
+    condition_config: dict[str, int] = field(default_factory=dict)
     
     def __post_init__(self) -> None:
         self.lock = threading.Lock()
         self.session = requests.Session()
         
-    def apply_network_condition(self, condition_type: str, config: Dict[str, Any]) -> None:
+    def apply_network_condition(self, condition_type: str, config: dict[str, int]) -> None:
         self.condition_type = condition_type
         self.condition_config = config
     
@@ -169,7 +169,7 @@ class NetworkFailureTestResult:
             else:
                 self.failed_requests += 1
                 
-        except requests.RequestException as e:
+        except requests.RequestException:
             self.failed_requests += 1
             status.response_times.append(time.monotonic() - request_started)
             
@@ -187,7 +187,7 @@ class NetworkFailureTestResult:
         start_time = time.time()
         while time.time() - start_time < timeout:
             # Check health of all nodes
-            healthy = 0
+            healthy: int = 0
             for node_id in self.nodes:
                 if self._check_node_health(node_id):
                     healthy += 1
@@ -222,7 +222,7 @@ class TestFailureScenarios:
     """Test class for failure scenarios."""
     
     @pytest.fixture(autouse=True)
-    def setup(self):
+    def setup(self) -> None:
         self.scenario_types = ["latency", "packet_loss", "jitter", "congestion", "bandwidth"]
         self.default_config = {
             "duration": TEST_DURATION,

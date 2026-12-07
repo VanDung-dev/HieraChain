@@ -32,7 +32,9 @@ def submit_records(
             event["entity_id"] = entity
             sign_event(event)
         assert client.submit_event(node, event, chain_name=chain)
-        submitted.add(event["entity_id"])
+        entity_id = event["entity_id"]
+        assert isinstance(entity_id, str)
+        submitted.add(entity_id)
     return submitted
 
 

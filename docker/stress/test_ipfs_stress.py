@@ -12,7 +12,7 @@ Requires running HieraChain nodes with IPFS enabled.
 import os
 import random
 import time
-from typing import Any
+from typing import NotRequired, TypedDict
 
 import pytest
 
@@ -47,7 +47,19 @@ def _check_ipfs() -> bool:
         return False
 
 
-def _preload_ipfs_data(count: int) -> list[dict[str, Any]]:
+class IPFSReference(TypedDict):
+    cid: str
+    nonce: str | None
+    metadata: dict[str, str]
+    expected_data: NotRequired[dict[str, str | int | float]]
+
+
+class IPFSSubmission(TypedDict):
+    status: int
+    body: object
+
+
+def _preload_ipfs_data(count: int) -> list[IPFSReference]:
     """Pre-load data to IPFS and return list of {cid, nonce, metadata} dicts."""
     key_hex = os.getenv("HRC_IPFS_ENCRYPTION_KEY")
     if key_hex is None or len(key_hex) != 64 or any(
@@ -63,10 +75,10 @@ def _preload_ipfs_data(count: int) -> list[dict[str, Any]]:
         encryption_key=bytes.fromhex(key_hex),
         auto_pin=True,
     )
-    results = []
+    results: list[IPFSReference] = []
     try:
         for i in range(count):
-            data = {
+            data: dict[str, str | int | float] = {
                 "stress_id": i,
                 "payload": "x" * random.randint(100, 500),
                 "timestamp": time.time(),
@@ -84,15 +96,15 @@ def _preload_ipfs_data(count: int) -> list[dict[str, Any]]:
     return results
 
 
-def _generate_ipfs_event(ipfs_ref: dict[str, Any], entity_id: str) -> dict[str, Any]:
+def _generate_ipfs_event(ipfs_ref: IPFSReference, entity_id: str) -> dict[str, object]:
     """Generate an event referencing IPFS data."""
     from docker.stress.real_stress_client import (
+        _STRESS_SIGNING_KEY,
         STRESS_SENDER_HEX,
         _canonicalize_for_signing,
-        _STRESS_SIGNING_KEY,
     )
 
-    event = {
+    event: dict[str, object] = {
         "entity_id": entity_id,
         "event_type": "ipfs_stress_test",
         "details_cid": ipfs_ref["cid"],
@@ -113,8 +125,8 @@ class TestIPFSStress:
         return client.create_chains_on_nodes(CHAIN_NAME)
 
     def _submit_ipfs_event(
-        self, node_url: str, entity_id: str, ipfs_ref: dict[str, Any], client: RealStressClient
-    ) -> dict[str, Any]:
+        self, node_url: str, entity_id: str, ipfs_ref: IPFSReference, client: RealStressClient
+    ) -> IPFSSubmission:
         event = _generate_ipfs_event(ipfs_ref, entity_id)
         resp = client.session.post(
             f"{node_url}/api/ledger/chains/{CHAIN_NAME}/events",
@@ -184,8 +196,8 @@ class TestIPFSStress:
         node_url = stress_client.node_status[node_id].url
 
         # Submit events
-        success = 0
-        fail = 0
+        success: int = 0
+        fail: int = 0
         times = []
         entity_id = f"ipfs_stress_run_{int(time.time())}"
 

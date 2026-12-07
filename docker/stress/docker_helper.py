@@ -14,7 +14,7 @@ import logging
 logger = logging.getLogger(__name__)
 
 class DockerSocketClient:
-    def __init__(self, socket_path="/var/run/docker.sock") -> None:
+    def __init__(self, socket_path: str="/var/run/docker.sock") -> None:
         self.socket_path = socket_path
 
     def request(self, method: str, path: str, body=None) -> tuple[int, str]:
@@ -82,7 +82,7 @@ class DockerSocketClient:
 # Global client instance
 _socket_client = None
 
-def get_docker_client():
+def get_docker_client() -> DockerSocketClient:
     global _socket_client
     if _socket_client is None:
         _socket_client = DockerSocketClient()

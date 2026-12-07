@@ -82,7 +82,7 @@ class TestResourceMonitoring:
     """Test class for resource monitoring."""
     
     @pytest.fixture(autouse=True)
-    def setup(self):
+    def setup(self) -> None:
         if not os.path.exists("/var/run/docker.sock"):
             if os.getenv("HRC_STRESS_ENV") == "docker":
                 pytest.fail("Docker stress requires the mounted Docker Engine socket")

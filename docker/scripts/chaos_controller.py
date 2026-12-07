@@ -17,15 +17,15 @@ logging.basicConfig(level=logging.INFO, format='%(asctime)s - %(levelname)s - %(
 logger = logging.getLogger("ChaosController")
 
 class K8sClient:
-    def __init__(self, namespace="hierachain") -> None:
-        self.namespace = namespace
+    def __init__(self, namespace: str = "hierachain") -> None:
+        self.namespace: str = namespace
 
-    def exec_run(self, pod_name, cmd):
+    def exec_run(self, pod_name: str, cmd: list[str]) -> str | None:
         """Execute a command in a pod via kubectl exec."""
         # Pod names in K8s are hierachain-node-0, etc.
         # But chaos_controller might receive node1, node2...
         # So we map them if needed.
-        target_pod = pod_name
+        target_pod: str = pod_name
         if pod_name.startswith("hierachain-node") and "-" not in pod_name[15:]:
             # Convert hierachain-node1 to hierachain-node-0 (k8s is 0-indexed)
             idx = int(pod_name.replace("hierachain-node", "")) - 1
@@ -40,10 +40,10 @@ class K8sClient:
             return None
 
 class DockerSocketClient:
-    def __init__(self, socket_path="/var/run/docker.sock") -> None:
-        self.socket_path = socket_path
+    def __init__(self, socket_path: str = "/var/run/docker.sock") -> None:
+        self.socket_path: str = socket_path
 
-    def post(self, path, body=None):
+    def post(self, path: str, body: dict[str, object] | None = None) -> tuple[int, str]:
         if not os.path.exists(self.socket_path):
             raise FileNotFoundError(f"Docker socket not found at {self.socket_path}")
         conn = http.client.HTTPConnection("localhost")
@@ -56,7 +56,7 @@ class DockerSocketClient:
         data = res.read().decode()
         return res.status, data
 
-    def exec_run(self, container_name, cmd):
+    def exec_run(self, container_name: str, cmd: list[str]) -> str | None:
         """Execute a command in a container via Docker API."""
         try:
             # 1. Create exec instance
@@ -89,14 +89,14 @@ class ChaosController:
         namespace = os.environ.get("K8S_NAMESPACE")
         if namespace:
             logger.info(f"Using Kubernetes Mode (Namespace: {namespace})")
-            self.client = K8sClient(namespace)
-            self.nodes = ["hierachain-node-0", "hierachain-node-1", "hierachain-node-2", "hierachain-node-3"]
+            self.client: DockerSocketClient | K8sClient = K8sClient(namespace)
+            self.nodes: list[str] = ["hierachain-node-0", "hierachain-node-1", "hierachain-node-2", "hierachain-node-3"]
         else:
             logger.info("Using Docker Socket Mode")
             self.client = DockerSocketClient()
             self.nodes = ["hierachain-node1", "hierachain-node2", "hierachain-node3", "hierachain-node4"]
 
-    def apply_latency(self, node, ms=150, jitter=20, loss=1) -> None:
+    def apply_latency(self, node: str, ms: int = 150, jitter: int = 20, loss: int = 1) -> None:
         logger.info(f"Applying WAN simulation to {node}: {ms}ms latency, {jitter}ms jitter, {loss}% loss")
         
         # Clean up existing rules on wg0 (WireGuard P2P overlay interface)
@@ -110,12 +110,12 @@ class ChaosController:
         if self.client.exec_run(node, cmd) is not None:
             logger.info(f"✅ WAN simulation active on {node}")
 
-    def reset_network(self, node) -> None:
+    def reset_network(self, node: str) -> None:
         logger.info(f"Resetting network on {node}")
         self.client.exec_run(node, ["tc", "qdisc", "del", "dev", "wg0", "root"])
         logger.info(f"✅ Network reset on {node}")
 
-    def status(self, node) -> None:
+    def status(self, node: str) -> None:
         print(f"\n--- Network status for {node} ---")
         out = self.client.exec_run(node, ["tc", "qdisc", "show", "dev", "wg0"])
         print(out if out else "No active rules")

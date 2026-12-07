@@ -105,12 +105,12 @@ DOCKER_ACTIONS = {
 }
 
 
-def _do(node_id: str, action: str, **kwargs):
+def _do(node_id: str, action: str, **kwargs: object) -> tuple[str, str] | None:
     """Execute chaos action on node via dispatch table."""
     if _is_k8s():
         fn = K8S_ACTIONS.get(action)
         if fn:
-            result = fn(os.environ["K8S_NAMESPACE"], _node_pod(node_id), **kwargs)
+            result: tuple[str, str] | None = fn(os.environ["K8S_NAMESPACE"], _node_pod(node_id), **kwargs)
     else:
         fn = DOCKER_ACTIONS.get(action)
         if fn:
@@ -129,7 +129,7 @@ class TestRandomNodeKill:
     """Kill random node, verify system recovery."""
 
     @pytest.fixture(autouse=True)
-    def setup(self):
+    def setup(self) -> None:
         self.client = RealStressClient()
         if not self.client.wait_for_nodes(timeout=30, min_healthy=3):
             pytest.skip("Need at least 3 nodes")
@@ -137,7 +137,7 @@ class TestRandomNodeKill:
         _ensure_chaos_chain(self.client, healthy)
 
     def _submit_events(self, node_ids: list[str], count: int) -> int:
-        ok = 0
+        ok: int = 0
         for _ in range(count):
             for nid in node_ids:
                 if self.client.submit_event(nid, generate_event(), chain_name=CHAOS_CHAIN):
@@ -176,7 +176,7 @@ class TestNetworkPartition:
     """Isolate node from network."""
 
     @pytest.fixture(autouse=True)
-    def setup(self):
+    def setup(self) -> None:
         self.client = RealStressClient()
         if not self.client.wait_for_nodes(timeout=30, min_healthy=3):
             pytest.skip("Need at least 3 nodes")
@@ -198,7 +198,7 @@ class TestNetworkPartition:
         )
         assert baseline_ok > 0, "No baseline live events were accepted"
 
-        isolated_ok = 0
+        isolated_ok: int = 0
         try:
             _do(target, "network_cut")
             time.sleep(3)
@@ -225,7 +225,7 @@ class TestCPUThrottle:
     """
 
     @pytest.fixture(autouse=True)
-    def setup(self):
+    def setup(self) -> None:
         if _is_k8s():
             pytest.skip("CPU throttle not available on K8s from tester")
 
@@ -244,7 +244,7 @@ class TestCPUThrottle:
         target = healthy[1]
 
         # Baseline
-        baseline_ok = 0
+        baseline_ok: int = 0
         baseline_start = time.time()
         for _ in range(30):
             if self.client.submit_event(target, generate_event(), chain_name=CHAOS_CHAIN):
@@ -261,7 +261,7 @@ class TestCPUThrottle:
             time.sleep(5)
 
             # Under throttle
-            throttle_ok = 0
+            throttle_ok: int = 0
             start = time.time()
             for _ in range(30):
                 if self.client.submit_event(target, generate_event(), chain_name=CHAOS_CHAIN):
@@ -284,7 +284,7 @@ class TestMultipleFailure:
     """Multiple simultaneous failures combined."""
 
     @pytest.fixture(autouse=True)
-    def setup(self):
+    def setup(self) -> None:
         self.client = RealStressClient()
         if not self.client.wait_for_nodes(timeout=30, min_healthy=4):
             pytest.skip("Need all 4 nodes")

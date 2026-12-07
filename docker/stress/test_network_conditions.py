@@ -8,12 +8,12 @@ import os
 import random
 import time
 from dataclasses import dataclass, field
-from typing import Any, Dict, List, Optional
+from typing import List, Optional
 
 import requests
 import requests.exceptions
 
-from docker.stress.real_stress_client import NodeStatus, RealStressClient
+from docker.stress.real_stress_client import RealStressClient, StressTestResult
 
 logger = logging.getLogger(__name__)
 
@@ -33,11 +33,11 @@ DEFAULT_CHAIN_NAME = os.getenv("STRESS_CHAIN_NAME", "stress_test")
 class NetworkCondition:
     """Network condition for stress testing."""
     condition_type: str  # e.g., "latency", "packet_loss", "jitter", etc.
-    config: Dict[str, Any]  # Configuration parameters for the condition
+    config: dict[str, int]  # Configuration parameters for the condition
     description: str = ""  # Description of the condition
     severity: int = 0  # Severity level (0-100)
 
-    def apply(self, client: RealStressClient) -> None:
+    def apply(self, client: 'NetworkStressTester') -> None:
         """Apply the network condition to the stress test client."""
         if self.condition_type == "latency":
             client.simulate_latency(self.config)
@@ -53,48 +53,50 @@ class NetworkCondition:
             raise ValueError(f"Unknown network condition: {self.condition_type}")
 
 @dataclass
-class NetworkStressTestResult:
+class NetworkStressTestResult(StressTestResult):
     """Results from network stress test."""
-    total_requests: int = 0
-    successful_requests: int = 0
-    failed_requests: int = 0
     injected_failures: int = 0
-    avg_response_time: float = 0.0
-    nodes: dict[str, NodeStatus] = field(default_factory=dict)
+    duration: float = 0.0
     
     # Network stress test metrics
     network_conditions: list[NetworkCondition] = field(default_factory=list)
-    network_config: Dict[str, Any] = field(default_factory=dict)
+    network_config: dict[str, int] = field(default_factory=dict)
     network_type: str = ""
-    network_stats: Dict[str, Any] = field(default_factory=dict)
+    network_stats: dict[str, float] = field(default_factory=dict)
 
 class NetworkStressTester(RealStressClient):
     def __init__(self, nodes: Optional[List[str]] = None, timeout: float = 15.0) -> None:
         super().__init__(nodes=nodes or DEFAULT_NODES, timeout=timeout)
         self.results = NetworkStressTestResult()
-        self.latency_sim = 0.0
-        self.packet_loss_rate = 0
-        self.jitter_sim = 0.0
-        self.congestion_rate = 0
-        self.bandwidth_limit_rate = 0
+        self.latency_sim: float = 0.0
+        self.packet_loss_rate: int = 0
+        self.jitter_sim: float = 0.0
+        self.congestion_rate: int = 0
+        self.bandwidth_limit_rate: int = 0
+
+    @property
+    def network_result(self) -> NetworkStressTestResult:
+        if not isinstance(self.results, NetworkStressTestResult):
+            raise RuntimeError("Network stress counters are unavailable")
+        return self.results
 
     def apply_network_condition(self, condition: NetworkCondition) -> None:
         """Apply a network condition to the stress test."""
         condition.apply(self)
 
-    def simulate_latency(self, config: Dict[str, Any]) -> None:
+    def simulate_latency(self, config: dict[str, int]) -> None:
         self.latency_sim = config.get("base_latency", 100) / 1000.0 + random.randint(0, config.get("extra_latency", 200)) / 1000.0
 
-    def simulate_packet_loss(self, config: Dict[str, Any]) -> None:
+    def simulate_packet_loss(self, config: dict[str, int]) -> None:
         self.packet_loss_rate = config.get("loss_rate", 5)
 
-    def simulate_jitter(self, config: Dict[str, Any]) -> None:
+    def simulate_jitter(self, config: dict[str, int]) -> None:
         self.jitter_sim = config.get("base_jitter", 50) / 1000.0 + random.randint(0, config.get("extra_jitter", 100)) / 1000.0
 
-    def simulate_congestion(self, config: Dict[str, Any]) -> None:
+    def simulate_congestion(self, config: dict[str, int]) -> None:
         self.congestion_rate = config.get("base_congestion", 30) + random.randint(0, config.get("extra_congestion", 20))
 
-    def simulate_bandwidth(self, config: Dict[str, Any]) -> None:
+    def simulate_bandwidth(self, config: dict[str, int]) -> None:
         self.bandwidth_limit_rate = config.get("base_bandwidth", 1) + random.randint(0, config.get("extra_bandwidth", 2))
     
     def run_network_stress_test(self, condition: NetworkCondition) -> NetworkStressTestResult:
@@ -126,10 +128,11 @@ class NetworkStressTester(RealStressClient):
         self._calculate_response_times()
         
         # Set test duration
-        self.results.duration = time.time() - start_time
-        self.results.network_conditions.append(condition)
+        result = self.network_result
+        result.duration = time.time() - start_time
+        result.network_conditions.append(condition)
         
-        return self.results
+        return result
     
     def _send_request(self, node_id: str) -> None:
         """Send a request to a node."""
@@ -145,7 +148,7 @@ class NetworkStressTester(RealStressClient):
                 status.last_error = "Simulated packet loss"
                 self.results.total_requests += 1
                 self.results.failed_requests += 1
-                self.results.injected_failures += 1
+                self.network_result.injected_failures += 1
             return
         if self.congestion_rate > 0 and random.randint(1, 100) <= self.congestion_rate:
             with self.lock:
@@ -153,7 +156,7 @@ class NetworkStressTester(RealStressClient):
                 status.last_error = "Simulated network congestion"
                 self.results.total_requests += 1
                 self.results.failed_requests += 1
-                self.results.injected_failures += 1
+                self.network_result.injected_failures += 1
             return
         if self.bandwidth_limit_rate > 0 and random.randint(1, 100) <= self.bandwidth_limit_rate:
             with self.lock:
@@ -161,7 +164,7 @@ class NetworkStressTester(RealStressClient):
                 status.last_error = "Simulated network bandwidth limit"
                 self.results.total_requests += 1
                 self.results.failed_requests += 1
-                self.results.injected_failures += 1
+                self.network_result.injected_failures += 1
             return
 
         # Simulate latency / jitter delay
@@ -223,12 +226,13 @@ class NetworkStressTester(RealStressClient):
         print("\n" + "=" * 60)
         print("  NETWORK STRESS TEST RESULTS")
         print("=" * 60)
-        print(f"Test Duration:     {self.results.duration:.2f}s")
+        result = self.network_result
+        print(f"Test Duration:     {result.duration:.2f}s")
         print(f"Total Requests:    {self.results.total_requests}")
         print(f"Successful:        {self.results.successful_requests}")
         print(f"Failed:            {self.results.failed_requests}")
-        print(f"Injected drops:    {self.results.injected_failures}")
-        print(f"HTTP failures:     {self.results.failed_requests - self.results.injected_failures}")
+        print(f"Injected drops:    {result.injected_failures}")
+        print(f"HTTP failures:     {result.failed_requests - result.injected_failures}")
         print(f"Avg Response Time:   {self.results.avg_response_time*1000:.2f}ms")
         print()
         print("--- Node Status ---")

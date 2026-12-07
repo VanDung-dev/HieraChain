@@ -36,7 +36,7 @@ class MemoryPressureSyncTest:
         self.snapshots: list[MemoryPressureSnapshot] = []
         self.data_chunks: list[object] = []
         self.lock = threading.Lock()
-        self.running = False
+        self.running: bool = False
         self.worker_thread: Optional[threading.Thread] = None
 
     def _get_memory_mb(self) -> float:
@@ -86,7 +86,7 @@ class MemoryPressureSyncTest:
             logger.info(f"[Iter {iteration}] RSS: {rss_mb:.1f}MB, PyArrow: {pyarrow_mb:.1f}MB, GC: {gc_counts}")
 
     def _pressure_worker(self, interval_seconds: float = 0.5) -> None:
-        iteration = 0
+        iteration: int = 0
         while self.running:
             try:
                 self._load_pyarrow_data(chunk_size_mb=10.0)

@@ -127,7 +127,7 @@ def test_ipfs_event_uses_entity_id_directly_without_registration(monkeypatch: py
 
     client = Mock()
     client.session.post.return_value = Mock(status_code=200, ok=True, json=lambda: {"success": True})
-    ref = {"cid": "test-cid", "nonce": "test-nonce", "metadata": {}}
+    ref: ipfs.IPFSReference = {"cid": "test-cid", "nonce": "test-nonce", "metadata": {}}
     result = ipfs.TestIPFSStress()._submit_ipfs_event("http://node1:2661", "new-entity", ref, client)
     assert result["status"] == 200
     client.session.post.assert_called_once()
@@ -393,7 +393,7 @@ def test_flood_and_poison_tests_refuse_local_simulation(monkeypatch: pytest.Monk
 
 def test_shared_stress_runner_and_resource_tester_fail_without_live_services(monkeypatch: pytest.MonkeyPatch) -> None:
     class OfflineClient:
-        def wait_for_nodes(self, timeout):
+        def wait_for_nodes(self, timeout: float) -> bool:
             return False
 
     monkeypatch.setattr(real_client, "RealStressClient", OfflineClient)
@@ -422,7 +422,7 @@ def test_resource_monitor_uses_real_docker_stats_and_rejects_unavailable_data(mo
     }
 
     class DockerStats:
-        def request(self, method, path):
+        def request(self, method: str, path: str) -> tuple[int, str]:
             assert method == "GET"
             assert path == "/v1.41/containers/hierachain-node1/stats?stream=false"
             return 200, json.dumps(stats)
@@ -433,7 +433,7 @@ def test_resource_monitor_uses_real_docker_stats_and_rejects_unavailable_data(mo
     assert metric.memory_usage == 50
 
     class UnavailableDockerStats:
-        def request(self, method, path):
+        def request(self, method: str, path: str) -> tuple[int, str]:
             return 503, "Docker stats unavailable"
 
     monkeypatch.setattr(docker_helper, "get_docker_client", lambda: UnavailableDockerStats())
@@ -456,7 +456,7 @@ def test_network_simulated_failures_are_counted_as_requests(monkeypatch: pytest.
     assert tester.results.total_requests == 1
     assert tester.results.failed_requests == 1
     assert tester.results.successful_requests == 0
-    assert tester.results.injected_failures == 1
+    assert tester.network_result.injected_failures == 1
 
 
 @pytest.mark.parametrize("attribute", ["packet_loss_rate", "congestion_rate", "bandwidth_limit_rate"])
@@ -471,7 +471,7 @@ def test_network_injection_is_separate_from_http_errors(monkeypatch: pytest.Monk
         setattr(tester, attribute, 0)
         tester._send_request("node1")
         assert tester.results.total_requests == tester.results.failed_requests == 2
-        assert tester.results.injected_failures == 1
+        assert tester.network_result.injected_failures == 1
         assert tester.results.successful_requests == 0
         tester.session.get.assert_called_once()
     finally:
@@ -514,7 +514,7 @@ def test_docker_cpu_limit_uses_nano_cpus(monkeypatch: pytest.MonkeyPatch) -> Non
     client = docker_helper.DockerSocketClient(socket_path="unused")
     calls = []
 
-    def request(method, path, body=None):
+    def request(method: str, path: str, body: dict[str, object] | None = None) -> tuple[int, str]:
         calls.append((method, path, body))
         return 200, "{}"
 

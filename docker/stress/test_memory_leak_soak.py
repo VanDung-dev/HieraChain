@@ -39,12 +39,12 @@ class SoakTestConfig:
 
 class MemoryLeakSoakTest:
     def __init__(self, config: Optional[SoakTestConfig] = None) -> None:
-        self.config = config or SoakTestConfig()
+        self.config: SoakTestConfig = config or SoakTestConfig()
         self.process = pytest.importorskip("psutil").Process(os.getpid())
         self.snapshots: list[MemorySnapshot] = []
         self.allocations: list[bytearray] = []
-        self.running = False
-        self.worker_count = 0
+        self.running: bool = False
+        self.worker_count: int = 0
 
     def _get_memory_mb(self) -> tuple[float, float]:
         mem_info = self.process.memory_info()
@@ -54,7 +54,7 @@ class MemoryLeakSoakTest:
         return gc.get_count()
 
     def _allocation_worker(self) -> None:
-        allocated_mb = 0
+        allocated_mb: float = 0
         while self.running:
             try:
                 chunk = bytearray(self.config.allocation_size_kb * 1024)

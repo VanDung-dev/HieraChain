@@ -4,13 +4,13 @@ Includes Ed25519 signing keys, Curve25519 ZMQ transport keys,
 and X25519 WireGuard keys for multi-region P2P mesh simulation.
 """
 
-import base64
 import argparse
+import base64
 import json
 import os
 import secrets
 from pathlib import Path
-from typing import Dict, List
+from typing import Dict, List, TypedDict, cast
 
 import zmq
 from cryptography.hazmat.primitives import serialization
@@ -43,6 +43,25 @@ HOSPITAL_PARTNER_SCOPES = ("chains", "federation:access")
 HOSPITAL_PARTNER_USERS = tuple(f"hospital-{letter}-access" for letter in "bcd")
 
 
+class GeneratedNodeIdentity(TypedDict):
+    node_id: str
+    msp_id: str
+    signing_key: str
+    signing_public_key: str
+    transport_secret_key: str
+    transport_public_key: str
+    wireguard_private_key: str
+    wireguard_public_key: str
+    wireguard_ip: str
+
+
+class WireGuardPeer(TypedDict):
+    node_id: str
+    wireguard_public_key: str
+    wg_ip: str
+    endpoint: str
+
+
 def generate_wireguard_keypair() -> tuple[str, str]:
     private_key = X25519PrivateKey.generate()
     private_bytes = private_key.private_bytes(
@@ -57,7 +76,7 @@ def generate_wireguard_keypair() -> tuple[str, str]:
     return base64.b64encode(private_bytes).decode(), base64.b64encode(public_bytes).decode()
 
 
-def generate_node_identity(node_id: str, msp_id: str) -> dict:
+def generate_node_identity(node_id: str, msp_id: str) -> GeneratedNodeIdentity:
     signing_key = ed25519.Ed25519PrivateKey.generate()
     signing_public_key = signing_key.public_key()
 
@@ -89,7 +108,7 @@ def generate_node_identity(node_id: str, msp_id: str) -> dict:
     }
 
 
-def _write_identity(node_dir: str, identity: dict) -> None:
+def _write_identity(node_dir: str, identity: GeneratedNodeIdentity) -> None:
     os.makedirs(node_dir, exist_ok=True)
     identity_path = os.path.join(node_dir, "identity.json")
     with os.fdopen(os.open(identity_path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600), "w") as f:
@@ -107,8 +126,9 @@ def _write_peers_env(node_dir: str, peers: List[str]) -> None:
     print(f"Generated peers.env for {os.path.basename(node_dir)}")
 
 
-def _write_wg_config(node_dir: str, node_id: str, identity: dict,
-                     wg_peers: List[dict]) -> None:
+def _write_wg_config(
+    node_dir: str, node_id: str, identity: GeneratedNodeIdentity, wg_peers: list[WireGuardPeer]
+) -> None:
     wg_conf_path = os.path.join(node_dir, "wg0.conf")
     lines = [
         "[Interface]",
@@ -135,19 +155,19 @@ def main(base_dir: str = "docker/nodes") -> None:
     nodes: List[str] = ["node1", "node2", "node3", "node4"]
     os.makedirs(base_dir, exist_ok=True)
 
-    all_identities: Dict[str, dict] = {}
+    all_identities: dict[str, GeneratedNodeIdentity] = {}
 
     print("=== Generating HieraChain Node Identities ===")
 
     for i, node_id in enumerate(nodes, 1):
-        node_dir = os.path.join(base_dir, node_id)
+        node_dir: str = os.path.join(base_dir, node_id)
         msp_id = f"Org{i}-MSP"
         identity = generate_node_identity(node_id, msp_id)
         _write_identity(node_dir, identity)
         all_identities[node_id] = identity
 
     # Build WireGuard peer info for wg0.conf generation
-    wg_peer_info: Dict[str, dict] = {}
+    wg_peer_info: dict[str, WireGuardPeer] = {}
     for node_id in nodes:
         wg_peer_info[node_id] = {
             "node_id": node_id,
@@ -207,11 +227,12 @@ def write_hospital_api_keys(path: Path) -> None:
 
 def validate_hospital_api_keys(path: Path, platform_key: str = "") -> dict[str, str]:
     try:
-        records = json.loads(path.read_text())
+        payload: object = json.loads(path.read_text())
     except (OSError, ValueError) as exc:
         raise RuntimeError("Cannot read a valid hospital test API-key JSON file") from exc
-    if not isinstance(records, dict) or any(not isinstance(record, dict) for record in records.values()):
+    if not isinstance(payload, dict) or any(not isinstance(record, dict) for record in payload.values()):
         raise RuntimeError("Hospital test API keys must be a JSON mapping of keys to user records")
+    records = cast(dict[str, dict[str, object]], payload)
 
     problems = []
     partner_keys = {}
@@ -228,6 +249,7 @@ def validate_hospital_api_keys(path: Path, platform_key: str = "") -> dict[str, 
         else:
             partner_keys[user] = key
 
+    platform: list[dict[str, object]]
     if platform_key:
         platform = [records[platform_key]] if platform_key in records else []
     else:

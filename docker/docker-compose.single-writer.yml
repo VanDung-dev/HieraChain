@@ -1,0 +1,49 @@
+services:
+  ledger:
+    image: ${HRC_WRITER_IMAGE:?Set HRC_WRITER_IMAGE to the HieraChain production image}
+    container_name: hierachain-writer
+    command: ["python", "-m", "hierachain"]
+    restart: unless-stopped
+    stop_grace_period: 60s
+    environment:
+      NO_WG: "true"
+      HRC_ENV: production
+      HRC_API_HOST: 0.0.0.0
+      HRC_API_PORT: "2661"
+      HRC_AUTH_ENABLED: "true"
+      HRC_MAINCHAIN_CONSENSUS: proof_of_authority
+      HRC_P2P_ENABLED: "false"
+      HRC_ENABLE_ZK_PROOFS: "false"
+      HRC_ZK_REQUIRED_MAINCHAIN: "false"
+      HRC_STORAGE_BACKEND: postgres
+      DATABASE_URL: ${HRC_WRITER_DATABASE_URL:?Set HRC_WRITER_DATABASE_URL to the PostgreSQL DSN}
+      HRC_API_KEYS_FILE: /run/hierachain/api-keys.json
+      HRC_VALIDATOR_IDENTITY: /run/hierachain/identity.json
+      HRC_BLOCK_TRUSTED_KEYS_FILE: /run/hierachain/trusted_block_keys.json
+      HRC_API_KEY_REVOCATIONS_DB: /app/data/api_key_revocations.sqlite3
+      HRC_API_STATE_DB: /app/data/api-state.sqlite3
+      HRC_AUTO_PROOF_SUBMISSION: "${HRC_AUTO_PROOF_SUBMISSION:-true}"
+      HRC_PROOF_SUBMISSION_INTERVAL: "${HRC_PROOF_SUBMISSION_INTERVAL:-60}"
+      HRC_IPFS_ENABLED: "false"
+      HRC_METRICS_ENABLED: "${HRC_METRICS_ENABLED:-false}"
+    ports:
+      - "127.0.0.1:${HRC_WRITER_PORT:-2661}:2661"
+    volumes:
+      - type: bind
+        source: ${HRC_WRITER_CONFIG_DIR:?Set HRC_WRITER_CONFIG_DIR to the provisioned configuration directory}
+        target: /run/hierachain
+        read_only: true
+        bind:
+          create_host_path: false
+      - writer-data:/app/data
+    healthcheck:
+      test: ["CMD", "python", "-c", "from urllib.request import urlopen; urlopen('http://127.0.0.1:2661/api/ledger/ready', timeout=8).close()"]
+      interval: 10s
+      timeout: 10s
+      retries: 6
+      start_period: 60s
+
+volumes:
+  writer-data:
+    external: true
+    name: ${HRC_WRITER_DATA_VOLUME:?Set HRC_WRITER_DATA_VOLUME to the existing journal volume name}

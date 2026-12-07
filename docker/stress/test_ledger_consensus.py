@@ -1,7 +1,6 @@
 import logging
 import os
 import time
-from typing import Any
 
 import pytest
 import requests
@@ -24,13 +23,13 @@ LEDGER_CHAIN = os.getenv("LEDGER_CHAIN_NAME", "ledger_stress_test")
 
 
 def _first_healthy_response(
-    client: RealStressClient, method: str, path: str, **kwargs: Any
+    client: RealStressClient, method: str, path: str, *, timeout: float | Timeout
 ) -> requests.Response | None:
     """Make HTTP request to first healthy node. Returns response or None."""
     for nid, st in client.node_status.items():
         if st.is_healthy:
             try:
-                return client.session.request(method, f"{st.url}{path}", **kwargs)
+                return client.session.request(method, f"{st.url}{path}", timeout=timeout)
             except Exception:
                 continue
     return None
@@ -46,7 +45,7 @@ def get_chain_stats(client: RealStressClient, node_id: str, timeout: float = 10)
     return resp.json()
 
 
-def get_chain_list(client: RealStressClient) -> list[dict[str, Any]]:
+def get_chain_list(client: RealStressClient) -> list[dict[str, object]]:
     """Get chain list from the first healthy node."""
     resp = _first_healthy_response(client, "GET", "/api/ledger/chains", timeout=10)
     return resp.json() if resp and resp.status_code == 200 else []
@@ -99,7 +98,7 @@ class TestLedgerThroughput:
         duration = 30
         start = time.monotonic()
         end_time = start + duration
-        sent = 0
+        sent: int = 0
         while time.monotonic() < end_time:
             event = generate_event()
             if self.client.submit_event(node_id, event, chain_name=LEDGER_CHAIN):
@@ -125,7 +124,7 @@ class TestLedgerThroughput:
         before = get_chain_stats(self.client, node_id)
 
         batch_size = 100
-        sent = 0
+        sent: int = 0
         for _ in range(batch_size):
             sent += bool(self.client.submit_event(node_id, generate_event(), chain_name=LEDGER_CHAIN))
 
@@ -178,7 +177,7 @@ class TestLedgerRecovery:
             raise
 
     def _check_node_recovered(self, node_id: str, deadline: float) -> bool:
-        remaining = deadline - time.monotonic()
+        remaining: float = deadline - time.monotonic()
         if remaining <= 0 or not self.client.check_health(node_id, timeout=min(3, remaining)):
             return False
         status = self.client.node_status.get(node_id)
@@ -224,7 +223,7 @@ class TestLedgerRecovery:
         try:
             self._run_node_command(target_node, "stop")
 
-            recovery_time = self._poll_recovery(others, time.monotonic())
+            recovery_time: float | None = self._poll_recovery(others, time.monotonic())
             logger.info("Recovery time: %.2fs", recovery_time or -1)
             assert recovery_time is not None, "Cluster should recover while one node is stopped"
             assert recovery_time < 60, "Recovery should complete within 60s"

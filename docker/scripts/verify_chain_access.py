@@ -56,7 +56,7 @@ def main() -> None:
         ("api-keys.json", records), ("identity.json", identity),
         ("trusted.json", {identity["node_id"]: identity["signing_public_key"]}),
     ):
-        path = config / name
+        path: Path = config / name
         path.write_text(json.dumps(value))
         path.chmod(0o600)
     files = subprocess.run(
@@ -84,7 +84,7 @@ def main() -> None:
         "HRC_CHAIN_REPORTS": str(reports),
         "HRC_CHAIN_PASSWORD": secrets.token_hex(24),
     }
-    docker = ["rtk", "docker"]
+    docker: list[str] = ["rtk", "docker"]
     if args.context:
         docker += ["--context", args.context]
     compose = docker + ["compose", "-p", project, "-f", str(source / "docker/docker-compose.chain-access.yml")]

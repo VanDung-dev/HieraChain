@@ -15,10 +15,12 @@ def test_network_simulation_uses_configured_duration(monkeypatch: pytest.MonkeyP
     observed_durations = []
 
     class StubSimulator:
-        def __init__(self, nodes) -> None:
+        def __init__(self, nodes: list[str]) -> None:
             pass
 
-        def run_network_simulation_test(self, network_type, config, duration):
+        def run_network_simulation_test(
+            self, network_type: str, config: dict[str, object], duration: int,
+        ) -> SimpleNamespace:
             observed_durations.append(duration)
             return SimpleNamespace(
                 duration=duration,

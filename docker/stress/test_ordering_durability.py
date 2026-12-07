@@ -106,7 +106,7 @@ class TestOrderingThroughput:
     """Measure ordering pipeline throughput."""
 
     @pytest.fixture(autouse=True)
-    def setup(self):
+    def setup(self) -> None:
         self.client = RealStressClient()
         if not self.client.wait_for_nodes(timeout=30):
             pytest.skip("No nodes available")
@@ -121,8 +121,8 @@ class TestOrderingThroughput:
         before_events = get_event_count(self.client, node_id)
 
         end_time = time.time() + duration
-        sent = 0
-        failed = 0
+        sent: int = 0
+        failed: int = 0
         latencies = []
 
         while time.time() < end_time:
@@ -181,8 +181,8 @@ class TestOrderingThroughput:
     def _poll_event_count(self, node_id: str, before: int, burst: int) -> int:
         wait = 120  # Increased to 120s to ensure robustness in virtualized K8s environments
         deadline = time.time() + wait
-        anchor = before
-        peak = before
+        anchor: int = before
+        peak: int = before
         while time.time() < deadline:
             time.sleep(3)
             after = get_event_count(self.client, node_id)
@@ -197,7 +197,7 @@ class TestOrderingThroughput:
     def _run_burst(self, node_id: str, burst: int) -> dict:
         before = get_event_count(self.client, node_id)
         start = time.time()
-        committed_submissions = 0
+        committed_submissions: int = 0
         for _ in range(burst * 10):
             if self.client.submit_event(node_id, generate_event(), chain_name=DURABLE_CHAIN):
                 committed_submissions += 1
@@ -247,7 +247,7 @@ class TestJournalDurability:
     """Test TransactionJournal recovery after crash."""
 
     @pytest.fixture(autouse=True)
-    def setup(self):
+    def setup(self) -> None:
         self.client = RealStressClient()
         if not self.client.wait_for_nodes(timeout=30):
             pytest.skip("No nodes available")
@@ -371,7 +371,7 @@ class TestOrderingBackpressure:
     """Test backpressure when event pool is full."""
 
     @pytest.fixture(autouse=True)
-    def setup(self):
+    def setup(self) -> None:
         self.client = RealStressClient()
         if not self.client.wait_for_nodes(timeout=30):
             pytest.skip("No nodes available")

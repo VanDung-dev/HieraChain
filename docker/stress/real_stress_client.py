@@ -12,10 +12,12 @@ import os
 import random
 import threading
 import time
-from concurrent.futures import ThreadPoolExecutor, as_completed
+from _thread import LockType
+from collections.abc import Iterable, Mapping
+from concurrent.futures import Future, ThreadPoolExecutor, as_completed
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any
+from typing import cast
 
 import nacl.encoding
 import nacl.signing
@@ -26,6 +28,7 @@ from urllib3.util import Timeout
 
 from docker.scripts.generate_node_identities import validate_hospital_api_keys
 from hierachain.security.verify.signature_verifier import SignatureVerifier
+from hierachain.serialization import JSONValue
 
 logger = logging.getLogger(__name__)
 
@@ -53,10 +56,17 @@ def get_test_key(user_id: str) -> str:
     if not path:
         return ""
     try:
-        records = json.loads(Path(path).read_text())
-        matches = [key for key, metadata in records.items() if metadata.get("user_id") == user_id]
-    except (OSError, ValueError, AttributeError) as exc:
+        records: object = json.loads(Path(path).read_text())
+    except (OSError, ValueError) as exc:
         raise RuntimeError("Cannot read the stress API-key fixture") from exc
+    if not isinstance(records, dict):
+        raise RuntimeError("Stress API-key fixture must contain a JSON object")
+    matches: list[str] = []
+    for key, metadata in records.items():
+        if not isinstance(key, str) or not isinstance(metadata, dict):
+            raise RuntimeError("Stress API-key fixture must map keys to user records")
+        if metadata.get("user_id") == user_id:
+            matches.append(key)
     if len(matches) > 1:
         raise RuntimeError(f"Expected one stress key for {user_id}")
     return matches[0] if matches else ""
@@ -92,24 +102,24 @@ class StressTestResult:
     nodes: dict[str, NodeStatus] = field(default_factory=dict)
 
 
-def _canonicalize_for_signing(data: dict) -> bytes:
+def _canonicalize_for_signing(data: Mapping[str, object]) -> bytes:
     return SignatureVerifier.get_canonical_bytes(data)
 
 
-def sign_event(event: dict[str, Any]) -> dict[str, Any]:
+def sign_event(event: dict[str, object]) -> dict[str, object]:
     event.pop("signature", None)
     signature = _STRESS_SIGNING_KEY.sign(_canonicalize_for_signing(event))
     event["signature"] = "0x" + signature.signature.hex()
     return event
 
 
-def generate_event() -> dict[str, Any]:
+def generate_event() -> dict[str, object]:
     """Generate a valid event for submission matching EventRequest schema."""
     event_id = hashlib.sha256(
         f"{time.time()}-{random.random()}".encode()
     ).hexdigest()[:16]
 
-    event = {
+    event: dict[str, object] = {
         "entity_id": f"stress_entity_{event_id}",
         "event_type": "stress_test",
         "details": {
@@ -122,7 +132,7 @@ def generate_event() -> dict[str, Any]:
     return sign_event(event)
 
 
-def _collect_worker_results(futures: list) -> None:
+def _collect_worker_results(futures: Iterable[Future[int]]) -> None:
     """Collect results from all worker futures.
 
     Args:
@@ -140,12 +150,12 @@ class RealStressClient:
         nodes: list[str] | None = None,
         timeout: float = 15.0,
     ) -> None:
-        self.nodes = nodes or DEFAULT_NODES
+        self.nodes: list[str] = nodes or DEFAULT_NODES
         self.timeout: float = timeout
         self.node_status: dict[str, NodeStatus] = {}
-        self.lock = threading.Lock()
-        self.results = StressTestResult()
-        self.session = requests.Session()
+        self.lock: LockType = threading.Lock()
+        self.results: StressTestResult = StressTestResult()
+        self.session: requests.Session = requests.Session()
         
         # Each attempt must fit its request budget and expose actual cluster failures.
         adapter = HTTPAdapter(pool_connections=150, pool_maxsize=150, max_retries=0)
@@ -166,7 +176,7 @@ class RealStressClient:
             port = int(parts[1]) if len(parts) > 1 else 2661
             if port == 80:
                 continue
-            node_id = parts[0]
+            node_id: str = parts[0]
             pod_name = node_id.split(".", 1)[0]
             if pod_name.startswith("hierachain-node-") and pod_name.removeprefix("hierachain-node-").isdigit():
                 node_id = f"node{int(pod_name.removeprefix('hierachain-node-')) + 1}"
@@ -262,7 +272,7 @@ class RealStressClient:
         return _results
 
     @staticmethod
-    def _parse_chain_list(data: Any) -> list:
+    def _parse_chain_list(data: object) -> list[object]:
         if isinstance(data, list):
             return data
         if isinstance(data, dict):
@@ -271,7 +281,7 @@ class RealStressClient:
         return []
 
     def _do_submit_event(
-        self, status: NodeStatus, chain_name: str, event: dict, timeout: float | None = None,
+        self, status: NodeStatus, chain_name: str, event: dict[str, object], timeout: float | None = None,
     ) -> bool:
         start = time.time()
         response = self.session.post(
@@ -310,11 +320,11 @@ class RealStressClient:
 
         deadline = time.monotonic() + timeout
         while time.monotonic() < deadline:
-            healthy = 0
+            healthy: int = 0
             for status in self.node_status.values():
                 status.is_healthy = False
             for node_id in self.node_status:
-                remaining = deadline - time.monotonic()
+                remaining: float = deadline - time.monotonic()
                 if remaining <= 0:
                     break
                 if self.check_health(node_id, timeout=min(3.0, self.timeout, remaining)):
@@ -331,7 +341,7 @@ class RealStressClient:
     def submit_event(
         self,
         node_id: str,
-        event: dict[str, Any],
+        event: dict[str, object],
         chain_name: str = DEFAULT_CHAIN_NAME,
         timeout: float | None = None,
     ) -> bool:
@@ -358,7 +368,7 @@ class RealStressClient:
     def submit_secure_event(
         self,
         chain_name: str = DEFAULT_CHAIN_NAME,
-        event_data: dict[str, Any] = None,
+        event_data: dict[str, object] | None = None,
         node_id: str | None = None
     ) -> bool:
         """
@@ -406,7 +416,7 @@ class RealStressClient:
             logger.error(f"Secure event EXCEPTION on {node_id}: {e}")
             return False
 
-    def get_chain_status(self, node_id: str) -> dict[str, Any] | None:
+    def get_chain_status(self, node_id: str) -> JSONValue:
         """Get blockchain status from a node."""
         status = self.node_status.get(node_id)
         if not status:
@@ -419,7 +429,7 @@ class RealStressClient:
                 timeout=self.timeout,
             )
             if response.status_code == 200:
-                return response.json()
+                return cast(JSONValue, response.json())
         except requests.RequestException:
             pass
         return None
@@ -553,7 +563,7 @@ class RealStressClient:
         Returns:
             Number of events sent.
         """
-        local_count = 0
+        local_count: int = 0
         while time.time() - start_time < duration:
             node_id = self._select_random_healthy_node()
             if not node_id:

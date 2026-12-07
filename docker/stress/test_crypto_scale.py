@@ -16,11 +16,19 @@ import logging
 import os
 import random
 import time
-from typing import Any
+from typing import TYPE_CHECKING, TypedDict
 
 import pytest
 from cryptography.hazmat.primitives import serialization
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
+
+if TYPE_CHECKING:
+    from hierachain.core.block import Block
+    from hierachain.security.security_utils import KeyPair
+    from hierachain.security.verify.block_verifier import BlockVerifier
+    from hierachain.security.verify.signature_verifier import SignatureVerifier
+    from hierachain.security.verify.zk_verifier import ZKVerifier
+    from hierachain.security.zk_prover import ZKProver
 
 logger = logging.getLogger(__name__)
 
@@ -28,7 +36,24 @@ BENCHMARK_SMALL = int(os.getenv("CRYPTO_BENCHMARK_SMALL", "500"))
 BENCHMARK_MEDIUM = int(os.getenv("CRYPTO_BENCHMARK_MEDIUM", "5000"))
 
 
-def _make_event_dict(entity_id: str, payload: str) -> dict:
+class CryptoUtilities(TypedDict):
+    keypair_cls: "type[KeyPair]"
+    verifier: "SignatureVerifier"
+
+
+class ZKModules(TypedDict):
+    prover: "ZKProver"
+    verifier: "ZKVerifier"
+
+
+class BlockModule(TypedDict):
+    block_cls: "type[Block]"
+    verifier: "BlockVerifier"
+    private_key: Ed25519PrivateKey
+    public_key: bytes
+
+
+def _make_event_dict(entity_id: str, payload: str) -> dict[str, object]:
     return {
         "entity_id": entity_id,
         "event_type": "benchmark",
@@ -40,7 +65,7 @@ class TestSignatureVerificationScale:
     """Measure signature verification throughput."""
 
     @pytest.fixture
-    def crypto_utils(self) -> dict[str, Any]:
+    def crypto_utils(self) -> CryptoUtilities:
         try:
             from hierachain.security.security_utils import KeyPair
             from hierachain.security.verify.signature_verifier import SignatureVerifier
@@ -49,7 +74,7 @@ class TestSignatureVerificationScale:
         except ImportError as e:
             pytest.skip(f"Crypto modules not available: {e}")
 
-    def test_single_signature_verify_throughput(self, crypto_utils: dict[str, Any]) -> None:
+    def test_single_signature_verify_throughput(self, crypto_utils: CryptoUtilities) -> None:
         """Measure time to verify 1 signature via verify_event_signature."""
         KeyPair = crypto_utils["keypair_cls"]
         sv = crypto_utils["verifier"]
@@ -72,7 +97,7 @@ class TestSignatureVerificationScale:
                      iterations, elapsed, ops_per_sec)
         assert elapsed > 0
 
-    def test_batch_verify_speedup(self, crypto_utils: dict[str, Any]) -> None:
+    def test_batch_verify_speedup(self, crypto_utils: CryptoUtilities) -> None:
         """Compare batch verify vs sequential verify."""
         KeyPair = crypto_utils["keypair_cls"]
         sv = crypto_utils["verifier"]
@@ -86,22 +111,22 @@ class TestSignatureVerificationScale:
             canonical = sv.get_canonical_bytes(event)
             sig = kp.sign(canonical)
             event["signature"] = sig
-            items.append(event)
+            items.append((event, kp.public_key))
 
         # Sequential
-        start = time.time()
-        for ev in items:
-            assert sv.verify_event_signature(ev, ev["sender"])
+        start: float = time.time()
+        for ev, sender in items:
+            assert sv.verify_event_signature(ev, sender)
         seq_time = time.time() - start
 
         start = time.time()
-        results = sv.batch_verify([{"item": ev, "public_key": ev["sender"]} for ev in items])
+        results = sv.batch_verify([{"item": ev, "public_key": sender} for ev, sender in items])
         batch_time = time.time() - start
         assert len(results) == len(items) and all(results)
         speedup = seq_time / batch_time if batch_time else 0
         logger.info("Sequential: %.4fs, Batch: %.4fs, Speedup: %.1fx", seq_time, batch_time, speedup)
 
-    def test_many_keys_no_degradation(self, crypto_utils: dict[str, Any]) -> None:
+    def test_many_keys_no_degradation(self, crypto_utils: CryptoUtilities) -> None:
         """Verify with many public keys — no degradation."""
         KeyPair = crypto_utils["keypair_cls"]
         sv = crypto_utils["verifier"]
@@ -128,7 +153,7 @@ class TestZKProofScale:
     """Measure ZK proof generation and verification throughput."""
 
     @pytest.fixture
-    def zk_modules(self, monkeypatch: pytest.MonkeyPatch) -> dict[str, Any]:
+    def zk_modules(self, monkeypatch: pytest.MonkeyPatch) -> ZKModules:
         try:
             from hierachain.security.verify.zk_verifier import ZKVerifier
             from hierachain.security.zk_prover import ZKProver, ZKProvingError
@@ -143,7 +168,7 @@ class TestZKProofScale:
         verifier = ZKVerifier(mode="mock")
         return {"prover": prover, "verifier": verifier}
 
-    def test_mock_proof_generation_throughput(self, zk_modules: dict[str, Any]) -> None:
+    def test_mock_proof_generation_throughput(self, zk_modules: ZKModules) -> None:
         """Measure ZK proof generation throughput (mock mode)."""
         prover = zk_modules["prover"]
 
@@ -167,7 +192,7 @@ class TestZKProofScale:
         assert len(proofs) == num_proofs
         assert elapsed < 30, "Generation too slow"
 
-    def test_mock_proof_verify_throughput(self, zk_modules: dict[str, Any]) -> None:
+    def test_mock_proof_verify_throughput(self, zk_modules: ZKModules) -> None:
         """Measure ZK proof verification throughput (mock mode)."""
         prover = zk_modules["prover"]
         verifier = zk_modules["verifier"]
@@ -196,7 +221,7 @@ class TestBlockVerificationScale:
     """Measure block chain verification throughput — using real Block objects."""
 
     @pytest.fixture
-    def block_module(self) -> dict[str, Any]:
+    def block_module(self) -> BlockModule:
         try:
             from hierachain.core.block import Block
             from hierachain.security.verify.block_verifier import BlockVerifier
@@ -210,14 +235,16 @@ class TestBlockVerificationScale:
         except ImportError as e:
             pytest.skip(f"Block modules not available: {e}")
 
-    def _generate_chain(self, length: int, block_cls: type, private_key: Ed25519PrivateKey) -> list:
+    def _generate_chain(
+        self, length: int, block_cls: "type[Block]", private_key: Ed25519PrivateKey
+    ) -> "list[tuple[Block, str]]":
         """Create chain with real Block objects."""
         from hierachain.security.verify.block_verifier import BlockVerifier
 
         chain = []
-        prev_hash = ""
+        prev_hash: str = ""
         for i in range(length):
-            events = [
+            events: list[dict[str, object]] = [
                 {
                     "entity_id": f"entity_{random.randint(1, 100)}",
                     "event_type": random.choice(["create", "update", "delete"]),
@@ -239,7 +266,7 @@ class TestBlockVerificationScale:
             prev_hash = block_hash
         return chain
 
-    def test_chain_verify_throughput(self, block_module: dict[str, Any]) -> None:
+    def test_chain_verify_throughput(self, block_module: BlockModule) -> None:
         """Measure time to verify chain with different lengths."""
         Block = block_module["block_cls"]
         bv = block_module["verifier"]
@@ -258,7 +285,7 @@ class TestBlockVerificationScale:
             logger.info("Verified chain of %d blocks in %.2fs (%.0f blocks/sec)",
                          length, elapsed, length / elapsed if elapsed else 0)
 
-    def test_merkle_root_integrity(self, block_module: dict[str, Any]) -> None:
+    def test_merkle_root_integrity(self, block_module: BlockModule) -> None:
         """Generate chain and verify Merkle root + chain link consistency."""
         Block = block_module["block_cls"]
         bv = block_module["verifier"]
@@ -266,7 +293,7 @@ class TestBlockVerificationScale:
         chain_data = self._generate_chain(50, Block, block_module["private_key"])
         chain = [b for b, _ in chain_data]
 
-        verified = 0
+        verified: int = 0
         for i, block in enumerate(chain):
             prev = chain[i - 1] if i > 0 else None
             try:

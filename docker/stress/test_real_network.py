@@ -124,8 +124,8 @@ class TestEventSubmission:
         # Match EventRequest schema from hierachain.api.ledger.schemas
         assert "entity_id" in event
         assert "event_type" in event
-        assert "details" in event
-        assert "data" in event["details"]
+        details = event["details"]
+        assert isinstance(details, dict) and "data" in details
 
     @pytest.mark.stress
     def test_submit_single_event(self) -> None:

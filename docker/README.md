@@ -1,14 +1,15 @@
 # HieraChain Docker and Kubernetes test infrastructure
 
-This directory contains a four-node Compose cluster, isolated container tests,
-a single-node ordering benchmark, and Kubernetes manifests. Run the commands
-below from the repository root.
+This directory contains a single-writer deployment, a four-node Compose test
+cluster, isolated container tests, an ordering benchmark, and Kubernetes test
+manifests. Run the commands below from the repository root.
 
 ## File layout
 
 | Path | Purpose |
 | --- | --- |
 | `docker-compose.yml` | Four nodes, one PostgreSQL service per node, Nginx gateway, Redis, and four IPFS peers |
+| `docker-compose.single-writer.yml` | One API writer, provisioned PostgreSQL, and a persistent journal volume |
 | `docker-compose.test.yml` | Isolated runtime checks with PostgreSQL 16 |
 | `docker-compose.benchmark.yml` | Signed-event ordering benchmark with PostgreSQL 16 |
 | `docker-compose.k8s-stress.yml` | Docker entry point for the same in-cluster Kubernetes runner |
@@ -21,6 +22,32 @@ below from the repository root.
 | `ipfs/init.sh` | IPFS initialization for the private swarm |
 | `k8s/` | Kustomize resources, stress runner, and additional deployment templates |
 | `kind-config.yaml` | Separate Kind configuration; the wrapper does not create a Kind cluster |
+
+## Deploying one production ledger
+
+Provision a PostgreSQL database accessible from the container. Select the
+production image built from the current revision and prepare a read-only host
+directory with `api-keys.json`, `identity.json` and `trusted_block_keys.json`.
+Keep the existing identity and volume when replacing a writer.
+
+Set `HRC_WRITER_IMAGE`, `HRC_WRITER_DATABASE_URL`, `HRC_WRITER_CONFIG_DIR` and
+`HRC_WRITER_DATA_VOLUME` in the deployment environment. Create the named volume
+once for a fresh ledger, or attach the existing or restored volume for recovery.
+
+```bash
+docker volume create "$HRC_WRITER_DATA_VOLUME"
+docker compose --env-file /dev/null -f docker/docker-compose.single-writer.yml up -d
+```
+
+The writer binds to loopback on port `2661` by default. Route the production
+gateway to this endpoint and check `/api/ledger/ready` before sending traffic.
+Proof submission runs automatically by default in this deployment. Set
+`HRC_PROOF_SUBMISSION_INTERVAL` to adjust the default 60-second interval.
+
+Keep only one writer active against the database and journal volume. Back up
+and restore them together using the [recovery guide](../docs/en/how-to/disaster-recovery.md).
+The four-node environments below keep separate histories per node and are
+intended for stress tests.
 
 ## Prerequisites
 

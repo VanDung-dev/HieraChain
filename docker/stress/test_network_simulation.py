@@ -3,13 +3,13 @@
 These scenarios do not modify Docker's network or emulate packet-level behavior.
 """
 
-import os
-import time
-import random
 import logging
+import os
+import random
 import threading
+import time
 from dataclasses import dataclass, field
-from typing import Any, Dict, List, Optional
+from typing import Dict, List, Optional, TypedDict
 
 import requests
 import requests.exceptions
@@ -56,16 +56,16 @@ class NetworkSimulationResult:
     jitter: float = 0.0
     latency: float = 0.0
     network_type: str = ""
-    network_config: Dict[str, Any] = field(default_factory=dict)
+    network_config: dict[str, int] = field(default_factory=dict)
 
 
 class NetworkSimulator:
     def __init__(self, nodes: Optional[List[str]] = None, timeout: float = 15.0) -> None:
-        self.nodes = nodes or DEFAULT_NODES
+        self.nodes: list[str] = nodes or DEFAULT_NODES
         self.timeout: float = timeout
         self.node_status: Dict[str, NodeStatus] = {}
         self.lock = threading.Lock()
-        self.results = NetworkSimulationResult()
+        self.results: NetworkSimulationResult = NetworkSimulationResult()
         self.session = self._setup_session()
         self._setup_node_status()
 
@@ -141,7 +141,7 @@ class NetworkSimulator:
             _results[node_id] = self.check_health(node_id)
         return _results
 
-    def simulate_network_conditions(self, network_type: str, config: Dict[str, Any]) -> None:
+    def simulate_network_conditions(self, network_type: str, config: dict[str, int]) -> None:
         """Configure application-level fault injection; Docker networking is unchanged."""
         if network_type not in {"latency", "packet_loss", "jitter", "congestion", "bandwidth"}:
             raise ValueError(f"Unknown network simulation type: {network_type}")
@@ -150,7 +150,9 @@ class NetworkSimulator:
         if network_type == "packet_loss":
             self.results.packet_loss_rate = config.get("loss_rate", 5)
 
-    def run_network_simulation_test(self, network_type: str, config: Dict[str, Any], duration: float = 30.0) -> NetworkSimulationResult:
+    def run_network_simulation_test(
+        self, network_type: str, config: dict[str, int], duration: float = 30.0
+    ) -> NetworkSimulationResult:
         """
         Run network simulation test against HieraChain nodes.
         
@@ -328,10 +330,15 @@ class NetworkSimulator:
         print("=" * 60)
 
 
+class NetworkTestConfig(TypedDict):
+    network_type: str
+    config: dict[str, int]
+
+
 def test_network_simulation() -> None:
     """Run network simulation tests with different conditions."""
     # Test configurations
-    test_configs = [
+    test_configs: list[NetworkTestConfig] = [
         {"network_type": "latency", "config": {"base_latency": 200, "extra_latency": 100}},
         {"network_type": "packet_loss", "config": {"loss_rate": 5}},
         {"network_type": "jitter", "config": {"base_jitter": 50, "extra_jitter": 100}},

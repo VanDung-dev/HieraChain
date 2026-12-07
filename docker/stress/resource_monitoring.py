@@ -4,17 +4,20 @@ Collects and aggregates CPU, Memory, Disk, and Network IO metrics from nodes
 during stress test executions to generate system consumption reports.
 """
 
-import os
-import time
 import logging
-import threading
+import os
 import random
-import json
+import threading
+import time
+from _thread import LockType
+from dataclasses import dataclass, field
+from typing import Dict, List, NotRequired, Optional, TypedDict
+
 import requests
 from requests.adapters import HTTPAdapter
-from dataclasses import dataclass, field
-from typing import Dict, List, Optional
+
 from docker.stress.real_stress_client import NodeStatus
+from hierachain.serialization import loads_json, require_json_object, require_json_string
 
 logger = logging.getLogger(__name__)
 
@@ -30,6 +33,13 @@ REAL_REQUESTS = os.getenv("REAL_REQUESTS", "true").lower() == "true"
 # Default chain name for stress testing
 DEFAULT_CHAIN_NAME = os.getenv("STRESS_CHAIN_NAME", "stress_test")
 
+
+def _require_counter(value: object, field_name: str) -> int:
+    if type(value) is not int or value < 0:
+        raise ValueError(f"Invalid Docker counter {field_name}")
+    return value
+
+
 @dataclass
 class ResourceMetrics:
     """Resource metrics for a node."""
@@ -41,7 +51,7 @@ class ResourceMetrics:
     timestamp: float = field(default_factory=time.time)
     
     def __post_init__(self) -> None:
-        self.lock = threading.Lock()
+        self.lock: LockType = threading.Lock()
 
 @dataclass
 class ResourceMonitoringResult:
@@ -54,9 +64,10 @@ class ResourceMonitoringResult:
     
     # Resource monitoring metrics
     metrics_history: List[ResourceMetrics] = field(default_factory=list)
+    duration: float = 0.0
     
     def __post_init__(self) -> None:
-        self.lock = threading.Lock()
+        self.lock: LockType = threading.Lock()
 
     def add_metric(self, metric: ResourceMetrics) -> None:
         with self.lock:
@@ -113,12 +124,12 @@ class ResourceMonitoringResult:
 
 class ResourceMonitor:
     def __init__(self, nodes: Optional[List[str]] = None, result: Optional[ResourceMonitoringResult] = None, interval: float = 5.0) -> None:
-        self.nodes = nodes or DEFAULT_NODES
+        self.nodes: list[str] = nodes or DEFAULT_NODES
         self.interval: float = interval
-        self.result = result or ResourceMonitoringResult()
+        self.result: ResourceMonitoringResult = result or ResourceMonitoringResult()
         self.metrics: Dict[str, ResourceMetrics] = {}
-        self.running = False
-        self.thread = None
+        self.running: bool = False
+        self.thread: threading.Thread | None = None
         self.errors: list[str] = []
         self.previous_io: dict[str, tuple[float, int, int]] = {}
     
@@ -151,30 +162,45 @@ class ResourceMonitor:
         if status != 200:
             raise RuntimeError(f"Docker stats for {container} returned HTTP {status}: {payload}")
 
-        stats = json.loads(payload)
-        cpu = stats["cpu_stats"]
-        previous_cpu = stats["precpu_stats"]
-        cpu_delta = cpu["cpu_usage"]["total_usage"] - previous_cpu["cpu_usage"]["total_usage"]
-        system_delta = cpu["system_cpu_usage"] - previous_cpu["system_cpu_usage"]
+        stats = require_json_object(loads_json(payload))
+        cpu = require_json_object(stats["cpu_stats"])
+        previous_cpu = require_json_object(stats["precpu_stats"])
+        cpu_counters = require_json_object(cpu["cpu_usage"])
+        previous_cpu_counters = require_json_object(previous_cpu["cpu_usage"])
+        total_usage = _require_counter(cpu_counters["total_usage"], "cpu_stats.cpu_usage.total_usage")
+        previous_usage = _require_counter(previous_cpu_counters["total_usage"], "precpu_stats.cpu_usage.total_usage")
+        system_usage = _require_counter(cpu["system_cpu_usage"], "cpu_stats.system_cpu_usage")
+        previous_system_usage = _require_counter(previous_cpu["system_cpu_usage"], "precpu_stats.system_cpu_usage")
+        cpu_delta = total_usage - previous_usage
+        system_delta = system_usage - previous_system_usage
         if cpu_delta < 0 or system_delta <= 0:
             raise RuntimeError(f"Docker returned an invalid CPU sample for {container}")
-        cpu_count = cpu.get("online_cpus") or len(cpu["cpu_usage"].get("percpu_usage", [])) or 1
+        online_cpus = _require_counter(cpu.get("online_cpus", 0) or 0, "cpu_stats.online_cpus")
+        per_cpu_usage = cpu_counters.get("percpu_usage")
+        cpu_count = online_cpus or (len(per_cpu_usage) if isinstance(per_cpu_usage, list) else 0) or 1
         cpu_usage = cpu_delta / system_delta * cpu_count * 100
 
-        memory_usage = stats["memory_stats"]["usage"] / (1024 * 1024)
+        memory_counters = require_json_object(stats["memory_stats"])
+        memory_usage = _require_counter(memory_counters["usage"], "memory_stats.usage") / (1024 * 1024)
         networks = stats.get("networks")
-        if not networks:
+        if not isinstance(networks, dict) or not networks:
             raise RuntimeError(f"Docker returned no network counters for {container}")
-        received = sum(interface["rx_bytes"] for interface in networks.values())
-        transmitted = sum(interface["tx_bytes"] for interface in networks.values())
-        block_io = stats["blkio_stats"].get("io_service_bytes_recursive")
-        if block_io is None:
+        interfaces = [require_json_object(interface) for interface in networks.values()]
+        received = sum(_require_counter(interface["rx_bytes"], "networks.rx_bytes") for interface in interfaces)
+        transmitted = sum(_require_counter(interface["tx_bytes"], "networks.tx_bytes") for interface in interfaces)
+        block_io = require_json_object(stats["blkio_stats"]).get("io_service_bytes_recursive")
+        if not isinstance(block_io, list):
             raise RuntimeError(f"Docker returned no block I/O counters for {container}")
-        disk_bytes = sum(item["value"] for item in block_io if item["op"].lower() in {"read", "write"})
+        disk_counters = [require_json_object(item) for item in block_io]
+        disk_bytes = sum(
+            _require_counter(item["value"], "blkio_stats.io_service_bytes_recursive.value")
+            for item in disk_counters if require_json_string(item["op"]).lower() in {"read", "write"}
+        )
 
         now = time.monotonic()
         previous = self.previous_io.get(node_id)
-        network_rate = disk_rate = 0.0
+        network_rate: float = 0.0
+        disk_rate: float = 0.0
         if previous:
             previous_time, previous_network, previous_disk = previous
             elapsed = now - previous_time
@@ -219,7 +245,7 @@ class ResourceStressTester:
         """Initialize stress tester with resource monitor."""
         if not REAL_REQUESTS:
             raise RuntimeError("Docker resource stress requires REAL_REQUESTS=true")
-        self.session = self._setup_session()
+        self.session: requests.Session = self._setup_session()
         self.node_status = {}
         for node in self.nodes:
             parts = node.split(":")
@@ -271,7 +297,7 @@ class ResourceStressTester:
             else:
                 self.result.failed_requests += 1
                 
-        except requests.RequestException as e:
+        except requests.RequestException:
             self.result.failed_requests += 1
         finally:
             status.response_times.append(time.monotonic() - started)
@@ -343,7 +369,7 @@ class ResourceStressTester:
         start_time = time.time()
         while time.time() - start_time < timeout:
             # Check health of all nodes
-            healthy = 0
+            healthy: int = 0
             for node_id in self.node_status:
                 if self._check_node_health(node_id):
                     healthy += 1
@@ -381,10 +407,16 @@ class ResourceStressTester:
         self.result.print_summary()
 
 
+class ResourceStressConfig(TypedDict):
+    nodes: list[str]
+    duration: float
+    timeout: NotRequired[float]
+
+
 def test_resource_stress() -> None:
     """Run resource stress tests with monitoring."""
     # Test configurations
-    test_configs = [
+    test_configs: list[ResourceStressConfig] = [
         {"duration": 30, "nodes": ["node1:2661", "node2:2661"]},
         {"duration": 45, "nodes": ["node3:2661", "node4:2661"]},
         {"duration": 60, "nodes": ["node1:2661", "node2:2661", "node3:2661", "node4:2661"]},
@@ -396,9 +428,9 @@ def test_resource_stress() -> None:
         
         # Run test
         results = ResourceStressTester(
-            nodes=config.get("nodes"),
+            nodes=config["nodes"],
             timeout=config.get("timeout", 15.0)
-        ).run_resource_stress_test(config.get("duration", 60))
+        ).run_resource_stress_test(config["duration"])
         
         # Log results
         logger.info("Resource stress test completed: %s", config)

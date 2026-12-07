@@ -3,10 +3,11 @@ Container Resource Monitor.
 Collects granular CPU and memory consumption statistics from running Docker containers.
 """
 
-import time
 import logging
+import time
+
 import docker
-from typing import Dict, Any, Optional
+
 
 class ResourceMonitor:
     def __init__(self, container_name: str) -> None:
@@ -31,7 +32,7 @@ class ResourceMonitor:
         """Dừng việc giám sát tài nguyên."""
         self.stop_monitoring = True
 
-    def get_current_metrics(self) -> Dict[str, Any]:
+    def get_current_metrics(self) -> dict[str, float]:
         """Lấy các chỉ số tài nguyên hiện tại."""
         try:
             # Lấy thông tin CPU
@@ -67,7 +68,7 @@ class ResourceMonitor:
             self.logger.error(f"Error getting metrics: {e}")
             return {}
 
-    def log_metrics(self, metrics: Dict[str, Any]) -> None:
+    def log_metrics(self, metrics: dict[str, float]) -> None:
         """Ghi log các chỉ số tài nguyên."""
         if not metrics:
             return
@@ -81,7 +82,7 @@ class ResourceMonitor:
             f"Timestamp: {metrics['timestamp']}"
         )
 
-    def get_container_stats(self) -> Optional[Dict[str, Any]]:
+    def get_container_stats(self) -> dict[str, object] | None:
         """Lấy thông tin thống kê của container."""
         try:
             return self.container.stats(stream=False)
