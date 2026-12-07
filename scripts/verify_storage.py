@@ -1,73 +1,53 @@
 """
-This script verifies the persistence of the SqlStorageBackend by simulating the ordering service
+This script verifies the persistence of SQLiteAdapter by simulating the ordering service
 saving blocks and then verifying that the blocks can be retrieved after the backend is closed and reopened.
 """
 
-import os
-import sys
-import time
 import logging
+import time
+from contextlib import closing
+from pathlib import Path
+from tempfile import TemporaryDirectory
 
-from hierachain.storage.sql_backend import SqlStorageBackend
-
-# Add project root to path
-sys.path.append(os.getcwd())
+from hierachain.adapters.database.sqlite_adapter import SQLiteAdapter
 
 # Setup logger
 logging.basicConfig(level=logging.INFO, format='%(asctime)s - %(message)s')
 logger = logging.getLogger("VerifyPersistence")
 
 def run_verification() -> None:
-    logger.info("--- Starting Storage Persistence Verification ---")
-    
-    # 1. Clean previous DB
-    if os.path.exists("hierachain.db"):
-        os.remove("hierachain.db")
-        logger.info("Cleaned up old database.")
+    chain_name = "storage-verification"
+    with TemporaryDirectory(prefix="hrc-storage-") as directory:
+        database_path = Path(directory) / "verification.db"
+        with closing(SQLiteAdapter(str(database_path))) as writer:
+            for index in range(10):
+                timestamp = time.time()
+                saved = writer.save_block({
+                    "chain_name": chain_name,
+                    "index": index,
+                    "hash": f"hash_{index}",
+                    "previous_hash": f"hash_{index - 1}" if index else "0",
+                    "timestamp": timestamp,
+                    "events": [{
+                        "entity_id": f"item-{index}",
+                        "event": "created",
+                        "timestamp": timestamp,
+                        "details": {"value": index},
+                    }],
+                })
+                if not saved:
+                    raise RuntimeError(f"Could not persist block {index}")
 
-    # 2. Initialize Backend
-    backend = SqlStorageBackend("sqlite:///hierachain.db")
-    
-    # 3. Simulate Saving Blocks
-    logger.info("Simulating OrderingService saving blocks...")
-    for i in range(10):
-        block_data = {
-            "index": i,
-            "hash": f"hash_{i}",
-            "previous_hash": f"hash_{i-1}",
-            "timestamp": time.time(),
-            "events": [
-                {"event": "test_event", "timestamp": time.time(), "source": "user1", "data": f"value_{i}"}
-            ],
-            "metadata": {"consensus": "PoA"}
-        }
-        backend.save_block(block_data)
-    
-    # 4. Close Backend
-    backend.close()
-    logger.info("Backend closed. Verifying persistence...")
-    
-    # 5. Re-open Backend and Check Data
-    new_backend = SqlStorageBackend("sqlite:///hierachain.db")
-    
-    latest = new_backend.get_latest_block()
-    if latest and latest['index'] == 9:
-        logger.info(f"SUCCESS: Latest block index {latest['index']} verified.")
-    else:
-        logger.error(f"FAILURE: Expected index 9, got {latest}")
-        
-    # Check random block
-    block_5 = new_backend.get_block_by_index(5)
-    if block_5 and block_5['hash'] == "hash_5":
-        logger.info("SUCCESS: Block 5 retrieval verified.")
-    else:
-        logger.error("FAILURE: Block 5 retrieval failed.")
-        
-    start_size = os.path.getsize("hierachain.db")
-    logger.info(f"Database size: {start_size} bytes")
-    
-    new_backend.close()
-    logger.info("Verification Complete.")
+        with closing(SQLiteAdapter(str(database_path))) as reader:
+            latest = reader.get_latest_block(chain_name)
+            if latest is None or latest["index"] != 9:
+                raise RuntimeError("Expected latest block index 9 after reopening SQLite")
+
+            stored = reader.get_block_by_index(5, chain_name)
+            if stored is None or stored["hash"] != "hash_5" or len(stored["events"]) != 1:
+                raise RuntimeError("Could not retrieve block 5 and its event after reopening SQLite")
+
+        logger.info("Verified SQLite persistence after reopening (%d bytes).", database_path.stat().st_size)
 
 if __name__ == "__main__":
     run_verification()

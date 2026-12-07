@@ -6,18 +6,32 @@ import logging
 import math
 import os
 import time
-from typing import Any
+from typing import TypedDict
 
 from hierachain.consensus import OrderingNode, OrderingService, OrderingStatus
+from hierachain.core.block import Block
 from hierachain.security.security_utils import KeyPair
 from hierachain.serialization import dumps_json
 
 logger = logging.getLogger(__name__)
 
 
-def generate_events(count: int) -> list[dict[str, Any]]:
+class ThroughputResult(TypedDict):
+    events_submitted: int
+    events_committed: int
+    events_rejected: int
+    events_unfinished: int
+    duration_seconds: float
+    committed_events_per_second: float
+    latency_p95_seconds: float | None
+    latency_p99_seconds: float | None
+    batch_timeout_seconds: float
+    durability: str
+
+
+def generate_events(count: int) -> list[dict[str, object]]:
     key_pair = KeyPair.generate()
-    events = []
+    events: list[dict[str, object]] = []
     for index in range(count):
         payload = f"nonce_{index}"
         events.append({
@@ -29,7 +43,7 @@ def generate_events(count: int) -> list[dict[str, Any]]:
     return events
 
 
-async def run_benchmark(event_count: int, batch_size: int) -> dict[str, Any]:
+async def run_benchmark(event_count: int, batch_size: int) -> ThroughputResult:
     if event_count < 1 or batch_size < 1:
         raise ValueError("Event count and batch size must be positive")
     service = OrderingService(nodes=[OrderingNode(
@@ -50,17 +64,20 @@ async def run_benchmark(event_count: int, batch_size: int) -> dict[str, Any]:
         latencies: list[float] = []
         start = time.perf_counter()
         for event in events:
-            received_at = time.perf_counter()
+            received_at: float | None = time.perf_counter()
             event_id = service.receive_event(event, "default", "org1")
             submitted[event_id] = received_at
 
         # ponytail: observations include submission/draining delay; sample at commit for internal latency.
         while True:
-            block = service.get_next_block()
+            block: Block | None = service.get_next_block()
             while block is not None:
                 observed_at = time.perf_counter()
                 for event in block.to_event_list():
-                    received_at = submitted.pop(event.get("event_id"), None)
+                    committed_id = event.get("event_id")
+                    if not isinstance(committed_id, str):
+                        continue
+                    received_at = submitted.pop(committed_id, None)
                     if received_at is not None:
                         latencies.append(observed_at - received_at)
                 block = service.get_next_block()
@@ -71,7 +88,7 @@ async def run_benchmark(event_count: int, batch_size: int) -> dict[str, Any]:
 
         duration = time.perf_counter() - start
         latencies.sort()
-        result = {
+        result: ThroughputResult = {
             "events_submitted": event_count, "events_committed": len(latencies),
             "events_rejected": rejected,
             "events_unfinished": max(0, event_count - len(latencies) - rejected),

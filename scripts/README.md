@@ -12,7 +12,7 @@ write test data or generate load, so use an isolated local test environment.
 | `benchmark_throughput.py` | Measure signed-event ordering throughput and observed commit latency |
 | `static_analysis.py` | Custom regex/AST checks for security, quality, terminology, and dependencies |
 | `sarif_analysis.py` | Display findings from an existing SARIF file |
-| `verify_storage.py` | Persistence-check script with an unresolved backend import |
+| `verify_storage.py` | Verify that blocks and events survive reopening a temporary SQLite database |
 | `security/base_probe.py` | Common argument parser, headers, and JSON report helpers |
 | `security/` | HTTP probes, a socket-based load probe, and two database audit scripts |
 
@@ -236,11 +236,12 @@ Review protected-route behavior separately.
 
 ## Database verification scripts
 
-These three scripts currently import the absent
+Use `python -m scripts.verify_storage` to check SQLite persistence with a temporary database.
+
+These two scripts currently import the absent
 `hierachain.storage.sql_backend.SqlStorageBackend` and fail before their checks
 or CLI help can run:
 
-- `verify_storage.py`
 - `security/chain_integrity_verify.py`
 - `security/signature_verify.py`
 

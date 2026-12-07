@@ -11,11 +11,23 @@ If no file is specified, defaults to 'python.sarif'.
 """
 
 import json
-import sys
 import os
+import sys
+from collections.abc import Iterator, Mapping, Sequence
+from typing import cast
 
 
-def _load_sarif_file(sarif_file: str) -> dict | None:
+def _json_object(value: object) -> Mapping[str, object]:
+    return cast(dict[str, object], value) if isinstance(value, dict) else {}
+
+
+def _json_objects(value: object) -> list[Mapping[str, object]]:
+    if not isinstance(value, list):
+        return []
+    return [cast(dict[str, object], item) for item in value if isinstance(item, dict)]
+
+
+def _load_sarif_file(sarif_file: str) -> Mapping[str, object] | None:
     if not os.path.exists(sarif_file):
         print(f"Info: SARIF file '{sarif_file}' not found.")
         print("\nTo generate a SARIF file, run a static analysis tool with SARIF output.")
@@ -26,31 +38,37 @@ def _load_sarif_file(sarif_file: str) -> dict | None:
 
     try:
         with open(sarif_file, 'r', encoding='utf-8') as f:
-            return json.load(f)
+            data: object = json.load(f)
     except json.JSONDecodeError as e:
         print(f"Error: Invalid JSON in SARIF file: {e}")
         sys.exit(1)
+    if not isinstance(data, dict):
+        print("Error: SARIF document must be a JSON object.")
+        sys.exit(1)
+    return _json_object(data)
 
 
-def _iter_runs(sarif: dict):
-    for run in sarif.get('runs', []):
-        tool_name = run.get('tool', {}).get('driver', {}).get('name', 'Unknown')
-        results = run.get('results', [])
+def _iter_runs(sarif: Mapping[str, object]) -> Iterator[tuple[str, list[Mapping[str, object]]]]:
+    for run in _json_objects(sarif.get('runs')):
+        driver = _json_object(_json_object(run.get('tool')).get('driver'))
+        name = driver.get('name')
+        tool_name = name if isinstance(name, str) else 'Unknown'
+        results = _json_objects(run.get('results'))
         yield tool_name, results
 
 
-def _format_location(result: dict) -> tuple[str, str]:
-    locations = result.get('locations', [])
+def _format_location(result: Mapping[str, object]) -> tuple[str, str]:
+    locations = _json_objects(result.get('locations'))
     if not locations:
         return "", ""
-    loc = locations[0].get('physicalLocation', {})
-    uri = loc.get('artifactLocation', {}).get('uri', 'unknown')
-    line = loc.get('region', {}).get('startLine', '?')
+    loc = _json_object(locations[0].get('physicalLocation'))
+    uri = _json_object(loc.get('artifactLocation')).get('uri', 'unknown')
+    line = _json_object(loc.get('region')).get('startLine', '?')
     return str(uri), str(line)
 
 
-def _print_run_results(tool_name: str, results: list[dict]) -> int:
-    total = 0
+def _print_run_results(tool_name: str, results: Sequence[Mapping[str, object]]) -> int:
+    total: int = 0
     if results:
         print(f"\n=== {tool_name} ({len(results)} findings) ===\n")
 
@@ -60,8 +78,9 @@ def _print_run_results(tool_name: str, results: list[dict]) -> int:
             continue
 
         rule_id = r.get('ruleId', 'unknown')
-        message = r.get('message', {}).get('text', 'No message')
-        level = r.get('level', 'note')
+        message = _json_object(r.get('message')).get('text', 'No message')
+        raw_level = r.get('level')
+        level = raw_level if isinstance(raw_level, str) else 'note'
 
         print(f"[{level.upper()}] {rule_id}")
         print(f"  File: {uri}:{line}")
@@ -85,7 +104,7 @@ def analyze_sarif(sarif_file: str) -> None:
     if sarif is None:
         return
 
-    total_results = 0
+    total_results: int = 0
     for tool_name, results in _iter_runs(sarif):
         total_results += _print_run_results(tool_name, results)
 

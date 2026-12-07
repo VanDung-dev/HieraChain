@@ -260,6 +260,7 @@ def collect_type_findings(sources: dict[str, Source]) -> list[Finding]:
     return (
         tool_findings(
             [sys.executable, "-m", "ty", "check", "--python", sys.executable, "--python-platform", "linux",
+             "--error", "dynamic-function-decorator-return", "--error", "unsupported-dynamic-base",
              "--output-format", "concise", "--", *paths],
             TY_DIAGNOSTIC, "ty", sources,
         )

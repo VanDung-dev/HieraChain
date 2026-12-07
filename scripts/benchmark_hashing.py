@@ -44,7 +44,7 @@ def benchmark_hashing() -> None:
     print(f"Created {len(events)} events.")
     
     print("Initializing Block (Builds Merkle Tree)...")
-    start_time = time.time()
+    start_time: float = time.time()
     block = Block(index=1, events=events)
     init_duration = time.time() - start_time
     print(f"Block Init Time: {init_duration:.4f}s")

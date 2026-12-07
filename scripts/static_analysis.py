@@ -6,15 +6,15 @@ code quality assessment, and compliance checking. Integrates with tools like
 Bandit, SonarQube, and custom analyzers.
 """
 
+import argparse
 import ast
-import re
 import json
 import logging
-import argparse
-from typing import Any, Callable
-from dataclasses import dataclass, asdict
+import re
+from dataclasses import asdict, dataclass
 from enum import Enum
 from pathlib import Path
+from typing import Callable, TypedDict
 
 
 class AnalysisType(Enum):
@@ -68,7 +68,7 @@ class SecurityAnalyzer:
     
     def __init__(self) -> None:
         """Initialize security analyzer with security rules"""
-        self.security_rules = [
+        self.security_rules: list[AnalysisRule] = [
             AnalysisRule(
                 rule_id="SEC_001",
                 name="Hardcoded Secrets",
@@ -150,7 +150,7 @@ class CodeQualityAnalyzer:
     
     def __init__(self) -> None:
         """Initialize code quality analyzer"""
-        self.quality_rules = [
+        self.quality_rules: list[AnalysisRule] = [
             AnalysisRule(
                 rule_id="QUAL_001",
                 name="Long Function",
@@ -305,7 +305,7 @@ class ComplianceChecker:
     """Compliance checker for Ledger guidelines"""
     def __init__(self) -> None:
         """Initialize compliance checker"""
-        self.compliance_rules = [
+        self.compliance_rules: list[AnalysisRule] = [
             AnalysisRule(
                 rule_id="COMP_001",
                 name="Block Structure Compliance",
@@ -431,7 +431,7 @@ class ComplianceChecker:
         file_path: str,
         line: str,
         line_num: int,
-        match,
+        match: re.Match[str],
     ) -> AnalysisFinding:
         return AnalysisFinding(
             rule_id=rule.rule_id,
@@ -540,26 +540,40 @@ def _init_findings_container() -> dict[str, list[AnalysisFinding]]:
     }
 
 
+class AnalyzerConfig(TypedDict, total=False):
+    enabled_analyzers: list[str]
+    file_extensions: list[str]
+    exclude_patterns: list[str]
+
+
+class AnalysisSummary(TypedDict):
+    total_findings: int
+    by_category: dict[str, int]
+    by_severity: dict[str, int]
+    critical_count: int
+    high_count: int
+
+
 class StaticAnalyzer:
     """Main static analyzer orchestrating all analysis types"""
-    def __init__(self, config: dict[str, Any] | None = None) -> None:
+    def __init__(self, config: AnalyzerConfig | None = None) -> None:
         """Initialize static analyzer with configuration"""
-        self.config = config or {}
-        self.logger = logging.getLogger(__name__)
+        self.config: AnalyzerConfig = config or {}
+        self.logger: logging.Logger = logging.getLogger(__name__)
         
         # Initialize analyzers
-        self.security_analyzer = SecurityAnalyzer()
-        self.quality_analyzer = CodeQualityAnalyzer()
-        self.compliance_checker = ComplianceChecker()
-        self.dependency_analyzer = DependencyAnalyzer()
+        self.security_analyzer: SecurityAnalyzer = SecurityAnalyzer()
+        self.quality_analyzer: CodeQualityAnalyzer = CodeQualityAnalyzer()
+        self.compliance_checker: ComplianceChecker = ComplianceChecker()
+        self.dependency_analyzer: DependencyAnalyzer = DependencyAnalyzer()
         
         # Analysis configuration
-        self.enabled_analyzers = self.config.get('enabled_analyzers', [
+        self.enabled_analyzers: list[str] = self.config.get('enabled_analyzers', [
             'security', 'quality', 'compliance', 'dependencies'
         ])
         
-        self.file_extensions = self.config.get('file_extensions', ['.py'])
-        self.exclude_patterns = self.config.get('exclude_patterns', [
+        self.file_extensions: list[str] = self.config.get('file_extensions', ['.py'])
+        self.exclude_patterns: list[str] = self.config.get('exclude_patterns', [
             '__pycache__', '.git', '.venv', 'venv', 'node_modules'
         ])
 
@@ -576,7 +590,7 @@ class StaticAnalyzer:
             file_path = str(py_file)
 
             if "security" in self.enabled_analyzers:
-                findings = self.security_analyzer.analyze_file(file_path)
+                findings: list[AnalysisFinding] = self.security_analyzer.analyze_file(file_path)
                 all_findings["security"].extend(findings)
 
             if "quality" in self.enabled_analyzers:
@@ -645,13 +659,12 @@ class StaticAnalyzer:
     
     @staticmethod
     def _generate_json_report(findings: dict[str, list[AnalysisFinding]]) -> str:
-        report_data: dict[str, list[dict[str, Any]]] = {}
+        report_data: dict[str, list[dict[str, object]]] = {}
         for category, finding_list in findings.items():
-            report_data[category] = [asdict(finding) for finding in finding_list]
-            for finding_dict in report_data[category]:
-                severity_value = finding_dict.get("severity")
-                if hasattr(severity_value, "value"):
-                    finding_dict["severity"] = severity_value.value
+            report_data[category] = [
+                {**asdict(finding), "severity": finding.severity.value}
+                for finding in finding_list
+            ]
         return json.dumps(report_data, indent=2, default=str)
 
     @staticmethod
@@ -687,9 +700,9 @@ class StaticAnalyzer:
         raise ValueError(f"Unsupported output format: {output_format}")
     
     @staticmethod
-    def get_summary(findings: dict[str, list[AnalysisFinding]]) -> dict[str, Any]:
+    def get_summary(findings: dict[str, list[AnalysisFinding]]) -> AnalysisSummary:
         """Get analysis summary statistics"""
-        summary = {
+        summary: AnalysisSummary = {
             'total_findings': 0,
             'by_category': {},
             'by_severity': {},

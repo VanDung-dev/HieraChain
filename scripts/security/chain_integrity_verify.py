@@ -12,16 +12,17 @@ Usage:
     python scripts/security/chain_integrity_verify.py [connection_string]
 """
 
+import argparse
+import logging
 import os
 import sys
-import logging
-import argparse
 from typing import List
 
 # Ensure hierachain package is in path
 sys.path.append(os.getcwd())
 
 from hierachain.storage.sql_backend import SqlStorageBackend
+
 from hierachain.core.block import Block
 from hierachain.security.verify.block_verifier import BlockVerifier
 
@@ -98,10 +99,12 @@ def verify_integrity(connection_string: str | None = None) -> None:
     else:
         logger.error("❌ CHAIN VERIFICATION FAILED")
         logger.error(f"Reason: {result.message}")
-        if result.details and "invalid_blocks" in result.details:
+        invalid_blocks = result.details.get("invalid_blocks") if result.details is not None else None
+        if isinstance(invalid_blocks, list):
             logger.error("\nInvalid Blocks Details:")
-            for error in result.details["invalid_blocks"]:
-                logger.error(f"  - Block {error['index']}: {error['errors']}")
+            for error in invalid_blocks:
+                if isinstance(error, dict):
+                    logger.error(f"  - Block {error['index']}: {error['errors']}")
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description="Verify HieraChain Integrity")
