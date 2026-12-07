@@ -3,13 +3,19 @@ Revocation checks over an in-memory set plus an optional durable store.
 """
 
 from collections.abc import MutableSet
-from typing import Any
+from typing import Protocol
+
+
+class RevocationStore(Protocol):
+    def is_revoked(self, api_key: str) -> bool: ...
+
+    def revoke(self, api_key: str) -> None: ...
 
 
 class RevocationPolicy:
-    def __init__(self, revoked_keys: MutableSet[str], store: Any | None = None) -> None:
+    def __init__(self, revoked_keys: MutableSet[str], store: RevocationStore | None = None) -> None:
         self.revoked_keys: MutableSet[str] = revoked_keys
-        self.store = store
+        self.store: RevocationStore | None = store
 
     def is_revoked(self, api_key: str) -> bool:
         return api_key in self.revoked_keys or (

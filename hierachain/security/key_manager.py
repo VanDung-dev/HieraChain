@@ -7,8 +7,8 @@ ensuring secure access control without cryptocurrency concepts.
 
 import os
 import warnings
-from collections.abc import MutableMapping
-from typing import Any
+from collections.abc import Mapping, MutableMapping
+from typing import TypedDict, cast
 
 from hierachain.adapters.database.auth_state import (
     RedisRevocationStore,
@@ -25,7 +25,7 @@ from hierachain.security.key_records import (
     key_prefix,
 )
 from hierachain.security.key_revocation import RevocationPolicy
-from hierachain.security.key_store import HashedKeyStorage, KeyStorage
+from hierachain.security.key_store import HashedKeyStorage, KeyStorage, RedisKeyBackend
 from hierachain.security.secure_logging import SecureLogger
 
 logger = SecureLogger("hierachain.security.key_manager")
@@ -39,8 +39,8 @@ class KeyManager:
 
     def __init__(
         self,
-        storage_backend: Any | None = None,
-        config: dict | None = None,
+        storage_backend: Mapping[str, object] | RedisKeyBackend | None = None,
+        config: Mapping[str, object] | None = None,
         revocation_store: SQLiteRevocationStore | RedisRevocationStore | None = None,
     ) -> None:
         """
@@ -64,7 +64,7 @@ class KeyManager:
                 category=UserWarning
             )
 
-        self.storage: Any
+        self.storage: Mapping[str, object] | RedisKeyBackend
         if storage_backend is None:
             self.storage = HashedKeyStorage()
         elif isinstance(storage_backend, HashedKeyStorage):
@@ -83,13 +83,13 @@ class KeyManager:
                 get_settings().API_KEY_REVOCATIONS_DB
             )
         self.revocation_store: SQLiteRevocationStore | RedisRevocationStore | None = revocation_store
-        self.key_cache = AdvancedCache(max_size=5000, eviction_policy="ttl")
-        self.permission_cache = AdvancedCache(max_size=10000, eviction_policy="lru")
+        self.key_cache: AdvancedCache[dict[str, object]] = AdvancedCache(max_size=5000, eviction_policy="ttl")
+        self.permission_cache: AdvancedCache[bool] = AdvancedCache(max_size=10000, eviction_policy="lru")
         self.cache_ttl: int = 300  # 5 minutes default TTL
 
-        self._revocation_policy = RevocationPolicy(self.revoked_keys, revocation_store)
-        self._storage_helper = KeyStorage(self)
-        self._cache_helper = KeyCacheManager(self)
+        self._revocation_policy: RevocationPolicy = RevocationPolicy(self.revoked_keys, revocation_store)
+        self._storage_helper: KeyStorage = KeyStorage(self)
+        self._cache_helper: KeyCacheManager = KeyCacheManager(self)
 
     def is_valid(self, api_key: str | None) -> bool:
         """
@@ -150,7 +150,7 @@ class KeyManager:
             return False
 
         permissions = key_data.get("permissions", [])
-        if not has_valid_permissions(key_data):
+        if not isinstance(permissions, list) or not has_valid_permissions(key_data):
             return False
 
         # Check for wildcard permission or specific resource permission
@@ -172,15 +172,18 @@ class KeyManager:
             str | None: User ID or None if not found
         """
         key_data = self._get_key_data(api_key)
-        return key_data.get('user_id') if key_data else None
+        user_id = key_data.get("user_id") if key_data else None
+        return user_id if isinstance(user_id, str) else None
 
     def get_permissions(self, api_key: str) -> list[str]:
         """Return the permissions assigned to an API key."""
         key_data = self._get_key_data(api_key)
         permissions = key_data.get('permissions', []) if key_data else []
-        return permissions.copy() if key_data and has_valid_permissions(key_data) else []
+        if not isinstance(permissions, list) or not key_data or not has_valid_permissions(key_data):
+            return []
+        return cast(list[str], permissions).copy()
 
-    def get_app_details(self, api_key: str) -> dict | None:
+    def get_app_details(self, api_key: str) -> dict[str, object] | None:
         """
         Get application details associated with API key.
 
@@ -191,7 +194,8 @@ class KeyManager:
             dict | None: App details or None if not found
         """
         key_data = self._get_key_data(api_key)
-        return key_data.get('app_details', {}) if key_data else None
+        details = key_data.get("app_details", {}) if key_data else None
+        return cast(dict[str, object], details) if isinstance(details, dict) else None
 
     def cache_key(self, api_key: str, ttl: int | None = None) -> None:
         """
@@ -209,7 +213,7 @@ class KeyManager:
         self,
         user_id: str,
         permissions: list[str],
-        app_details: dict | None = None,
+        app_details: Mapping[str, object] | None = None,
         expires_in: int | None = None
     ) -> str:
         """
@@ -261,7 +265,7 @@ class KeyManager:
             key_prefix=key_prefix(api_key),
         )
 
-    def _get_key_data(self, api_key: str) -> dict | None:
+    def _get_key_data(self, api_key: str) -> dict[str, object] | None:
         """
         Get key data from cache or storage.
 
@@ -285,8 +289,14 @@ class KeyManager:
         return key_data
 
 
+class _DefaultKeys(TypedDict):
+    demo_key: str
+    admin_key: str
+    key_manager: KeyManager
+
+
 # Example usage and initialization
-def initialize_default_keys():
+def initialize_default_keys() -> _DefaultKeys:
     """Initialize some default API keys for testing and development only."""
     import sys
 

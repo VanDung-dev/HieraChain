@@ -10,15 +10,51 @@ This module implements comprehensive block verification including:
 These checks ensure blockchain integrity and prevent tampering.
 """
 
+from __future__ import annotations
+
+from collections.abc import Sequence
 from dataclasses import dataclass
 from enum import Enum
-from typing import Any
+from typing import TYPE_CHECKING, Protocol
 
 from hierachain.security.secure_logging import get_security_logger
 from hierachain.security.security_utils import KeyPair
 from hierachain.serialization import dumps_canonical_json
 
+if TYPE_CHECKING:
+    from hierachain.core.block import Block
+
 logger = get_security_logger()
+
+
+class VerifiableBlock(Protocol):
+    @property
+    def index(self) -> int: ...
+
+    @property
+    def timestamp(self) -> float: ...
+
+    @property
+    def nonce(self) -> int: ...
+
+    @property
+    def hash(self) -> str: ...
+
+    @property
+    def previous_hash(self) -> str: ...
+
+    @property
+    def merkle_root(self) -> str: ...
+
+    @property
+    def creator_id(self) -> str | None: ...
+
+    @property
+    def signature(self) -> str | None: ...
+
+    def calculate_hash(self) -> str: ...
+
+    def calculate_merkle_root(self) -> str: ...
 
 
 class VerificationStatus(Enum):
@@ -33,7 +69,7 @@ class VerificationResult:
     """Result of a verification operation."""
     status: VerificationStatus
     message: str
-    details: dict[str, Any] | None = None
+    details: dict[str, object] | None = None
 
     @property
     def is_valid(self) -> bool:
@@ -131,7 +167,7 @@ class BlockVerifier:
         if not strict_mode:
             raise ValueError("Unsigned block verification is not supported")
         self.strict_mode: bool = True
-        self._stats = {
+        self._stats: dict[str, int] = {
             "blocks_verified": 0,
             "valid_blocks": 0,
             "invalid_blocks": 0,
@@ -143,8 +179,8 @@ class BlockVerifier:
 
     def verify_block(
         self,
-        block: Any,
-        previous_block: Any | None = None,
+        block: VerifiableBlock,
+        previous_block: VerifiableBlock | None = None,
         public_key: bytes | None = None,
     ) -> VerificationResult:
         """
@@ -192,7 +228,7 @@ class BlockVerifier:
 
     def _aggregate_verification_results(
         self,
-        block: Any,
+        block: VerifiableBlock,
         results: dict[str, VerificationResult]
     ) -> VerificationResult:
         """Helper to aggregate multiple verification results into one."""
@@ -217,7 +253,7 @@ class BlockVerifier:
         )
 
     @staticmethod
-    def verify_block_hash(block: Any) -> VerificationResult:
+    def verify_block_hash(block: VerifiableBlock) -> VerificationResult:
         """
         Verify that block hash matches computed hash.
 
@@ -254,7 +290,7 @@ class BlockVerifier:
             )
 
     @staticmethod
-    def verify_merkle_root(block: Any) -> VerificationResult:
+    def verify_merkle_root(block: VerifiableBlock) -> VerificationResult:
         """
         Verify that merkle root matches events in block.
 
@@ -291,7 +327,7 @@ class BlockVerifier:
             )
 
     @staticmethod
-    def verify_chain_link(block: Any, previous_block: Any) -> VerificationResult:
+    def verify_chain_link(block: VerifiableBlock, previous_block: VerifiableBlock) -> VerificationResult:
         """
         Verify that block's previous_hash matches previous block's hash.
 
@@ -338,7 +374,7 @@ class BlockVerifier:
             )
 
     def verify_block_signature(
-        self, block: Any, public_key: bytes | None = None
+        self, block: VerifiableBlock, public_key: bytes | None = None
     ) -> VerificationResult:
         """
         Verify block creator's signature.
@@ -405,7 +441,7 @@ class BlockVerifier:
         )
 
     @staticmethod
-    def _get_signable_content(block: Any) -> bytes:
+    def _get_signable_content(block: VerifiableBlock) -> bytes:
         """Get the content that was signed (block header without signature)."""
         header = {
             "index": block.index,
@@ -419,7 +455,7 @@ class BlockVerifier:
 
     def verify_chain(
         self,
-        blocks: list[Any],
+        blocks: Sequence[VerifiableBlock],
         trusted_public_keys: dict[str, bytes] | None = None,
     ) -> VerificationResult:
         """
@@ -504,8 +540,8 @@ def get_block_verifier(strict_mode: bool = True) -> BlockVerifier:
 
 
 def verify_block(
-    block: Any,
-    previous_block: Any | None = None,
+    block: VerifiableBlock,
+    previous_block: VerifiableBlock | None = None,
     public_key: bytes | None = None,
 ) -> bool:
     """Convenience function to verify a single block."""
@@ -513,7 +549,7 @@ def verify_block(
     return verifier.verify_block(block, previous_block, public_key).is_valid
 
 
-def sign_block(block: Any, creator_id: str, signing_keypair: KeyPair) -> None:
+def sign_block(block: Block, creator_id: str, signing_keypair: KeyPair) -> None:
     """Sign a locally created block after all header and event changes."""
     if not creator_id or not block.validate_structure():
         raise ValueError("Block signer or structure missing")

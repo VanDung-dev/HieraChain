@@ -7,8 +7,8 @@ by sanitizing user input before logging and using structured log formats.
 
 import logging
 import re
+from collections.abc import Mapping
 from datetime import datetime, timezone
-from typing import Any
 
 # Characters that can be used for log injection
 from hierachain.serialization import dumps_json
@@ -53,14 +53,14 @@ def _redact_sensitive_patterns(value: str) -> str:
 
 def _sanitize_string(value: str) -> str:
     """Sanitize a string for logging - replaces dangerous chars, redacts secrets, and truncates."""
-    result = value.translate(_LOG_SANITIZE_TABLE)
+    result: str = value.translate(_LOG_SANITIZE_TABLE)
     result = _redact_sensitive_patterns(result)
     if len(result) > MAX_LOG_STRING_LENGTH:
         result = result[:MAX_LOG_STRING_LENGTH] + "...[truncated]"
     return result
 
 
-def _sanitize_fields(fields: dict[str, Any]) -> dict[str, str]:
+def _sanitize_fields(fields: Mapping[str, object]) -> dict[str, str]:
     """Redact a sensitive field's entire value before traversing containers."""
     return {
         _sanitize_string(str(key)): (
@@ -72,7 +72,7 @@ def _sanitize_fields(fields: dict[str, Any]) -> dict[str, str]:
     }
 
 
-def sanitize_for_log(value: Any) -> str:
+def sanitize_for_log(value: object) -> str:
     """
     Sanitize a value before logging to prevent log injection.
     
@@ -104,7 +104,7 @@ class SecureLogger:
     """
     
     def __init__(self, name: str, level: int = logging.INFO) -> None:
-        self.logger = logging.getLogger(name)
+        self.logger: logging.Logger = logging.getLogger(name)
         self.logger.setLevel(level)
         self.name: str = name
     
@@ -112,10 +112,10 @@ class SecureLogger:
         self,
         level: str,
         message: str,
-        **kwargs: Any
+        **kwargs: object
     ) -> str:
         """Create a structured log entry in JSON format."""
-        log_entry: dict[str, Any] = {
+        log_entry: dict[str, str | dict[str, str]] = {
             "timestamp": datetime.now(timezone.utc).isoformat().replace("+00:00", "Z"),
             "level": level,
             "logger": self.name,
@@ -128,7 +128,7 @@ class SecureLogger:
         
         return dumps_json(log_entry)
     
-    def info(self, message: str, *args: Any, **kwargs: Any) -> None:
+    def info(self, message: str, *args: object, **kwargs: object) -> None:
         """Log info with sanitized data."""
         if args:
             try:
@@ -137,7 +137,7 @@ class SecureLogger:
                 pass
         self.logger.log(logging.INFO, self._format_structured("INFO", message, **kwargs))
     
-    def warning(self, message: str, *args: Any, **kwargs: Any) -> None:
+    def warning(self, message: str, *args: object, **kwargs: object) -> None:
         """Log warning with sanitized data."""
         if args:
             try:
@@ -146,7 +146,7 @@ class SecureLogger:
                 pass
         self.logger.log(logging.WARNING, self._format_structured("WARNING", message, **kwargs))
     
-    def error(self, message: str, *args: Any, **kwargs: Any) -> None:
+    def error(self, message: str, *args: object, **kwargs: object) -> None:
         """Log error with sanitized data."""
         if args:
             try:
@@ -155,7 +155,7 @@ class SecureLogger:
                 pass
         self.logger.log(logging.ERROR, self._format_structured("ERROR", message, **kwargs))
     
-    def debug(self, message: str, *args: Any, **kwargs: Any) -> None:
+    def debug(self, message: str, *args: object, **kwargs: object) -> None:
         """Log debug with sanitized data."""
         if args:
             try:
@@ -164,7 +164,7 @@ class SecureLogger:
                 pass
         self.logger.log(logging.DEBUG, self._format_structured("DEBUG", message, **kwargs))
     
-    def critical(self, message: str, *args: Any, **kwargs: Any) -> None:
+    def critical(self, message: str, *args: object, **kwargs: object) -> None:
         """Log critical with sanitized data."""
         if args:
             try:
@@ -178,7 +178,7 @@ class SecureLogger:
         event_type: str,
         message: str,
         severity: str = "medium",
-        **kwargs: Any
+        **kwargs: object
     ) -> None:
         """
         Log a security-related event with full context.
@@ -209,7 +209,7 @@ class SecureLogger:
         user_id: str | None = None,
         org_id: str | None = None,
         success: bool = True,
-        **kwargs: Any
+        **kwargs: object
     ) -> None:
         """
         Log an audit event for compliance and tracking.
@@ -254,8 +254,8 @@ def log_user_action(
     logger: logging.Logger,
     level: int,
     message: str,
-    user_input: Any = None,
-    **kwargs: Any
+    user_input: object = None,
+    **kwargs: object
 ) -> None:
     """
     Log a message with user input safely sanitized.

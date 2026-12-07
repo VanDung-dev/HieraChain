@@ -10,14 +10,22 @@ Supports two modes:
 """
 
 import hashlib
+from collections.abc import Mapping
 from dataclasses import dataclass
-from typing import Any
+from typing import TypedDict
 
 from hierachain.config.settings import settings
 from hierachain.security.secure_logging import get_security_logger
 from hierachain.serialization import dumps_canonical_json
 
 logger = get_security_logger()
+
+
+class ZKPublicInputFields(TypedDict):
+    old_state_root: str
+    new_state_root: str
+    block_index: int
+    sub_chain_name: str
 
 
 @dataclass
@@ -33,16 +41,21 @@ class ZKPublicInputs:
     sub_chain_name: str = ""
 
     @classmethod
-    def from_dict(cls, data: dict[str, Any]) -> "ZKPublicInputs":
+    def from_dict(cls, data: Mapping[str, object]) -> "ZKPublicInputs":
         """Create from dictionary."""
-        return cls(
-            old_state_root=data.get("old_state_root", ""),
-            new_state_root=data.get("new_state_root", ""),
-            block_index=data.get("block_index", 0),
-            sub_chain_name=data.get("sub_chain_name", "")
-        )
+        old_state_root = data.get("old_state_root", "")
+        new_state_root = data.get("new_state_root", "")
+        block_index = data.get("block_index", 0)
+        sub_chain_name = data.get("sub_chain_name", "")
+        if (
+            not isinstance(old_state_root, str) or not isinstance(new_state_root, str)
+            or not isinstance(block_index, int) or isinstance(block_index, bool)
+            or not isinstance(sub_chain_name, str)
+        ):
+            raise ValueError("Invalid public input types")
+        return cls(old_state_root, new_state_root, block_index, sub_chain_name)
     
-    def to_dict(self) -> dict[str, Any]:
+    def to_dict(self) -> ZKPublicInputFields:
         """Convert to dictionary."""
         return {
             "old_state_root": self.old_state_root,
@@ -89,7 +102,7 @@ def _verify_mock(proof: bytes, public_inputs: ZKPublicInputs) -> bool:
             return False
 
         # Extract hash from position 20 (12+4+4)
-        proof_hash = proof[20:52]
+        proof_hash: bytes = proof[20:52]
         return proof_hash == expected_hash
 
     # Legacy format: mock_proof (10 bytes) + hash (32)
@@ -134,9 +147,9 @@ def _validate_public_inputs(inputs: ZKPublicInputs) -> bool:
     return True
 
 
-def _normalize_inputs(public_inputs: dict[str, Any] | ZKPublicInputs) -> ZKPublicInputs:
+def _normalize_inputs(public_inputs: Mapping[str, object] | ZKPublicInputs) -> ZKPublicInputs:
     """Normalize public inputs to ZKPublicInputs object."""
-    if isinstance(public_inputs, dict):
+    if isinstance(public_inputs, Mapping):
         return ZKPublicInputs.from_dict(public_inputs)
     return public_inputs
 
@@ -162,9 +175,9 @@ class ZKVerifier:
             mode: Verification mode ("mock" or "production").
                   Defaults to settings.ZK_MODE if not specified.
         """
-        self.mode = mode or getattr(settings, 'ZK_MODE', 'mock')
+        self.mode: str = mode or getattr(settings, 'ZK_MODE', 'mock')
         self.verification_key: bytes | None = None
-        self.stats = {
+        self.stats: dict[str, int] = {
             "total_verifications": 0,
             "successful_verifications": 0,
             "failed_verifications": 0
@@ -186,7 +199,7 @@ class ZKVerifier:
         logger.info("ZKVerifier initialized in '%s' mode", self.mode)
     
     def verify(
-        self, proof: bytes, public_inputs: dict[str, Any] | ZKPublicInputs
+        self, proof: bytes, public_inputs: Mapping[str, object] | ZKPublicInputs
     ) -> bool:
         """
         Verify a ZK proof.
@@ -207,7 +220,10 @@ class ZKVerifier:
         self.stats["total_verifications"] += 1
         
         # 1. Normalize and validate inputs
-        inputs = _normalize_inputs(public_inputs)
+        try:
+            inputs = _normalize_inputs(public_inputs)
+        except ValueError:
+            return self._handle_verification_failure(ZKPublicInputs("", "", -1), "Invalid public inputs provided")
         if not _validate_public_inputs(inputs):
             return self._handle_verification_failure(
                 inputs, "Invalid public inputs provided"
@@ -376,7 +392,7 @@ def reset_zk_verifier() -> None:
     _default_verifier = None
 
 
-def verify_zk_proof(proof: bytes, public_inputs: dict[str, Any]) -> bool:
+def verify_zk_proof(proof: bytes, public_inputs: Mapping[str, object]) -> bool:
     """
     Convenience function to verify a ZK proof.
     

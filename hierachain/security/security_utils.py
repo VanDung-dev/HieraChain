@@ -8,9 +8,9 @@ focusing on Ed25519 for digital signatures as required for enterprise-grade secu
 import binascii
 import logging
 import os
+from collections.abc import Mapping, Sequence
 from concurrent.futures import ThreadPoolExecutor
 from functools import lru_cache
-from typing import Any
 
 from nacl.encoding import HexEncoder
 from nacl.exceptions import BadSignatureError
@@ -31,10 +31,10 @@ class KeyPair:
     """
     def __init__(self, private_key: SigningKey | None = None) -> None:
         if private_key:
-            self._signing_key = private_key
+            self._signing_key: SigningKey = private_key
         else:
             self._signing_key = SigningKey.generate()
-        self._verify_key = self._signing_key.verify_key
+        self._verify_key: VerifyKey = self._signing_key.verify_key
 
     @property
     def public_key(self) -> str:
@@ -140,10 +140,10 @@ def generate_key_pair_hex() -> tuple[str, str]:
     return kp.public_key, kp.private_key
 
 
-def _verify_single_item(item: dict[str, Any]) -> bool:
+def _verify_single_item(item: Mapping[str, object]) -> bool:
     """Verify a single signature item. Returns False on any error."""
     pk = item.get('public_key')
-    msg = item.get('message')
+    msg: object = item.get('message')
     sig = item.get('signature')
     
     if not isinstance(pk, str) or not isinstance(sig, str) or msg is None:
@@ -155,10 +155,10 @@ def _verify_single_item(item: dict[str, Any]) -> bool:
     if not isinstance(msg, (bytes, bytearray)):
         return False
     
-    return verify_signature_standalone(pk, msg, sig)
+    return verify_signature_standalone(pk, bytes(msg), sig)
 
 
-def verify_batch_signatures(items: list[dict[str, Any]]) -> list[bool]:
+def verify_batch_signatures(items: Sequence[Mapping[str, object]]) -> list[bool]:
     """
     Verify a batch of signatures, designed for multiprocessing/multithreading.
     

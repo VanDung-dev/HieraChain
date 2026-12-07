@@ -3,8 +3,8 @@ API key lookup over hashed in-memory or Redis-like backends.
 """
 
 import json
-from collections.abc import Iterator, MutableMapping
-from typing import TYPE_CHECKING, Any
+from collections.abc import Iterator, Mapping, MutableMapping
+from typing import TYPE_CHECKING, Protocol, cast
 
 from hierachain.adapters.database.auth_state import _key_digest
 from hierachain.security.secure_logging import SecureLogger
@@ -16,16 +16,22 @@ if TYPE_CHECKING:
 logger = SecureLogger("hierachain.security.key_store")
 
 
-class HashedKeyStorage(MutableMapping[str, Any]):
+class RedisKeyBackend(Protocol):
+    def get(self, key: str, /) -> object: ...
+
+    def set(self, key: str, value: str, /) -> object: ...
+
+
+class HashedKeyStorage(MutableMapping[str, object]):
     """Mapping view that only ever persists SHA-256 digests of API keys."""
 
-    def __init__(self, backend: MutableMapping[str, Any] | None = None) -> None:
-        self._backend: MutableMapping[str, Any] = backend if backend is not None else {}
+    def __init__(self, backend: MutableMapping[str, object] | None = None) -> None:
+        self._backend: MutableMapping[str, object] = backend if backend is not None else {}
 
-    def __getitem__(self, key: str) -> Any:
+    def __getitem__(self, key: str) -> object:
         return self._backend[_key_digest(key)]
 
-    def __setitem__(self, key: str, value: Any) -> None:
+    def __setitem__(self, key: str, value: object) -> None:
         self._backend[_key_digest(key)] = value
 
     def __delitem__(self, key: str) -> None:
@@ -40,7 +46,7 @@ class HashedKeyStorage(MutableMapping[str, Any]):
     def __contains__(self, key: object) -> bool:
         return isinstance(key, str) and _key_digest(key) in self._backend
 
-    def get(self, key: object, default: Any = None) -> Any:
+    def get(self, key: object, default: object = None) -> object:
         if not isinstance(key, str):
             return default
         return self._backend.get(_key_digest(key), default)
@@ -54,7 +60,7 @@ class KeyStorage:
     def __init__(self, key_manager: "KeyManager") -> None:
         self.km: 'KeyManager' = key_manager
 
-    def get(self, api_key: str) -> dict | None:
+    def get(self, api_key: str) -> object:
         """
         Get key data from storage.
 
@@ -62,7 +68,7 @@ class KeyStorage:
             api_key: The API key to retrieve
 
         Returns:
-            dict | None: The key data, or None if not found
+            The stored value, or None if no key data was found
         """
         # Check if Redis-like storage (has set/get methods)
         if not (hasattr(self.km.storage, 'set') and hasattr(self.km.storage, 'get')):
@@ -83,7 +89,7 @@ class KeyStorage:
             logger.error("Error retrieving key from storage", error=str(e))
             return None
 
-    def set(self, api_key: str, data: dict) -> None:
+    def set(self, api_key: str, data: Mapping[str, object]) -> None:
         """
         Store key data in storage.
 
@@ -91,15 +97,16 @@ class KeyStorage:
             api_key: The API key
             data: Key data to store
         """
-        if hasattr(self.km.storage, 'set') and hasattr(self.km.storage, 'get'):
+        storage = self.km.storage
+        if hasattr(storage, "set") and hasattr(storage, "get"):
             # Redis-like storage
             try:
-                self.km.storage.set(f"api_key:{_key_digest(api_key)}", dumps_json(data))
+                cast(RedisKeyBackend, storage).set(f"api_key:{_key_digest(api_key)}", dumps_json(data))
             # Keep the in-memory fallback for backend-specific storage errors.
             except Exception as e:  # noqa: BLE001
                 logger.error("Error storing key to storage", error=str(e))
                 # Fallback to memory
-                self.km.storage[api_key] = data
+                cast(MutableMapping[str, object], storage)[api_key] = data
         else:
             # Dict-like storage (in-memory fallback)
-            self.km.storage[api_key] = data
+            cast(MutableMapping[str, object], storage)[api_key] = data

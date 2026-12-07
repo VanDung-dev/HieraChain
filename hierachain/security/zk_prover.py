@@ -13,11 +13,32 @@ import logging
 import os
 import secrets
 import time
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
-from typing import Any
+from typing import TYPE_CHECKING, NotRequired, TypedDict
 
 from hierachain.config.settings import settings
 from hierachain.serialization import dumps_canonical_json
+
+if TYPE_CHECKING:
+    from hierachain.security.verify.zk_verifier import ZKPublicInputFields
+
+
+class ZKProofSnapshot(TypedDict):
+    proof: str | None
+    public_inputs: ZKPublicInputFields
+    generation_time_ms: float
+    mode: str
+    success: bool
+    error: str | None
+
+
+class ZKProverStats(TypedDict):
+    total_proofs_generated: int
+    successful_generations: int
+    failed_generations: int
+    total_generation_time_ms: float
+    avg_generation_time_ms: NotRequired[float]
 
 
 class ZKProvingError(Exception):
@@ -27,13 +48,13 @@ class ZKProvingError(Exception):
 @dataclass
 class ZKProofResult:
     proof: bytes
-    public_inputs: dict[str, Any]
+    public_inputs: ZKPublicInputFields
     generation_time_ms: float
     mode: str
     success: bool
     error: str | None = None
 
-    def to_dict(self) -> dict[str, Any]:
+    def to_dict(self) -> ZKProofSnapshot:
         return {
             "proof": self.proof.hex() if self.proof else None,
             "public_inputs": self.public_inputs,
@@ -79,7 +100,7 @@ def _generate_mock_proof(
 
 
 
-def _verify_mock_proof(proof: bytes, public_inputs: dict[str, Any]) -> bool:
+def _verify_mock_proof(proof: bytes, public_inputs: Mapping[str, object]) -> bool:
     from hierachain.security.verify.zk_verifier import ZKVerifier
 
     verifier = ZKVerifier(mode="mock")
@@ -89,7 +110,7 @@ def _verify_mock_proof(proof: bytes, public_inputs: dict[str, Any]) -> bool:
 class ZKProver:
     def __init__(self, mode: str | None = None) -> None:
         import warnings
-        self.mode = mode or getattr(settings, 'ZK_MODE', 'mock')
+        self.mode: str = mode or getattr(settings, 'ZK_MODE', 'mock')
         if self.mode == "mock" and getattr(settings, "env", "") == "production":
             raise ZKProvingError("ZK mock mode is not permitted in production")
         if self.mode == "mock":
@@ -99,7 +120,7 @@ class ZKProver:
             )
         self.proving_key: bytes | None = None
         self.circuit_path: str | None = None
-        self.stats = {
+        self.stats: ZKProverStats = {
             "total_proofs_generated": 0,
             "successful_generations": 0,
             "failed_generations": 0,
@@ -115,12 +136,12 @@ class ZKProver:
         old_state_root: str,
         new_state_root: str,
         block_index: int,
-        events: list[dict[str, Any]] | None = None,
+        events: Sequence[Mapping[str, object]] | None = None,
         sub_chain_name: str = "",
     ) -> ZKProofResult:
         self.stats["total_proofs_generated"] += 1
         start_time = time.time()
-        public_inputs = {
+        public_inputs: ZKPublicInputFields = {
             "old_state_root": old_state_root,
             "new_state_root": new_state_root,
             "block_index": block_index,
@@ -128,12 +149,12 @@ class ZKProver:
         }
         try:
             if self.mode == "mock":
-                proof = _generate_mock_proof(old_state_root, new_state_root, block_index, sub_chain_name)
+                proof: bytes = _generate_mock_proof(old_state_root, new_state_root, block_index, sub_chain_name)
             elif self.mode == "production":
                 proof = self._generate_production_proof(old_state_root, new_state_root, block_index, events or [])
             else:
                 raise ZKProvingError(f"Unknown proving mode: {self.mode}")
-            generation_time = (time.time() - start_time) * 1000
+            generation_time: float = (time.time() - start_time) * 1000
             self.stats["successful_generations"] += 1
             self.stats["total_generation_time_ms"] += generation_time
             logger.debug("Generated ZK proof for block %d in %.2fms", block_index, generation_time)
@@ -162,7 +183,7 @@ class ZKProver:
         old_state_root: str,
         new_state_root: str,
         block_index: int,
-        events: list[dict[str, Any]] | None = None,
+        events: Sequence[Mapping[str, object]] | None = None,
     ) -> bytes:
         result = self.generate_proof(old_state_root, new_state_root, block_index, events)
         if not result.success:
@@ -176,7 +197,7 @@ class ZKProver:
         old_state_root: str,
         new_state_root: str,
         block_index: int,
-        events: list[dict[str, Any]] | None = None,
+        events: Sequence[Mapping[str, object]] | None = None,
         sub_chain_name: str = "",
     ) -> ZKProofResult:
         if self.mode == "mock":
@@ -189,7 +210,7 @@ class ZKProver:
             sub_chain_name,
         )
 
-    async def verify_proof_async(self, proof: bytes, public_inputs: dict[str, Any]) -> bool:
+    async def verify_proof_async(self, proof: bytes, public_inputs: Mapping[str, object]) -> bool:
         if self.mode == "mock":
             await asyncio.sleep(secrets.randbelow(150) / 1000 + 0.05)
             return _verify_mock_proof(proof, public_inputs)
@@ -200,7 +221,7 @@ class ZKProver:
         old_state_root: str,
         new_state_root: str,
         block_index: int,
-        events: list[dict[str, Any]],
+        events: Sequence[Mapping[str, object]],
     ) -> bytes:
         raise NotImplementedError(
             "Production ZK proving not yet implemented. "
@@ -229,7 +250,7 @@ class ZKProver:
         self.circuit_path = circuit_path
         logger.info("Circuit path set to %s", circuit_path)
 
-    def get_stats(self) -> dict[str, Any]:
+    def get_stats(self) -> ZKProverStats:
         stats = self.stats.copy()
         successful = stats["successful_generations"]
         stats["avg_generation_time_ms"] = (
@@ -272,7 +293,7 @@ def generate_zk_proof(
     old_state_root: str,
     new_state_root: str,
     block_index: int,
-    events: list[dict[str, Any]] | None = None,
+    events: Sequence[Mapping[str, object]] | None = None,
 ) -> bytes:
     prover = get_zk_prover()
     return prover.generate_proof_bytes(old_state_root, new_state_root, block_index, events)

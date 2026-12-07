@@ -5,17 +5,26 @@ Key record shape and expiry rules for the HieraChain API key manager.
 import hashlib
 import secrets
 import time
-from typing import Any
+from collections.abc import Mapping
+from typing import TypedDict
 
 
-def has_valid_permissions(key_data: dict[str, Any]) -> bool:
+class KeyRecord(TypedDict):
+    user_id: str
+    permissions: list[str]
+    app_details: Mapping[str, object]
+    created_at: float
+    expires_at: float | None
+
+
+def has_valid_permissions(key_data: Mapping[str, object]) -> bool:
     permissions = key_data.get("permissions", [])
     return isinstance(permissions, list) and all(
         isinstance(permission, str) for permission in permissions
     )
 
 
-def key_is_expired(key_data: dict[str, Any], now: float | None = None) -> bool:
+def key_is_expired(key_data: Mapping[str, object], now: float | None = None) -> bool:
     expires_at = key_data.get("expires_at")
     if expires_at is None:
         return False
@@ -33,10 +42,10 @@ def generate_api_key(user_id: str) -> str:
 def build_key_record(
     user_id: str,
     permissions: list[str],
-    app_details: dict | None = None,
+    app_details: Mapping[str, object] | None = None,
     expires_in: int | None = None,
     now: float | None = None,
-) -> dict[str, Any]:
+) -> KeyRecord:
     created_at = time.time() if now is None else now
     return {
         "user_id": user_id,

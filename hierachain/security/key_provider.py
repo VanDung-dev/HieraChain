@@ -16,7 +16,7 @@ from cryptography.hazmat.primitives import hashes
 from cryptography.hazmat.primitives.kdf.pbkdf2 import PBKDF2HMAC
 
 from hierachain.security.security_utils import CryptoError, KeyPair
-from hierachain.serialization import dumps_json, loads_json
+from hierachain.serialization import dumps_json, loads_json, require_json_object, require_json_string
 
 
 class KeyProvider(ABC):
@@ -80,17 +80,17 @@ class LocalKeyProvider(KeyProvider):
             
         try:
             with open(path, "r", encoding="utf-8") as f:
-                data = loads_json(f.read())
+                data = require_json_object(loads_json(f.read()))
                 
             private_key_hex = data.get("private_key")
             if not private_key_hex:
                 raise CryptoError("Missing 'private_key' in identity file")
                 
-            keypair = KeyPair.from_private_key(private_key_hex)
+            keypair = KeyPair.from_private_key(require_json_string(private_key_hex))
             return cls(keypair)
         except json.JSONDecodeError:
             raise CryptoError(f"Invalid JSON format in {path}")
-        except (AttributeError, CryptoError, OSError, ValueError) as e:
+        except (CryptoError, OSError, TypeError, ValueError) as e:
             raise CryptoError(f"Failed to load identity from {path}: {e!s}")
 
 
@@ -131,32 +131,32 @@ class FileVaultProvider(KeyProvider):
         )
         return base64.urlsafe_b64encode(kdf.derive(self._password.encode()))
 
-    def _load_public_key(self) -> None:
+    def _load_public_key(self) -> str:
         """Load public key from vault to verify password and cache it."""
         if not os.path.exists(self.vault_path):
             raise CryptoError(f"Vault not found: {self.vault_path}")
             
         with open(self.vault_path, "rb") as f:
-            data = loads_json(f.read())
+            data = require_json_object(loads_json(f.read()))
             
-        encrypted_blob = base64.b64decode(data['blob'])
-        salt = base64.b64decode(data['salt'])
+        encrypted_blob = base64.b64decode(require_json_string(data["blob"]))
+        salt = base64.b64decode(require_json_string(data["salt"]))
         
         key = self._derive_key(salt)
         f = Fernet(key)
         
         try:
             decrypted = f.decrypt(encrypted_blob)
-            key_data = loads_json(decrypted)
-            self._public_key = key_data['public_key']
+            key_data = require_json_object(loads_json(decrypted))
+            public_key = require_json_string(key_data["public_key"])
+            self._public_key = public_key
+            return public_key
         except (InvalidToken, KeyError, TypeError, ValueError):
             raise CryptoError("Invalid vault password or corrupted vault")
 
     @property
     def public_key_hex(self) -> str:
-        if not self._public_key:
-            self._load_public_key()
-        return self._public_key  # type: ignore
+        return self._public_key or self._load_public_key()
 
     def sign(self, data: bytes) -> str:
         """
@@ -182,17 +182,17 @@ class FileVaultProvider(KeyProvider):
         """
         # 1. Load and Decrypt
         with open(self.vault_path, "rb") as f:
-            vault_data = loads_json(f.read())
+            vault_data = require_json_object(loads_json(f.read()))
             
-        salt = base64.b64decode(vault_data['salt'])
+        salt = base64.b64decode(require_json_string(vault_data["salt"]))
         key = self._derive_key(salt)
         f = Fernet(key)
         
-        decrypted = f.decrypt(base64.b64decode(vault_data['blob']))
-        key_data = loads_json(decrypted)
+        decrypted = f.decrypt(base64.b64decode(require_json_string(vault_data["blob"])))
+        key_data = require_json_object(loads_json(decrypted))
         
         # 2. Re-construct KeyPair ephemeral
-        kp = KeyPair.from_private_key(key_data['private_key'])
+        kp = KeyPair.from_private_key(require_json_string(key_data["private_key"]))
         
         # 3. Sign
         signature = kp.sign(data)

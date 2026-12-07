@@ -4,31 +4,31 @@ Module for loading and managing node identity and peer public keys.
 
 import logging
 import os
-from typing import Any
+from collections.abc import Mapping
 
 from cryptography.hazmat.primitives import serialization
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PublicKey
 
 from hierachain.config.settings import settings
 from hierachain.security.security_utils import CryptoError, KeyPair
-from hierachain.serialization import loads_json
+from hierachain.serialization import loads_json, require_json_object, require_json_string
 
 logger = logging.getLogger(__name__)
 
 class NodeIdentity:
     """Loaded identity of a node."""
-    def __init__(self, data: dict[str, Any]) -> None:
-        self.node_id = data["node_id"]
-        self.msp_id = data["msp_id"]
-        self.signing_keypair = KeyPair.from_private_key(data["signing_key"])
-        self.signing_public_key = data["signing_public_key"]
+    def __init__(self, data: Mapping[str, object]) -> None:
+        self.node_id: str = require_json_string(data["node_id"])
+        self.msp_id: str = require_json_string(data["msp_id"])
+        self.signing_keypair: KeyPair = KeyPair.from_private_key(require_json_string(data["signing_key"]))
+        self.signing_public_key: str = require_json_string(data["signing_public_key"])
         if self.signing_keypair.public_key != self.signing_public_key:
             raise ValueError("Node signing public key does not match its private key")
         block_key_id = data.get("block_signing_key_id")
         block_key = data.get("block_signing_key")
         if block_key_id is None and block_key is None:
-            self.block_signing_key_id = self.node_id
-            self.block_signing_keypair = self.signing_keypair
+            self.block_signing_key_id: str = self.node_id
+            self.block_signing_keypair: KeyPair = self.signing_keypair
         elif (
             isinstance(block_key_id, str) and block_key_id.strip() == block_key_id and block_key_id
             and isinstance(block_key, str) and block_key
@@ -37,8 +37,8 @@ class NodeIdentity:
             self.block_signing_keypair = KeyPair.from_private_key(block_key)
         else:
             raise ValueError("Configure both block_signing_key_id and block_signing_key")
-        self.transport_secret_key = data["transport_secret_key"].encode('utf-8')
-        self.transport_public_key = data["transport_public_key"].encode('utf-8')
+        self.transport_secret_key: bytes = require_json_string(data["transport_secret_key"]).encode("utf-8")
+        self.transport_public_key: bytes = require_json_string(data["transport_public_key"]).encode("utf-8")
 
 def load_node_identity() -> NodeIdentity | None:
     """Load node identity from the configured path."""
@@ -50,7 +50,7 @@ def load_node_identity() -> NodeIdentity | None:
     try:
         with open(path, "rb") as f:
             data = loads_json(f.read())
-        return NodeIdentity(data)
+        return NodeIdentity(require_json_object(data))
     except (AttributeError, CryptoError, KeyError, OSError, TypeError, ValueError) as e:
         logger.error("Failed to load node identity from %s: %s", path, e)
         return None
@@ -61,8 +61,11 @@ def load_all_peer_public_keys(peers_file: str) -> dict[str, str]:
         return {}
     try:
         with open(peers_file, "rb") as f:
-            data = loads_json(f.read())
-        return {node_id: identity["signing_public_key"] for node_id, identity in data.items()}
+            data = require_json_object(loads_json(f.read()))
+        return {
+            node_id: require_json_string(require_json_object(identity)["signing_public_key"])
+            for node_id, identity in data.items()
+        }
     except (AttributeError, KeyError, OSError, TypeError, ValueError) as e:
         logger.error("Failed to load peer public keys from %s: %s", peers_file, e)
         return {}

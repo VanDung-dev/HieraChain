@@ -11,14 +11,16 @@ Supports in-memory and persistent storage (SQLite, Redis, or file-based).
 import os
 import threading
 import time
+from _thread import LockType
 from pathlib import Path
 
 from hierachain.adapters.database.auth_state import (
     RedisLockoutStore,
     SQLiteLockoutStore,
 )
+from hierachain.config.settings import BruteForceConfig
 from hierachain.security.secure_logging import get_security_logger
-from hierachain.serialization import dumps_json, loads_json
+from hierachain.serialization import dumps_json, loads_json, require_json_object
 
 logger = get_security_logger()
 
@@ -105,13 +107,15 @@ class _LockoutStorage:
         
         try:
             with open(lockout_file, 'rb') as f:
-                data = loads_json(f.read())
+                data = require_json_object(loads_json(f.read()))
                 now = time.time()
                 # Only load non-expired lockouts
-                lockouts = {
-                    ip: expiry for ip, expiry in data.items()
-                    if expiry > now
-                }
+                lockouts: dict[str, float] = {}
+                for ip, expiry in data.items():
+                    if not isinstance(expiry, (int, float)):
+                        raise TypeError("Stored lockout expiry must be numeric")
+                    if expiry > now:
+                        lockouts[ip] = expiry
                 logger.info("Loaded %d persisted lockouts", len(lockouts))
                 return lockouts
         except Exception as e:
@@ -147,8 +151,8 @@ class _FailureTracker:
         self._tracking_window: int = tracking_window
         self._cleanup_interval: int = cleanup_interval
         self._failures: dict[str, list[float]] = {}
-        self._last_cleanup = time.time()
-        self._lock = threading.Lock()
+        self._last_cleanup: float = time.time()
+        self._lock: LockType = threading.Lock()
     
     def add_failure(self, ip: str, now: float) -> int:
         """Add failure timestamp and return count within window."""
@@ -216,7 +220,7 @@ class BruteForceProtector:
     - Persistent storage (survives service restarts)
     """
 
-    def __init__(self, config: dict | None = None) -> None:
+    def __init__(self, config: BruteForceConfig | None = None) -> None:
         """
         Initialize BruteForceProtector with configuration.
 
@@ -233,24 +237,24 @@ class BruteForceProtector:
         The memory and file backends keep failure counts in this process. Use
         SQLite or Redis when multiple worker processes must share attempt counts.
         """
-        cfg = config or {}
-        self.max_failures = cfg.get("max_failures", 5)
-        self.lockout_duration = cfg.get("lockout_duration", 900)
-        self.tracking_window = cfg.get("tracking_window", 300)
+        cfg: BruteForceConfig = config or {}
+        self.max_failures: int = cfg.get("max_failures", 5)
+        self.lockout_duration: int = cfg.get("lockout_duration", 900)
+        self.tracking_window: int = cfg.get("tracking_window", 300)
 
         # Initialize storage and failure tracking
         storage_backend = cfg.get("storage_backend", "file")
         storage_path = cfg.get("storage_path", "data/brute_force")
         redis_url = cfg.get("redis_url", None)
         
-        self._storage = _LockoutStorage(storage_backend, storage_path, redis_url)
-        self._tracker = _FailureTracker(self.tracking_window, 60)
+        self._storage: _LockoutStorage = _LockoutStorage(storage_backend, storage_path, redis_url)
+        self._tracker: _FailureTracker = _FailureTracker(self.tracking_window, 60)
         
         # Lock for lockout operations
-        self._lockout_lock = threading.Lock()
+        self._lockout_lock: LockType = threading.Lock()
         
         # Load persisted data
-        self._lockouts = self._storage.load_lockouts()
+        self._lockouts: dict[str, float] = self._storage.load_lockouts()
 
     def record_failure(self, ip: str, key_prefix: str = "unknown") -> bool:
         """
@@ -335,7 +339,7 @@ class BruteForceProtector:
         now = time.time()
 
         if self._storage.is_shared:
-            expiry = self._storage.get_lockout(ip)
+            expiry: float | None = self._storage.get_lockout(ip)
             return expiry is not None and now < expiry
         
         with self._lockout_lock:
@@ -365,7 +369,7 @@ class BruteForceProtector:
         now = time.time()
 
         if self._storage.is_shared:
-            expiry = self._storage.get_lockout(ip)
+            expiry: float | None = self._storage.get_lockout(ip)
             return max(0.0, expiry - now) if expiry is not None else 0.0
         
         with self._lockout_lock:

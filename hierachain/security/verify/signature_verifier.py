@@ -6,7 +6,7 @@ supporting Ed25519 (via PyNaCl) and ECDSA (via cryptography).
 """
 
 import unicodedata
-from typing import Any
+from collections.abc import Mapping, Sequence
 
 from hierachain.security.sanitization import sanitize_dict, sanitize_string
 from hierachain.security.secure_logging import get_security_logger
@@ -16,13 +16,15 @@ from hierachain.serialization import dumps_canonical_json
 logger = get_security_logger()
 
 
-def normalize_ledger_event_fields(fields: dict[str, Any]) -> dict[str, Any]:
+def normalize_ledger_event_fields(fields: Mapping[str, object]) -> dict[str, object]:
     normalized = dict(fields)
     for name in ("entity_id", "event_type"):
-        if isinstance(normalized.get(name), str):
-            normalized[name] = sanitize_string(normalized[name])
-    if isinstance(normalized.get("details"), dict):
-        normalized["details"] = sanitize_dict(normalized["details"])
+        value = normalized.get(name)
+        if isinstance(value, str):
+            normalized[name] = sanitize_string(value)
+    details = normalized.get("details")
+    if isinstance(details, dict):
+        normalized["details"] = sanitize_dict(details)
     return normalized
 
 
@@ -35,7 +37,7 @@ class SignatureVerifier:
     def __init__(self) -> None:
         pass
 
-    def verify_event_signature(self, event: dict[str, Any], public_key: str) -> bool:
+    def verify_event_signature(self, event: Mapping[str, object], public_key: str) -> bool:
         """
         Verify the signature of an event.
         
@@ -53,18 +55,17 @@ class SignatureVerifier:
         Returns:
             True if valid, False otherwise.
         """
-        if 'signature' not in event or not event['signature']:
+        signature = event.get("signature")
+        if not isinstance(signature, str) or not signature:
             logger.debug("Event has no signature")
             return False
 
-        signature = event['signature']
-        
         # Reconstruct the message that was signed
         message_bytes = self._get_signable_event_content(event)
         
         return self._verify_any(public_key, message_bytes, signature)
 
-    def verify_embedded_signature(self, event: dict[str, Any]) -> bool:
+    def verify_embedded_signature(self, event: Mapping[str, object]) -> bool:
         """
         Verify the signature of an event where the public key is embedded.
         
@@ -74,32 +75,31 @@ class SignatureVerifier:
         Returns:
             True if valid, False otherwise.
         """
-        if 'signature' not in event or not event['signature']:
+        signature = event.get("signature")
+        if not isinstance(signature, str) or not signature:
             logger.debug("Event has no signature")
             return False
 
-        signature = event['signature']
-        
-        public_key = event.get('details', {}).get('sender_public_key')
-        if not public_key:
+        details = event.get("details")
+        public_key: object = details.get("sender_public_key") if isinstance(details, Mapping) else None
+        if not isinstance(public_key, str) or not public_key:
             logger.warning("Cannot verify event: Public key not found in details")
             return False
 
         message_bytes = self._get_signable_event_content(event)
         return self._verify_any(public_key, message_bytes, signature)
 
-    def verify_event_with_key(self, event: dict[str, Any], public_key: str) -> bool:
+    def verify_event_with_key(self, event: Mapping[str, object], public_key: str) -> bool:
         """
         Verify event with an explicitly provided public key.
         """
-        if 'signature' not in event or not event['signature']:
+        signature = event.get("signature")
+        if not isinstance(signature, str) or not signature:
             return False
-        
-        signature = event['signature']
         message_bytes = self._get_signable_event_content(event)
         return self._verify_any(public_key, message_bytes, signature)
 
-    def batch_verify(self, items: list[dict[str, Any]]) -> list[bool]:
+    def batch_verify(self, items: Sequence[Mapping[str, object]]) -> list[bool]:
         """
         Batch verify multiple items (events or transactions).
         Each item must have 'item' (the dict) and 'public_key'.
@@ -115,7 +115,7 @@ class SignatureVerifier:
         batch_input = [self._build_batch_entry(entry) for entry in items]
         return verify_batch_signatures(batch_input)
 
-    def _build_batch_entry(self, entry: dict[str, Any]) -> dict[str, Any]:
+    def _build_batch_entry(self, entry: Mapping[str, object]) -> dict[str, str | bytes]:
         """
         Build a single batch entry for verification, preserving index mapping.
 
@@ -128,7 +128,10 @@ class SignatureVerifier:
         item_data = entry.get('item')
         pk = entry.get('public_key')
 
-        if not isinstance(item_data, dict) or not isinstance(pk, str) or 'signature' not in item_data:
+        if not isinstance(item_data, dict) or not isinstance(pk, str):
+            return {}
+        signature: object = item_data.get("signature")
+        if not isinstance(signature, str):
             return {}
 
         msg = self._get_signable_event_content(item_data)
@@ -136,7 +139,7 @@ class SignatureVerifier:
         return {
             'public_key': pk,
             'message': msg,
-            'signature': item_data['signature']
+            'signature': signature
         }
 
     def _verify_any(self, public_key: str, message: bytes, signature: str) -> bool:
@@ -211,7 +214,7 @@ class SignatureVerifier:
 
 
     @staticmethod
-    def _canonicalize_value(v: Any) -> Any:
+    def _canonicalize_value(v: object) -> object:
         """Recursively canonicalize values for consistent hashing."""
         if isinstance(v, dict):
             return {k: SignatureVerifier._canonicalize_value(v[k]) for k in sorted(v.keys())}
@@ -227,7 +230,7 @@ class SignatureVerifier:
             return v
 
     @staticmethod
-    def get_canonical_bytes(data: dict[str, Any]) -> bytes:
+    def get_canonical_bytes(data: Mapping[str, object]) -> bytes:
         """
         Get cryptographically canonical bytes for signing/hashing.
         Fixes JSON canonicalization vulnerabilities.
@@ -236,12 +239,12 @@ class SignatureVerifier:
         return dumps_canonical_json(canonical)
 
     @staticmethod
-    def _get_signable_event_content(event: dict[str, Any]) -> bytes:
+    def _get_signable_event_content(event: Mapping[str, object]) -> bytes:
         """
         Get canonical bytes for event signing.
         Excludes 'signature'.
         """
-        event_copy = event.copy()
+        event_copy = dict(event)
         if 'signature' in event_copy:
             del event_copy['signature']
 

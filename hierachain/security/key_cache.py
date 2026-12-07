@@ -3,7 +3,7 @@ Cache policy for API key records and resolved permission decisions.
 """
 
 import time
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, cast
 
 from hierachain.adapters.database.auth_state import _key_digest
 
@@ -19,7 +19,7 @@ class KeyCacheManager:
     def __init__(self, key_manager: "KeyManager") -> None:
         self.km: 'KeyManager' = key_manager
 
-    def get_key(self, api_key: str) -> dict | None:
+    def get_key(self, api_key: str) -> dict[str, object] | None:
         """
         Get key data from cache if valid.
 
@@ -36,11 +36,11 @@ class KeyCacheManager:
         if isinstance(cached, dict) and 'data' in cached:
             if self._is_expired(cached):
                 return None
-            return cached.get('data')
+            return cast(dict[str, object] | None, cached.get('data'))
         return cached
 
     @staticmethod
-    def _is_expired(cached: dict) -> bool:
+    def _is_expired(cached: dict[str, object]) -> bool:
         """Check if cached entry is expired."""
         cached_at = cached.get('cached_at')
         ttl = cached.get('ttl')
@@ -48,7 +48,7 @@ class KeyCacheManager:
             return time.time() - cached_at >= ttl
         return False
 
-    def set_key(self, api_key: str, key_data: dict, ttl: int | None = None) -> None:
+    def set_key(self, api_key: str, key_data: dict[str, object], ttl: int | None = None) -> None:
         """
         Cache API key data.
 

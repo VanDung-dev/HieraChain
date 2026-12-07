@@ -13,9 +13,12 @@ import html
 import logging
 import re
 import time
-from typing import Any
+from collections.abc import Mapping, Sequence
+from typing import TypeVar, overload
 
 logger = logging.getLogger(__name__)
+_Key = TypeVar("_Key")
+_Value = TypeVar("_Value")
 
 
 # Dangerous patterns that should be neutralized
@@ -93,7 +96,7 @@ def sanitize_string(value: str, context: str = "general") -> str:
     return sanitizer(value) if sanitizer else value
 
 
-def _sanitize_value(value: Any, context: str) -> Any:
+def _sanitize_value(value: object, context: str) -> object:
     """Sanitize a single value based on its type using pattern matching."""
     match value:
         case str():
@@ -106,7 +109,7 @@ def _sanitize_value(value: Any, context: str) -> Any:
             return value
 
 
-def sanitize_dict(data: dict[str, Any], context: str = "general") -> dict[str, Any]:
+def sanitize_dict(data: Mapping[_Key, object], context: str = "general") -> dict[_Key | str, object]:
     """
     Recursively sanitize all string values in a dictionary.
     
@@ -124,7 +127,7 @@ def sanitize_dict(data: dict[str, Any], context: str = "general") -> dict[str, A
     }
 
 
-def sanitize_list(data: list[Any], context: str = "general") -> list[Any]:
+def sanitize_list(data: Sequence[object], context: str = "general") -> list[object]:
     """
     Recursively sanitize all string values in a list.
     
@@ -138,7 +141,23 @@ def sanitize_list(data: list[Any], context: str = "general") -> list[Any]:
     return [_sanitize_value(item, context) for item in data]
 
 
-def sanitize_for_output(data: Any, context: str = "general") -> Any:
+@overload
+def sanitize_for_output(data: str, context: str = "general") -> str: ...
+
+
+@overload
+def sanitize_for_output(data: dict[_Key, _Value], context: str = "general") -> dict[_Key | str, object]: ...
+
+
+@overload
+def sanitize_for_output(data: list[_Value], context: str = "general") -> list[object]: ...
+
+
+@overload
+def sanitize_for_output(data: object, context: str = "general") -> object: ...
+
+
+def sanitize_for_output(data: object, context: str = "general") -> object:
     """
     Sanitize data before returning in API response.
     
@@ -171,7 +190,7 @@ def sanitize_error_message(error: Exception) -> str:
     Returns:
         Safe error message
     """
-    error_str = str(error)
+    error_str: str = str(error)
     
     # Remove file paths
     error_str = re.sub(r'[A-Za-z]:\\\S+', '[PATH]', error_str)
@@ -223,7 +242,7 @@ def is_safe_input(value: str, max_length: int = 10000) -> tuple[bool, str]:
     return True, "Input accepted"
 
 
-def safe_format(template: str, **kwargs: Any) -> str:
+def safe_format(template: str, **kwargs: object) -> str:
     """
     Safe string formatting that prevents injection.
     Uses sanitized values for formatting.
