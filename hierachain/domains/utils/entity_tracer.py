@@ -22,7 +22,24 @@ from hierachain.domains.utils.lifecycle import (
     _identify_lifecycle_stages,
     event_details,
 )
-from hierachain.hierarchical.hierarchy_manager import HierarchyManager
+from typing import Protocol
+
+
+class _TraceChain(Protocol):
+    def get_entity_history(self, entity_id: str) -> list[dict[str, object]]: ...
+
+
+class _TraceHost(Protocol):
+    """Thin structural host contract used by EntityTracer."""
+
+    @property
+    def sub_chains(self) -> Mapping[str, _TraceChain]: ...
+
+    def get_sub_chain(self, name: str) -> _TraceChain | None: ...
+
+    def trace_entity_across_chains(
+        self, entity_id: str
+    ) -> Mapping[str, list[dict[str, object]]]: ...
 
 
 class _MissingTrace(TypedDict):
@@ -214,14 +231,14 @@ class EntityTracer:
     - Maintain entity relationship mapping
     """
 
-    def __init__(self, hierarchy_manager: HierarchyManager) -> None:
+    def __init__(self, hierarchy_manager: _TraceHost) -> None:
         """
         Initialize the Entity Tracer.
 
         Args:
-            hierarchy_manager: HierarchyManager instance to trace entities across
+            hierarchy_manager: Host providing sub-chain access for tracing
         """
-        self.hierarchy_manager: HierarchyManager = hierarchy_manager
+        self.hierarchy_manager: _TraceHost = hierarchy_manager
 
     def trace_entity(
         self,
@@ -478,13 +495,13 @@ class EntityTracer:
 
     def __str__(self) -> str:
         """String representation of the Entity Tracer."""
-        return (
-            f"EntityTracer(hierarchy_manager={self.hierarchy_manager.main_chain.name})"
-        )
+        main_name = getattr(getattr(self.hierarchy_manager, "main_chain", None), "name", "main")
+        return f"EntityTracer(hierarchy_manager={main_name})"
 
     def __repr__(self) -> str:
         """Detailed string representation of the Entity Tracer."""
+        main_name = getattr(getattr(self.hierarchy_manager, "main_chain", None), "name", "main")
         return (
-            f"EntityTracer(main_chain={self.hierarchy_manager.main_chain.name}, "
+            f"EntityTracer(main_chain={main_name}, "
             f"sub_chains={len(self.hierarchy_manager.sub_chains)})"
         )

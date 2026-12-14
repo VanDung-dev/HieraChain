@@ -74,6 +74,9 @@ class DomainChain(DomainOperationsMixin, TransactionOperationsMixin, BaseChain):
         self._transaction_event_markers: dict[
             tuple[str, str], dict[str, object] | None
         ] | None = None
+        self._tx_reservations: dict[str, dict[str, object]] = {}
+        self._tx_reservation_cursor: tuple[int, int] | None = None
+        self._reservation_journal: object = None
 
         # Replay domain projections only after this class has initialized its
         # state. Derived classes with additional deterministic projections can
