@@ -183,15 +183,6 @@ class ZKVerifier:
             "failed_verifications": 0
         }
 
-        # Warn if mock mode is active in a non-dev context
-        if self.mode == "mock":
-            if getattr(settings, 'ENABLE_ZK_PROOFS', False):
-                logger.critical(
-                    "ZK mode is 'mock' but ENABLE_ZK_PROOFS=True! "
-                    "Mock proofs are forgeable; production ZK verification "
-                    "is not implemented."
-                )
-
         # Load verification key for production mode
         if self.mode == "production":
             self._load_verification_key()
@@ -242,18 +233,9 @@ class ZKVerifier:
     def _execute_verification(self, proof: bytes, inputs: ZKPublicInputs) -> bool:
         """Execute core verification logic based on mode."""
         if self.mode == "mock":
-            # Mock mode: reject if zk proofs are supposed to be enabled
-            if getattr(settings, 'ENABLE_ZK_PROOFS', False):
-                import os
-                import sys
-                is_testing = "pytest" in sys.modules or "PYTEST_CURRENT_TEST" in os.environ
-                if not is_testing:
-                    logger.error(
-                        "Rejecting mock proof for block %d: ENABLE_ZK_PROOFS=True "
-                        "requires production mode",
-                        inputs.block_index
-                    )
-                    return False
+            if settings.env not in {"development", "test"}:
+                logger.error("Mock ZK verification is unavailable in %s", settings.env)
+                return False
             return _verify_mock(proof, inputs)
         if self.mode == "production":
             return self._verify_production(proof, inputs)

@@ -174,3 +174,13 @@ def verify_batch_signatures(items: Sequence[Mapping[str, object]]) -> list[bool]
     if len(items) < 4:
         return [_verify_single_item(item) for item in items]
     return list(_verify_thread_pool.map(_verify_single_item, items))
+
+
+def trusted_client_ip(host: str | None, forwarded_for: str | None, trusted_proxies: str) -> str:
+    """Resolve the client IP, honouring X-Forwarded-For only from trusted proxies."""
+    if host is None:
+        return "unknown"
+    trusted = {ip.strip() for ip in trusted_proxies.split(",") if ip.strip()}
+    if forwarded_for and host in trusted:
+        return forwarded_for.split(",")[0].strip() or host
+    return host

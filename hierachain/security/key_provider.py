@@ -82,9 +82,9 @@ class LocalKeyProvider(KeyProvider):
             with open(path, "r", encoding="utf-8") as f:
                 data = require_json_object(loads_json(f.read()))
                 
-            private_key_hex = data.get("private_key")
+            private_key_hex = data.get("private_key") or data.get("signing_key")
             if not private_key_hex:
-                raise CryptoError("Missing 'private_key' in identity file")
+                raise CryptoError("Missing 'private_key'/'signing_key' in identity file")
                 
             keypair = KeyPair.from_private_key(require_json_string(private_key_hex))
             return cls(keypair)

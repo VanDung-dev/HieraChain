@@ -9,6 +9,7 @@ protected resources.
 
 import asyncio
 import sys
+import threading
 import time
 from collections.abc import Callable, Mapping
 from pathlib import Path
@@ -21,6 +22,7 @@ from starlette.requests import HTTPConnection
 from hierachain.config.settings import AuthConfig, get_settings
 from hierachain.security.brute_force_protector import BruteForceProtector
 from hierachain.security.secure_logging import get_security_logger
+from hierachain.security.security_utils import trusted_client_ip
 
 if TYPE_CHECKING:
     from hierachain.security.key_manager import KeyManager
@@ -32,6 +34,30 @@ if _file_path is not None:
     sys.path.append(str(root_path))
 
 logger = get_security_logger()
+
+_auth_failure_count: int = 0
+_rate_rejection_count: int = 0
+_auth_counter_lock = threading.Lock()
+
+
+def record_auth_failure() -> None:
+    global _auth_failure_count
+    with _auth_counter_lock:
+        _auth_failure_count += 1
+
+
+def record_rate_rejection() -> None:
+    global _rate_rejection_count
+    with _auth_counter_lock:
+        _rate_rejection_count += 1
+
+
+def get_security_counters() -> dict[str, int]:
+    with _auth_counter_lock:
+        return {
+            "auth_failures": _auth_failure_count,
+            "rate_rejections": _rate_rejection_count,
+        }
 
 
 # Different API key placement options
@@ -50,9 +76,11 @@ def _get_system_context() -> dict[str, object]:
 def _extract_client_ip(request: HTTPConnection) -> str:
     """Extract client IP from request for brute-force tracking."""
     client = request.client if request else None
-    if client is not None:
-        return client.host
-    return "unknown"
+    return trusted_client_ip(
+        client.host if client is not None else None,
+        request.headers.get("x-forwarded-for") if request else None,
+        get_settings().TRUSTED_PROXIES,
+    )
 
 
 def _get_key_prefix(api_key: str) -> str:
@@ -176,6 +204,7 @@ class APIKeyVerifier:
             return
             
         await asyncio.to_thread(self.brute_force_protector.record_failure, client_ip, "no_key")
+        record_auth_failure()
         self._log_security_event("missing_api_key", {"timestamp": time.time()})
         raise HTTPException(
             status_code=401,
@@ -194,6 +223,7 @@ class APIKeyVerifier:
     async def _handle_invalid_key(self, key_prefix: str, client_ip: str) -> None:
         """Handle invalid API key case."""
         await asyncio.to_thread(self.brute_force_protector.record_failure, client_ip, key_prefix)
+        record_auth_failure()
         self._log_security_event("invalid_api_key", {
             "key_prefix": key_prefix,
             "timestamp": time.time()
@@ -206,6 +236,7 @@ class APIKeyVerifier:
     async def _handle_revoked_key(self, key_prefix: str, client_ip: str) -> None:
         """Handle revoked API key case."""
         await asyncio.to_thread(self.brute_force_protector.record_failure, client_ip, key_prefix)
+        record_auth_failure()
         self._log_security_event("revoked_api_key", {
             "key_prefix": key_prefix,
             "timestamp": time.time()
@@ -360,6 +391,28 @@ async def require_chain_access(
         raise HTTPException(
             status_code=403,
             detail="Access to chain operations requires 'chains' permission."
+        )
+    return auth_context
+
+
+async def require_admin_access(
+    request: Request,
+    context: dict[str, object] | APIKeyVerifier | None = Depends(_get_active_verifier),  # noqa: B008
+) -> dict[str, object]:
+    """Require the dedicated 'admin' permission for status/metrics surfaces."""
+    if context is None:
+        return {}
+
+    auth_context: dict[str, object]
+    if isinstance(context, APIKeyVerifier):
+        auth_context = await context(request)
+    else:
+        auth_context = context
+
+    if not ResourcePermissionChecker.has_permission(auth_context, 'admin'):
+        raise HTTPException(
+            status_code=403,
+            detail="Access to admin operations requires 'admin' permission."
         )
     return auth_context
 

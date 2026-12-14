@@ -37,8 +37,8 @@ class NodeIdentity:
             self.block_signing_keypair = KeyPair.from_private_key(block_key)
         else:
             raise ValueError("Configure both block_signing_key_id and block_signing_key")
-        self.transport_secret_key: bytes = require_json_string(data["transport_secret_key"]).encode("utf-8")
-        self.transport_public_key: bytes = require_json_string(data["transport_public_key"]).encode("utf-8")
+        self.transport_secret_key: bytes = require_json_string(data.get("transport_secret_key", "")).encode("utf-8")
+        self.transport_public_key: bytes = require_json_string(data.get("transport_public_key", "")).encode("utf-8")
 
 def load_node_identity() -> NodeIdentity | None:
     """Load node identity from the configured path."""
@@ -96,11 +96,20 @@ def load_trusted_block_keys(path: str) -> dict[str, bytes]:
         raise RuntimeError(f"Cannot load trusted block keys from {path}: {exc}") from exc
 
 
+def _require_owner_only_identity_file() -> None:
+    if settings.env != "production":
+        return
+    path = settings.VALIDATOR_IDENTITY_PATH
+    if os.path.exists(path) and os.stat(path).st_mode & 0o077:
+        raise RuntimeError(f"Node identity file must be owner-only (0600): {path}")
+
+
 def require_block_identity(
     node_identity: NodeIdentity | None = None,
     trusted_public_keys: dict[str, bytes] | None = None,
 ) -> tuple[NodeIdentity, dict[str, bytes]]:
     """Resolve a signer and require its public key in the trusted map."""
+    _require_owner_only_identity_file()
     identity = node_identity or load_node_identity()
     if identity is None:
         raise RuntimeError("A fixed node identity is required to sign blocks")
