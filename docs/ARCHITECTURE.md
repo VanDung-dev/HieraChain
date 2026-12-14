@@ -8,7 +8,6 @@ The implementation under `hierachain/` is the source of truth. The maintained ar
 * [Feature support](en/modules/hierarchical.md) · [Phạm vi tính năng](vi/modules/hierarchical.md)
 * [Code map](en/reference/code-map.md) · [Bản đồ mã nguồn](vi/reference/code-map.md)
 * [Authorization](en/security/authorization-access-control.md) · [Phân quyền](vi/security/authorization-access-control.md)
-* [Network integration](en/modules/network.md) · [Tích hợp mạng](vi/modules/network.md)
 
 Sub-Chains order business events into trusted signed blocks; the MainChain stores proof anchors. Durable hierarchical storage uses SQLite or PostgreSQL. PoA and PoF are the hierarchical consensus paths. ZK production proving/verifying and contract execution are not implemented.
 

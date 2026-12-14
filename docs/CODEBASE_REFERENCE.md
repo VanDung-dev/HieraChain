@@ -179,7 +179,7 @@ See [Authorization](en/security/authorization-access-control.md) 路 [Ph芒n quy峄
 
 There is no Arrow Flight client, ERP adapter directory, or Kubernetes namespace manager under `hierachain/`.
 
-See [Network](en/modules/network.md) 路 [M岷g](vi/modules/network.md) and [Deployment](en/architecture/deployment.md) 路 [Tri峄僴 khai](vi/architecture/deployment.md).
+See [Deployment](en/architecture/deployment.md) 路 [Tri峄僴 khai](vi/architecture/deployment.md).
 
 ## Configuration
 

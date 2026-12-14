@@ -14,18 +14,17 @@ HieraChain is a Python ledger for business events. Domain Sub-Chains record even
 ## Implemented capabilities
 
 * Apache Arrow event tables, indexed entity/event queries and asynchronous ordering batches.
-* Ed25519 signatures with an operator-approved trusted-key map, durable SQLite/PostgreSQL storage and ordering journals.
-* PoA by default; configurable PoF with validator rotation. Neither path provides replicated Byzantine consensus or automatic leader failover.
+* Ed25519 signatures with an operator-approved trusted-key map, durable SQLite/PostgreSQL storage and ordering journals. Events that claim a sender must carry a valid signature; certification rejects unsigned or badly signed claimed events.
+* PoA by default; configurable PoF with validator rotation and quorum endorsements. Neither path provides replicated Byzantine consensus or automatic leader failover.
 * REST, WebSocket, Python sync/async clients and CLI tools.
 * API-key authentication when enabled, organization/channel policies, audit logging and optional AES-256-GCM encrypted IPFS payloads.
 
 ## Current limits
 
 * ZK proving/verifying supports development mocks; the production backend is unimplemented.
-* Contract registration keeps the implementation or CID reference and metadata in API-process memory. Contract execution and private-data writes return HTTP 501 for registered resources, or HTTP 404 for unknown contracts/collections after request validation and authorization.
-* Built-in SAP/Oracle/Dynamics connectors require `simulation_mode=True` and provide simulation fixtures. Real ERP adapters must be supplied by the application.
-* Redis supports auxiliary adapters, but cannot serve as the durable hierarchical block backend.
-* PoF's ordinary block validation checks the leader signature; automatic multi-party quorum collection and failover are not provided by that path.
+* Contract registration/execution and the former ERP connector package were removed from the runtime. Applications supply their own ERP adapters; private collections are managed through channels.
+* The durable Redis ledger adapter enforces AOF/noeviction settings; the general Redis adapter remains auxiliary (cache, rate-limit and auth state).
+* PoF block validation requires a quorum of distinct leader endorsements (more than two thirds of the membership epoch), with the first endorsement from the rotation leader for that height. Automatic leader failover and network-level quorum collection are not provided; PoF remains rejected by production runtime validation.
 * WebSocket subscriptions receive accepted ledger event broadcasts. Block-commit notifications are not wired by default; applications that need them must call `broadcast_new_block`.
 * Event and contract REST routes accept inline data or existing IPFS CID references. Applications must upload off-chain payloads explicitly; these routes do not automatically move large payloads to IPFS.
 

@@ -14,18 +14,17 @@ HieraChain là ledger Python dành cho event nghiệp vụ. Sub-Chain theo domai
 ## Các khả năng đã triển khai
 
 * Bảng event Apache Arrow, truy vấn entity/event qua index và gom batch ordering bất đồng bộ.
-* Chữ ký Ed25519 với bản đồ khóa tin cậy do operator cấp, storage SQLite/PostgreSQL bền vững và journal ordering.
-* PoA mặc định; có thể cấu hình PoF với luân phiên validator. Hai luồng này không cung cấp đồng thuận nhân bản chịu lỗi Byzantine hay tự động chuyển leader khi lỗi.
+* Chữ ký Ed25519 với bản đồ khóa tin cậy do operator cấp, storage SQLite/PostgreSQL bền vững và journal ordering. Event tự khai sender phải kèm chữ ký hợp lệ; certification từ chối event khai sender nhưng thiếu/sai chữ ký.
+* PoA mặc định; có thể cấu hình PoF với luân phiên validator và quorum endorsement. Hai luồng này không cung cấp đồng thuận nhân bản chịu lỗi Byzantine hay tự động chuyển leader khi lỗi.
 * REST, WebSocket, client Python đồng bộ/bất đồng bộ và công cụ CLI.
 * Xác thực API key khi được bật, policy organization/channel, audit log và payload IPFS mã hóa AES-256-GCM tùy chọn.
 
 ## Giới hạn hiện tại
 
 * Tạo/xác minh ZK chỉ hỗ trợ mock phát triển; backend production chưa triển khai.
-* Đăng ký contract giữ implementation hoặc tham chiếu CID và metadata trong bộ nhớ tiến trình API. Thực thi contract và ghi private data trả HTTP 501 cho tài nguyên đã đăng ký, hoặc HTTP 404 nếu contract/collection không tồn tại, sau khi kiểm tra request và quyền truy cập.
-* Connector SAP/Oracle/Dynamics có sẵn yêu cầu `simulation_mode=True` và cung cấp fixture mô phỏng. Ứng dụng phải cung cấp adapter ERP thật.
-* Redis hỗ trợ adapter phụ trợ nhưng chưa làm backend block bền vững cho hierarchy.
-* Xác thực block PoF thông thường kiểm tra chữ ký leader; đường này chưa tự thu thập quorum nhiều bên hoặc cung cấp failover.
+* Đăng ký/thực thi contract và package connector ERP cũ đã bị loại khỏi runtime. Ứng dụng tự cung cấp adapter ERP; private collection được quản lý qua channel.
+* Redis ledger bền vững ép cấu hình AOF/noeviction; adapter Redis thông thường vẫn là phụ trợ (cache, rate-limit và auth state).
+* Xác thực block PoF yêu cầu quorum endorsement của các leader khác nhau (hơn hai phần ba tập thành viên của epoch), với endorsement đầu tiên từ leader luân phiên của chiều cao đó. Chưa có tự động chuyển leader khi lỗi hay thu thập quorum qua mạng; PoF vẫn bị production runtime validation từ chối.
 * Subscription WebSocket nhận broadcast của event ledger đã được chấp nhận. Thông báo commit block chưa được nối mặc định; ứng dụng cần thông báo này phải tự gọi `broadcast_new_block`.
 * Route REST cho event và contract nhận dữ liệu inline hoặc tham chiếu CID IPFS đã có. Ứng dụng phải chủ động upload payload off-chain; các route này chưa tự chuyển payload lớn lên IPFS.
 
