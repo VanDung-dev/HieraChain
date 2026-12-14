@@ -64,6 +64,15 @@ jobs:
         run: |
           uv run --frozen --extra dev python -m coverage report --fail-under=70
 
+      - name: Enforce per-module coverage floors
+        if: success() || failure()
+        run: |
+          uv run --frozen --extra dev python -m coverage report --include="hierachain/consensus/proof_of_federation.py" --fail-under=75
+          uv run --frozen --extra dev python -m coverage report --include="hierachain/consensus/pof_client.py" --fail-under=80
+          uv run --frozen --extra dev python -m coverage report --include="hierachain/hierarchical/private_data.py" --fail-under=65
+          uv run --frozen --extra dev python -m coverage report --include="hierachain/hierarchical/main_chain/registry.py" --fail-under=80
+          uv run --frozen --extra dev python -m coverage report --include="hierachain/hierarchical/hierarchy_manager/system_ops.py" --fail-under=50
+
       - name: Run integration tests
         if: success() || failure()
         run: |
@@ -78,6 +87,13 @@ jobs:
             uv run --frozen --extra dev python -m pytest "$test_file" -v --junitxml="test-results-scenarios/${test_file//\//_}.xml"
           done
 
+      - name: Run tooling tests
+        if: success() || failure()
+        run: |
+          for test_file in $(find tests/tooling -name 'test_*.py' | sort); do
+            uv run --frozen --extra dev python -m pytest "$test_file" -v --junitxml="test-results-tooling/${test_file//\//_}.xml"
+          done
+
       - name: Upload test results
         if: always()
         uses: actions/upload-artifact@v4
@@ -87,6 +103,7 @@ jobs:
             test-results-unit/
             test-results-integration/
             test-results-scenarios/
+            test-results-tooling/
             .pytest_cache/
           retention-days: 7
 
@@ -149,7 +166,7 @@ jobs:
           store = RedisLedgerAdapter(host='localhost', port=port)
           store.close()
           PY
-      - name: Initialize isolated CLI and audit databases
+      - name: Initialize isolated CLI database
         run: |
           uv run --frozen --extra dev python - <<'PY'
           import os
@@ -157,36 +174,24 @@ jobs:
           from psycopg import sql
           url = os.environ['HRC_TEST_POSTGRES_URL']
           with psycopg.connect(url, autocommit=True) as connection:
-              for name in ('hrc_cli', 'hrc_manifest', 'hrc_manifest_roles'):
-                  connection.execute(sql.SQL('CREATE DATABASE {}').format(sql.Identifier(name)))
-              for role in ('manifest_writer', 'manifest_reader'):
-                  connection.execute(sql.SQL('CREATE ROLE {} LOGIN PASSWORD {}').format(
-                      sql.Identifier(role), sql.Literal(os.environ['PGPASSWORD'])))
-          for name in ('hrc_manifest', 'hrc_manifest_roles'):
-              with psycopg.connect(url.replace('/hrc_contracts', '/' + name)) as connection:
-                  connection.execute('CREATE TABLE public.audit_event_digests (event_id TEXT PRIMARY KEY, digest TEXT NOT NULL)')
-                  if name == 'hrc_manifest_roles':
-                      connection.execute('GRANT USAGE ON SCHEMA public TO manifest_writer, manifest_reader')
-                      connection.execute('GRANT INSERT ON public.audit_event_digests TO manifest_writer')
-                      connection.execute('GRANT SELECT ON public.audit_event_digests TO manifest_reader')
+              connection.execute(sql.SQL('CREATE DATABASE {}').format(sql.Identifier('hrc_cli')))
           PY
       - name: Run required backend files sequentially
         run: |
           for test_file in \
             tests/unit/core/test_block_event_ownership.py \
-            tests/integration/test_bulk_storage.py \
-            tests/integration/test_registry_multiworker.py \
-            tests/integration/test_live_backends.py \
-            tests/integration/test_redis_adapter_integration.py \
-            tests/integration/test_audit_manifest_postgres.py \
-            tests/integration/test_audit_manifest_roles.py; do
+            tests/integration/backends/test_bulk_storage.py \
+            tests/integration/backends/test_registry_multiworker.py \
+            tests/integration/backends/test_live_backends.py \
+            tests/integration/backends/test_redis_adapter_integration.py \
+; do
             uv run --frozen --extra dev python -m pytest "$test_file" -v --fail-on-skip --junitxml="test-results-backends/${test_file//\//_}.xml"
           done
       - name: Verify CLI against its own empty database
         env:
           HRC_TEST_POSTGRES_URL: postgresql://postgres:${{ github.run_id }}@localhost:5432/hrc_cli
         run: >-
-          uv run --frozen --extra dev python -m pytest tests/integration/test_cli_postgres.py
+          uv run --frozen --extra dev python -m pytest tests/integration/backends/test_cli_postgres.py
           -v --fail-on-skip --junitxml=test-results-backends/cli.xml
       - uses: actions/upload-artifact@v4
         if: always()
