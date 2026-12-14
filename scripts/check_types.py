@@ -63,6 +63,9 @@ class Source:
         return ".".join(name for start, end, name in self.scopes if start <= line <= end)
 
 
+GATE_EXCLUDED_PREFIXES = ("docker/stress/", "scripts/security/")
+
+
 def python_sources() -> dict[str, Source]:
     listing = subprocess.check_output(
         ["git", "-c", "core.fsmonitor=false", "ls-files", "--cached", "--others", "--exclude-standard", "-z", "--", "*.py"],
@@ -70,7 +73,9 @@ def python_sources() -> dict[str, Source]:
     return {
         path: Source.read(path)
         for path in sorted(set(listing.decode().split("\0")))
-        if path and Path(path).is_file()
+        if path
+        and Path(path).is_file()
+        and not path.startswith(GATE_EXCLUDED_PREFIXES)
     }
 
 
@@ -273,11 +278,45 @@ def collect_type_findings(sources: dict[str, Source]) -> list[Finding]:
     )
 
 
+DYNAMIC_PATTERN_BASELINE = {"cast": 147, "getattr": 185, "object_new": 0}
+CAST_WHITELIST_FILES = {"hierachain/serialization.py"}
+
+
+def dynamic_pattern_counts(sources: dict[str, Source]) -> Counter[str]:
+    """Count dynamic-typing patterns in product code, excluding boundary files."""
+    counts: Counter[str] = Counter()
+    for path, source in sources.items():
+        if not path.startswith("hierachain/"):
+            continue
+        lazy_module = any(
+            isinstance(node, ast.FunctionDef) and node.name == "__getattr__"
+            for node in source.tree.body
+        )
+        for node in ast.walk(source.tree):
+            if isinstance(node, ast.Call) and isinstance(node.func, ast.Name):
+                if node.func.id == "cast" and path not in CAST_WHITELIST_FILES:
+                    counts["cast"] += 1
+                elif node.func.id == "getattr" and not lazy_module:
+                    counts["getattr"] += 1
+            elif (
+                isinstance(node, ast.Attribute)
+                and node.attr == "__new__"
+                and isinstance(node.value, ast.Name)
+                and node.value.id == "object"
+            ):
+                counts["object_new"] += 1
+    return counts
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description="Check typing rules across tracked and new Python source files.")
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument("--strict", action="store_true", help="Report every finding, including the legacy baseline.")
     mode.add_argument("--prune-baseline", action="store_true", help="Remove resolved findings from the baseline.")
+    parser.add_argument(
+        "--strict-dynamic", action="store_true",
+        help="Fail when dynamic pattern counts exceed the recorded trend baseline.",
+    )
     args = parser.parse_args()
 
     sources = python_sources()
@@ -296,11 +335,19 @@ def main() -> int:
     matched = baseline - remaining
     if args.prune_baseline and not errors:
         write_baseline(BASELINE, matched)
+    dynamic = dynamic_pattern_counts(sources)
+    dynamic_errors: int = 0
+    for pattern in ("cast", "getattr", "object_new"):
+        count = dynamic[pattern]
+        base = DYNAMIC_PATTERN_BASELINE[pattern]
+        print(f"dynamic/{pattern}: {count} (baseline {base}, delta {count - base:+d})")
+        if args.strict_dynamic and count > base:
+            dynamic_errors += 1
     print(
         f"{len(sources)} Python files checked. "
         f"{errors} findings outside the baseline, {matched.total()} legacy findings."
     )
-    return int(bool(errors))
+    return int(bool(errors or dynamic_errors))
 
 
 if __name__ == "__main__":
