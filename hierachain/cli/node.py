@@ -5,7 +5,6 @@ Node management commands.
 import os
 
 import click
-import uvicorn
 
 from hierachain.config.settings import settings
 from hierachain.serialization import dumps_json
@@ -17,25 +16,27 @@ def node_group() -> None:
 
 
 @node_group.command(name="start")
-@click.option('--host', default=settings.API_HOST, help='Bind socket to this host.')
-@click.option('--port', default=settings.API_PORT, help='Bind socket to this port.')
+@click.option('--host', default=None, help='Bind socket to this host.')
+@click.option('--port', default=None, type=int, help='Bind socket to this port.')
 @click.option('--reload', is_flag=True, help='Enable auto-reload.')
-def start_node(host: str, port: int, reload: bool) -> None:
+def start_node(host: str | None, port: int | None, reload: bool) -> None:
     """Start the HieraChain API node."""
-    click.echo(f"Starting HieraChain Node on {host}:{port}...")
-    
-    # We use uvicorn directly to run the FastAPI app
-    from hierachain.config.logging import LOGGING_CONFIG
-    
-    uvicorn.run(
-        "hierachain.api.server:app",
-        host=host,
-        port=port,
-        reload=reload,
-        workers=1,
-        log_level="info",
-        log_config=LOGGING_CONFIG
-    )
+    settings_class = type(settings)
+    if host is not None:
+        settings.API_HOST = host
+        setattr(settings_class, "API_HOST", host)
+        os.environ["HRC_API_HOST"] = host
+    if port is not None:
+        settings.API_PORT = port
+        setattr(settings_class, "API_PORT", port)
+        os.environ["HRC_API_PORT"] = str(port)
+    if reload:
+        settings.LOG_LEVEL = "DEBUG"
+        setattr(settings_class, "LOG_LEVEL", "DEBUG")
+        os.environ["HRC_LOG_LEVEL"] = "DEBUG"
+    from hierachain.api.server import run_server
+
+    run_server()
 
 
 @node_group.command(name="init")
@@ -68,3 +69,37 @@ def init_node(data_dir: str) -> None:
         raise click.ClickException(f"Could not write node configuration: {exc}") from exc
 
     click.echo("Initialization complete.")
+
+
+@node_group.command(name="backup")
+@click.option('--data-dir', default="data", help='Node data directory to back up (server must be stopped).')
+@click.option('--out', required=True, help='Empty backup destination directory.')
+def backup_node(data_dir: str, out: str) -> None:
+    """Back up a stopped node's durable data with a SHA-256 manifest."""
+    from hierachain.cli.backup import create_backup
+
+    try:
+        manifest = create_backup(data_dir, out)
+    except (OSError, RuntimeError, ValueError) as exc:
+        raise click.ClickException(str(exc)) from exc
+    files = manifest.get("files")
+    count = len(files) if isinstance(files, list) else 0
+    click.echo(f"Backup complete: {count} file(s) written to {out}")
+    click.echo("The backup includes secret material (.env/keys); store it accordingly.")
+
+
+@node_group.command(name="restore")
+@click.option('--backup', required=True, help='Backup directory created by node backup.')
+@click.option('--data-dir', default="data", help='Empty target data directory.')
+@click.option('--verify/--no-verify', default=True, help='Verify manifest checksums before and after restore.')
+def restore_node(backup: str, data_dir: str, verify: bool) -> None:
+    """Verify and restore a node backup into an empty data directory."""
+    from hierachain.cli.backup import restore_backup
+
+    try:
+        manifest = restore_backup(backup, data_dir, verify=verify)
+    except (OSError, RuntimeError, ValueError) as exc:
+        raise click.ClickException(str(exc)) from exc
+    files = manifest.get("files")
+    count = len(files) if isinstance(files, list) else 0
+    click.echo(f"Restore complete: {count} file(s) written to {data_dir}")

@@ -10,7 +10,7 @@ from typing import TYPE_CHECKING, TypedDict, cast
 import click
 from click.core import ParameterSource
 
-from hierachain.config.settings import get_settings, settings
+from hierachain.config.settings import settings
 from hierachain.config.storage import storage_backend_from_url
 from hierachain.serialization import loads_json
 
@@ -91,22 +91,12 @@ def load_node_config(ctx: click.Context, filepath: str) -> None:
     previous_database_url = settings.DATABASE_URL
     previous_node_id = settings.NODE_ID
     changed_environment: dict[str, str | None] = {}
-    settings_class = type(get_settings())
-    had_class_database_url = "DATABASE_URL" in settings_class.__dict__
-    previous_class_database_url = getattr(settings_class, "DATABASE_URL", None)
-    applied_config_database_url: bool = False
-
     if database_url and not any(
         os.getenv(name, "").strip() for name in ("DATABASE_URL", "HRC_DATABASE_URL")
     ):
-        applied_config_database_url = True
         changed_environment["HRC_DATABASE_URL"] = os.environ.get("HRC_DATABASE_URL")
         os.environ["HRC_DATABASE_URL"] = database_url
         settings.DATABASE_URL = database_url
-        # The API lifespan obtains a fresh Settings object. Its class attribute was
-        # captured when this module was imported, so update this environment's
-        # settings class for the duration of this CLI invocation as well.
-        setattr(settings_class, "DATABASE_URL", database_url)
 
         inferred_backend = storage_backend_from_url(database_url)
         if inferred_backend and not os.getenv("HRC_STORAGE_BACKEND", "").strip():
@@ -123,11 +113,6 @@ def load_node_config(ctx: click.Context, filepath: str) -> None:
     def restore_settings() -> None:
         settings.DATABASE_URL = previous_database_url
         settings.NODE_ID = previous_node_id
-        if applied_config_database_url:
-            if had_class_database_url:
-                setattr(settings_class, "DATABASE_URL", previous_class_database_url)
-            else:
-                delattr(settings_class, "DATABASE_URL")
         for name, previous_value in changed_environment.items():
             if previous_value is None:
                 os.environ.pop(name, None)
