@@ -50,7 +50,6 @@ nav = [
     { Storage = "modules/storage.md" },
     { "Error Mitigation" = "modules/error-mitigation.md" },
     { Adapters = "modules/adapters.md" },
-    { Network = "modules/network.md" },
     { Cluster = "modules/cluster.md" },
     { Domains = "modules/domains.md" },
     { Config = "modules/config.md" },
