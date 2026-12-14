@@ -10,6 +10,26 @@ from typing import Literal, NamedTuple, NotRequired, TypedDict
 JOURNAL_ADMITTED_AT = "_ordering_admitted_at"
 BLOCK_CUT_EVENT = "$SYSTEM_BLOCK_CUT"
 REJECTED_EVENT = "$SYSTEM_EVENT_REJECTED"
+RESERVED_EVENT_PREFIX = "$SYSTEM_"
+RESERVED_EVENT_TYPES = frozenset({
+    "consensus_finalization",
+    "proof_submitted",
+    "main_chain_connection",
+})
+INTERNAL_EVENT_TYPES = frozenset({
+    "proof_submitted",
+    "main_chain_connection",
+})
+
+
+def is_reserved_event_type(event_type: object, *, internal: bool = False) -> bool:
+    if not isinstance(event_type, str):
+        return False
+    if event_type.startswith(RESERVED_EVENT_PREFIX):
+        return True
+    if event_type in INTERNAL_EVENT_TYPES:
+        return not internal
+    return event_type in RESERVED_EVENT_TYPES
 
 
 class EventAdmission(NamedTuple):

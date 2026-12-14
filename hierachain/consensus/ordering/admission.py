@@ -18,10 +18,12 @@ if TYPE_CHECKING:
 
 
 def _is_duplicate(service: OrderingService, event: PendingEvent, checked_tip: Block | None) -> bool:
-    return is_live_duplicate(service, event) or (
-        getattr(service.storage_handler, "last_block", None) is not checked_tip
-        and is_stored_duplicate(service, event.event_id, event.channel_id, event.event_data)
-    )
+    if is_live_duplicate(service, event):
+        return True
+    may_have_ordered = getattr(service.storage_handler, "may_have_ordered_event", None)
+    if callable(may_have_ordered) and not may_have_ordered(event.event_id):
+        return False
+    return is_stored_duplicate(service, event.event_id, event.channel_id, event.event_data)
 
 
 def enqueue_event(
@@ -53,12 +55,15 @@ def enqueue_event(
             raise OrderingBackpressureError(
                 event.event_id, journaled=journal_data is None
             )
-        if journal_data is not None and not service.journal.log_event(journal_data):
-            raise RuntimeError(
-                f"Failed to persist event {event.event_id} to the journal"
-            )
-        service.pending_events[event.event_id] = event
-        pool._put(event)
-        pool.unfinished_tasks += 1
-        pool.not_empty.notify()
+        with service._commit_lock:
+            if _is_duplicate(service, event, checked_tip):
+                return False
+            if journal_data is not None and not service.journal.log_event(journal_data):
+                raise RuntimeError(
+                    f"Failed to persist event {event.event_id} to the journal"
+                )
+            service.pending_events[event.event_id] = event
+            pool._put(event)
+            pool.unfinished_tasks += 1
+            pool.not_empty.notify()
         return True

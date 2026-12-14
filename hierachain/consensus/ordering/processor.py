@@ -13,6 +13,7 @@ from typing import TYPE_CHECKING, cast
 from hierachain.consensus.ordering.block_manager import OrderingBlockManager
 from hierachain.consensus.ordering.recovery import OrderingRecovery
 from hierachain.consensus.ordering.types import (
+    REJECTED_EVENT,
     EventStatus,
     OrderingStatus,
     PendingEvent,
@@ -114,6 +115,8 @@ class OrderingProcessor:
         self.current_batch: list[PendingEvent] = []
         self.last_batch_time: float = time.time()
         self._force_requests: set[Future[None]] = set()
+        self._consecutive_failures: int = 0
+        self._tombstoned_event_ids: set[str] = set()
 
         self.batch_size: int = cast(
             int, service.config.get("batch_size") or service.config.get("block_size") or 100,
@@ -158,7 +161,7 @@ class OrderingProcessor:
                 self.service.status = OrderingStatus.MAINTENANCE
             self.service._recovering = True
         try:
-            unconfirmed = getattr(self.service, "_unconfirmed_block", None)
+            unconfirmed = self.service._unconfirmed_block
             if unconfirmed is not None:
                 await self.block_manager.recover_unconfirmed_block(unconfirmed)
             self._discard_volatile_events()
@@ -270,12 +273,15 @@ class OrderingProcessor:
     async def process_replayed_event(self, pending_event: PendingEvent) -> None:
         """Process a journal event while retaining non-freshness certification."""
         if pending_event.admitted_at is not None:
-            await self.process_single_event(pending_event)
+            await self.process_single_event(pending_event, quarantine_on_crash=False)
             return
         await self.process_single_event(
-            pending_event, allow_stale_timestamp=True
+            pending_event, allow_stale_timestamp=True, quarantine_on_crash=False
         )
-        if pending_event.status is EventStatus.REJECTED:
+        if (
+            pending_event.status is EventStatus.REJECTED
+            and pending_event.event_id not in self._tombstoned_event_ids
+        ):
             raise ValueError(f"Replay rejected event {pending_event.event_id}")
 
     def request_forced_batch(self, completion: Future[None]) -> None:
@@ -344,33 +350,100 @@ class OrderingProcessor:
         pending_event: PendingEvent,
         *,
         allow_stale_timestamp: bool = False,
+        quarantine_on_crash: bool = True,
     ) -> None:
         """Process a single event through certification and ordering"""
         try:
             pending_event.status = EventStatus.PROCESSING
-            certification_result = self.service.certifier.validate(
-                pending_event,
-                allow_stale_timestamp=allow_stale_timestamp,
-            )
+            try:
+                certification_result = self.service.certifier.validate(
+                    pending_event,
+                    allow_stale_timestamp=allow_stale_timestamp,
+                )
+            except Exception as e:
+                if (
+                    quarantine_on_crash
+                    and not allow_stale_timestamp
+                    and self._tombstone_or_trip_breaker(pending_event, e)
+                ):
+                    return
+                raise
             pending_event.certification_result = certification_result
 
             if certification_result["valid"]:
-                raw_block_data = _handle_certified_event(
-                    pending_event,
-                    self.service.block_builder,
-                    self.service.storage_handler,
-                    self.service.pending_events,
-                    self.service.metrics,
-                )
+                try:
+                    raw_block_data = _handle_certified_event(
+                        pending_event,
+                        self.service.block_builder,
+                        self.service.storage_handler,
+                        self.service.pending_events,
+                        self.service.metrics,
+                    )
+                except Exception as e:
+                    if self._tombstone_or_trip_breaker(pending_event, e):
+                        return
+                    raise
                 if raw_block_data:
                     await self.block_manager.create_block_async(raw_block_data)
             else:
                 self._reject_event(pending_event, persist=not allow_stale_timestamp)
+            self._consecutive_failures = 0
 
         except Exception as e:
             logger.error("Error processing event %s: %s", pending_event.event_id, e)
             self._mark_processing_failed()
             raise
+
+    def _tombstone_or_trip_breaker(self, pending_event: PendingEvent, error: Exception) -> bool:
+        """Durably tombstone one poison event, unless failures look global.
+
+        Returns True when the event was tombstoned in the ordering journal
+        and processing may continue; False trips the circuit breaker so the
+        caller re-raises into MAINTENANCE (a globally broken certifier or
+        builder must not silently quarantine the whole journal).
+        """
+        if self._consecutive_failures + 1 >= 5:
+            logger.error(
+                "Ordering circuit breaker tripped after %d consecutive processing failures; "
+                "last event %s failed with %s",
+                self._consecutive_failures + 1, pending_event.event_id, error,
+            )
+            self._mark_processing_failed()
+            return False
+        tombstone = {
+            "event": REJECTED_EVENT,
+            "entity_id": pending_event.event_id,
+            "channel_id": pending_event.channel_id,
+            "timestamp": time.time(),
+            "details": {"reason": type(error).__name__},
+        }
+        try:
+            written = self.service.journal.log_event(tombstone)
+        except Exception:
+            logger.exception(
+                "Could not write poison tombstone for event %s", pending_event.event_id
+            )
+            return False
+        if not written:
+            return False
+        logger.error(
+            "Tombstoned poison event %s after %s: %s",
+            pending_event.event_id, type(error).__name__, error,
+        )
+        try:
+            self.service.rejections.record(pending_event)
+        except Exception:
+            logger.warning(
+                "Poison tombstone for %s is durable in the ordering journal; "
+                "the separate rejection record could not be written",
+                pending_event.event_id,
+            )
+        pending_event.status = EventStatus.REJECTED
+        self.service.metrics.record_rejected()
+        _remove_pending(self.service.pending_events, pending_event.event_id)
+        self._tombstoned_event_ids.add(pending_event.event_id)
+        self._consecutive_failures += 1
+        return True
 
     def _mark_processing_failed(self) -> None:
         with self.service._commit_lock:

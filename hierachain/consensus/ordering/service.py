@@ -16,7 +16,7 @@ from concurrent.futures import CancelledError, Future
 from queue import Empty, Queue
 from typing import TYPE_CHECKING, SupportsFloat, SupportsIndex, TypedDict, cast
 
-from hierachain.config.settings import Settings
+from hierachain.config.settings import get_settings
 from hierachain.consensus.ordering import admission, idempotency
 from hierachain.consensus.ordering.block_builder import BlockBuilder
 from hierachain.consensus.ordering.certifier import EventCertifier
@@ -28,9 +28,8 @@ from hierachain.consensus.ordering.processor import OrderingProcessor
 from hierachain.consensus.ordering.rejections import OrderingRejections
 from hierachain.consensus.ordering.storage import OrderingStorageHandler
 from hierachain.consensus.ordering.types import (
-    BLOCK_CUT_EVENT,
     JOURNAL_ADMITTED_AT,
-    REJECTED_EVENT,
+    is_reserved_event_type,
     EventAdmission,
     EventStatus,
     EventStatusSnapshot,
@@ -42,7 +41,7 @@ from hierachain.consensus.ordering.types import (
 from hierachain.consensus.ordering.utils import generate_event_id, make_serializable
 from hierachain.core.block import Block
 from hierachain.core.event_contract import validate_event_id, validate_storable_event
-from hierachain.error_mitigation.journal import EventJournal
+from hierachain.journal.journal import EventJournal
 
 if TYPE_CHECKING:
     from hierachain.security.identity_loader import NodeIdentity
@@ -104,10 +103,14 @@ class OrderingService(OrderingLifecycleMixin):
         self._commit_lock: RLock = threading.RLock()
         self._lifecycle_lock: LockType = threading.Lock()
         self._status: OrderingStatus = OrderingStatus.MAINTENANCE
+        _activation = config.get("activation_timeout")
+        self._activation_timeout: float | None = (
+            float(_activation) if isinstance(_activation, (int, float)) and not isinstance(_activation, bool) and _activation > 0 else None
+        )
         self._recovering: bool = False
         self.should_stop: threading.Event = threading.Event()
         self.event_pool: Queue[PendingEvent] = Queue(
-            maxsize=Settings.EVENT_POOL_MAX_SIZE
+            maxsize=get_settings().EVENT_POOL_MAX_SIZE
         )
         self.pending_events: dict[str, PendingEvent] = {}
         self.commit_queue: Queue[Block] = Queue()
@@ -149,7 +152,7 @@ class OrderingService(OrderingLifecycleMixin):
             batch_timeout = 2.0
         self.config["batch_timeout"] = batch_timeout
 
-        self.certifier: EventCertifier = EventCertifier()
+        self.certifier: EventCertifier = EventCertifier(settings_obj=get_settings())
         self.block_builder: BlockBuilder = BlockBuilder(self.config)
 
         # Complex Logic Handlers
@@ -170,17 +173,24 @@ class OrderingService(OrderingLifecycleMixin):
     def _open_journals(self) -> None:
         storage_dir = cast(str, self.config.get("storage_dir", "journal"))
         node_id = self.nodes[0].node_id if self.nodes else "unknown"
-        self.journal = EventJournal(storage_dir=storage_dir, active_log_name=f"node_{node_id}_journal.arrow")
+        self.journal: EventJournal = EventJournal(storage_dir=storage_dir, active_log_name=f"node_{node_id}_journal.arrow")
         try:
-            self.rejections = OrderingRejections(EventJournal(
+            self.rejections: OrderingRejections = OrderingRejections(EventJournal(
                 storage_dir=storage_dir, active_log_name=f"node_{node_id}_rejections.arrow",
             ))
         except Exception:
             self.journal.close()
             raise
-        self._journal_lookup = JournalEventLookup(
+        self._journal_lookup: JournalEventLookup = JournalEventLookup(
             self.journal, idempotency.event_content_fingerprint, idempotency.verified_legacy_secure_alias,
         )
+
+    def compact_journal(self) -> int:
+        """Delete rotated journal archives fully covered by committed blocks."""
+        ordered_ids = getattr(self.storage_handler, "_ordered_event_ids", None)
+        if ordered_ids is None:
+            return 0
+        return self.journal.compact_journal(set(ordered_ids))
 
     def _close_journals(self) -> None:
         try:
@@ -220,13 +230,17 @@ class OrderingService(OrderingLifecycleMixin):
             raise
 
     def receive_event(
-        self, event_data: Mapping[str, object], channel_id: str, submitter_org: str
+        self, event_data: Mapping[str, object], channel_id: str, submitter_org: str,
+        *, internal: bool = False,
     ) -> str:
         """Submit a new event for ordering"""
-        return self.receive_event_result(event_data, channel_id, submitter_org).event_id
+        return self.receive_event_result(
+            event_data, channel_id, submitter_org, internal=internal
+        ).event_id
 
     def receive_event_result(
-        self, event_data: Mapping[str, object], channel_id: str, submitter_org: str
+        self, event_data: Mapping[str, object], channel_id: str, submitter_org: str,
+        *, internal: bool = False,
     ) -> EventAdmission:
         if self.status == OrderingStatus.MAINTENANCE:
             self.wait_for_active()
@@ -263,7 +277,7 @@ class OrderingService(OrderingLifecycleMixin):
         elif self._reuse_stable_event(event_id, channel_id, submitter_org, enriched_data, checked_tip):
             return EventAdmission(event_id, False)
         enriched_data["event_id"] = event_id
-        if enriched_data.get("event") in (BLOCK_CUT_EVENT, REJECTED_EVENT):
+        if is_reserved_event_type(enriched_data.get("event"), internal=internal):
             raise ValueError("Event type is reserved for ordering records")
         validate_storable_event(enriched_data)
 

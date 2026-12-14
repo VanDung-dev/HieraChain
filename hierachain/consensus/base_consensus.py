@@ -10,13 +10,13 @@ import logging
 import re
 from abc import ABC, abstractmethod
 from collections.abc import Mapping
-from typing import TypedDict
+from typing import Protocol, TypedDict, runtime_checkable
 
 import pyarrow as pa
 
-from hierachain.config.settings import settings
-from hierachain.core.block import Block
-from hierachain.security.verify.zk_verifier import ZKVerifier, get_zk_verifier
+from hierachain.config.settings import Settings, settings
+from hierachain.core.block import Block, calculate_merkle_from_list
+from hierachain.security.verify.zk_verifier import get_zk_verifier
 from hierachain.serialization import require_json_string
 
 logger = logging.getLogger(__name__)
@@ -27,6 +27,24 @@ def _is_event_structure_valid(event: object) -> bool:
     if not isinstance(event, dict):
         return False
     return "event" in event and "timestamp" in event
+
+
+@runtime_checkable
+class AuthorityManager(Protocol):
+    """Unified authority surface implemented by both PoA and PoF."""
+
+    @property
+    def authorities(self) -> set[str]: ...
+
+    def add_authority(
+        self, authority_id: str, metadata: Mapping[str, object] | None = None
+    ) -> bool: ...
+
+    def remove_authority(self, authority_id: str) -> bool: ...
+
+    def is_authority(self, authority_id: str) -> bool: ...
+
+    def can_create_block(self, authority_id: str | None = None) -> bool: ...
 
 
 class ConsensusConfig(TypedDict, total=False):
@@ -45,7 +63,7 @@ class BaseConsensus(ABC):
     in the HieraChain Ledger. It ensures that consensus algorithms
     work with the event-based model and support the hierarchical structure.
     """
-    __slots__ = ('config', 'name')
+    __slots__ = ('_settings', 'config', 'name')
 
     # Terms that should not appear in non-technical event fields
     FORBIDDEN_TERMS = ["transaction", "mining", "coin", "token", "wallet", "fee"]
@@ -65,14 +83,16 @@ class BaseConsensus(ABC):
         "timestamp"
     }
 
-    def __init__(self, name: str) -> None:
+    def __init__(self, name: str, settings_obj: Settings = settings) -> None:
         """
         Initialize the consensus mechanism.
         Args:
             name: Name of the consensus mechanism
+            settings_obj: Settings source (injectable for tests/hosts)
         """
         self.name: str = name
         self.config: ConsensusConfig = {}
+        self._settings: Settings = settings_obj
 
     def get_validator_count(self) -> int:
         """
@@ -178,92 +198,93 @@ class BaseConsensus(ABC):
         return f"{self.__class__.__name__}(name={self.name}, config={self.config})"
 
 
+def _trailing_consensus_events(events: list[dict[str, object]]) -> list[dict[str, object]]:
+    """Return the contiguous consensus_finalization tail, in block order."""
+    end: int = len(events)
+    while end > 0 and events[end - 1].get("event") == "consensus_finalization":
+        end -= 1
+    return events[end:]
+
+
 def _extract_zk_proof_data(block: Block) -> tuple[object, dict[str, object]]:
-    """Extract ZK proof and details from block events."""
+    """Extract ZK proof and details from the trailing consensus events."""
     events = block.to_event_list() if hasattr(block, 'to_event_list') else []
-    for event in events:
-        if event.get("event") == "consensus_finalization":
-            details = event.get("details", {})
-            if not isinstance(details, dict):
-                raise TypeError("Consensus finalization details must be an object")
+    for event in _trailing_consensus_events(events):
+        details = event.get("details", {})
+        if not isinstance(details, dict):
+            raise TypeError("Consensus finalization details must be an object")
+        if details.get("zk_proof") is not None:
             return details.get("zk_proof"), details
     return None, {}
+
+
+def _unfinalized_merkle_root(block: Block) -> str:
+    events = block.to_event_list()
+    unfinalized = events[: len(events) - len(_trailing_consensus_events(events))]
+    return calculate_merkle_from_list(unfinalized)
 
 
 def _build_public_inputs(
     block: Block,
     previous_block: Block | None,
-    details: Mapping[str, object]
+    details: Mapping[str, object],
+    *,
+    bind_block_merkle_roots: bool,
 ) -> dict[str, object]:
     """Build public inputs for ZK verification."""
-    old_state: object = details.get("previous_state")
-    if old_state is None and previous_block:
-        old_state = getattr(previous_block, 'merkle_root', None) or "genesis"
+    old_state: object
+    new_state: object
+    if bind_block_merkle_roots:
+        if previous_block is None:
+            raise ValueError("Previous block is required for ZK proof verification")
+        old_state = previous_block.merkle_root
+        new_state = _unfinalized_merkle_root(block)
+        if (
+            details.get("previous_state", old_state) != old_state
+            or details.get("current_state", new_state) != new_state
+        ):
+            raise ValueError("Declared ZK state roots do not match the block Merkle roots")
+    else:
+        old_state = details.get("previous_state")
+        if old_state is None and previous_block:
+            old_state = getattr(previous_block, "merkle_root", None) or "genesis"
+        new_state = details.get("current_state") or getattr(block, "merkle_root", None) or block.hash
 
     return {
         "old_state_root": old_state or "",
-        "new_state_root": (
-            details.get("current_state")
-            or getattr(block, 'merkle_root', None)
-            or block.hash
-        ),
+        "new_state_root": new_state,
         "block_index": block.index
     }
 
 
-def _verify_block_zk_proof(block: Block, previous_block: Block | None = None) -> bool:
+def _verify_block_zk_proof(
+    block: Block,
+    previous_block: Block | None = None,
+    *,
+    bind_block_merkle_roots: bool = False,
+    settings_obj: Settings = settings,
+) -> bool:
     """
     Verify ZK proof attached to a block's consensus event.
 
     Returns:
         True if ZK proof is valid or not required, False otherwise
     """
-    if not settings.ENABLE_ZK_PROOFS:
+    if not settings_obj.ENABLE_ZK_PROOFS:
         return True
 
     zk_proof, details = _extract_zk_proof_data(block)
 
     if zk_proof is None:
-        if settings.ZK_PROOF_REQUIRED_FOR_MAINCHAIN:
-            proof_events = [
-                event for event in block.to_event_list()
-                if event.get("event") == "proof_submission"
-            ]
-            if proof_events:
-                try:
-                    verifier: ZKVerifier = get_zk_verifier()
-                    for event in proof_events:
-                        metadata = event.get("metadata", {})
-                        encoded = event.get("zk_proof")
-                        if not isinstance(metadata, dict) or not isinstance(encoded, str):
-                            return False
-                        proof_bytes = bytes.fromhex(encoded)
-                        if not verifier.verify(proof_bytes, {
-                            "old_state_root": metadata.get("previous_merkle_root", ""),
-                            "new_state_root": metadata.get("latest_merkle_root", ""),
-                            "block_index": metadata.get("latest_block_index", 0),
-                            "sub_chain_name": event.get("sub_chain"),
-                        }):
-                            return False
-                except Exception:
-                    logger.exception("Could not verify proof submissions in block %s", block.index)
-                    return False
-                return True
-            logger.warning(
-                "Block %s: ZK proof required but missing",
-                block.index
-            )
-            return False
         return True
 
     try:
-        verifier = get_zk_verifier()
         public_inputs = _build_public_inputs(
-            block, previous_block, details
+            block, previous_block, details, bind_block_merkle_roots=bind_block_merkle_roots
         )
 
         zk_proof_bytes = bytes.fromhex(require_json_string(zk_proof))
-        return verifier.verify(zk_proof_bytes, public_inputs)
+        return get_zk_verifier().verify(zk_proof_bytes, public_inputs)
 
     except Exception as e:
         logger.error("ZK verification error in block %s: %s", block.index, e)

@@ -20,7 +20,7 @@ if TYPE_CHECKING:
     from hierachain.consensus.ordering.lifecycle import OrderingLifecycleHost
     from hierachain.consensus.ordering.metrics import OrderingMetrics
     from hierachain.consensus.ordering.storage import OrderingStorageHandler
-    from hierachain.error_mitigation.journal import EventJournal
+    from hierachain.journal.journal import EventJournal
 
 logger = logging.getLogger(__name__)
 
@@ -131,8 +131,20 @@ class OrderingBlockManager:
         chain_name = self.config.get("chain_name")
         if chain_name is not None and not isinstance(chain_name, str):
             raise TypeError("Ordering chain_name must be a string")
+        tip = self.storage_handler.last_block
+        if tip is not None and block.index == tip.index:
+            if tip.hash != block.hash:
+                raise RuntimeError(
+                    f"Refusing to publish divergent block at index {block.index}"
+                )
+            self.service._unconfirmed_block = None
+            return
+        if tip is not None and block.index < tip.index:
+            raise RuntimeError(
+                f"Refusing to publish stale block {block.index} behind tip {tip.index}"
+            )
         event_count, block_latency = self.storage_handler.save_block(block, chain_name)
-        bootstrap = getattr(self.service, "_bootstrap_blocks", None)
+        bootstrap = self.service._bootstrap_blocks
         if bootstrap is not None:
             bootstrap.append(block)
         self.commit_queue.put(block)

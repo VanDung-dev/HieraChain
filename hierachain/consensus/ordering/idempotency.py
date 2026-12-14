@@ -102,56 +102,13 @@ def admitted_at_from_journal(row: Mapping[str, object]) -> float | None:
     return value
 
 
-def is_live_duplicate(service: IdempotencyHost, event: PendingEvent) -> bool:
-    existing = service.pending_events.get(event.event_id)
-    if existing is not None:
-        assert_same_event(
-            event.event_id, event.channel_id, existing.channel_id,
-            existing.event_data, event.event_data,
-        )
-        return True
-
-    builder: BlockBuilder | None = getattr(service, "block_builder", None)
-    if builder is not None and event.event_id in builder.current_batch_ids:
-        batched = next(
-            (
-                item for item in builder.current_batch
-                if item.event_id == event.event_id
-            ),
-            None,
-        )
-        if batched is None:
-            raise ValueError(
-                f"Cannot verify existing event content for ID {event.event_id}"
-            )
-        assert_same_event(
-            event.event_id, event.channel_id, batched.channel_id,
-            batched.event_data, event.event_data,
-        )
-        return True
-
-    processed = service.storage_handler.processed_events.get(event.event_id)
-    if processed is not None:
-        assert_same_event(
-            event.event_id, event.channel_id, processed.channel_id,
-            processed.event_data, event.event_data,
-        )
-        return True
-    rejections: OrderingRejections | None = getattr(service, "rejections", None)
-    if rejections is not None and rejections.contains(event.event_id, event.channel_id):
-        kind, _ = find_stable_event(service, event.event_id, event.channel_id, event.event_data)
-        if kind != "rejected":
-            raise ValueError(f"Rejected event {event.event_id} is missing from the ordering journal")
-        return True
-    return False
-
-
-def find_stable_event(
+def _live_event_kind(
     service: IdempotencyHost,
     event_id: str,
     channel_id: str,
     candidate_data: dict[str, object],
-) -> tuple[str | None, dict[str, object] | None]:
+) -> str | None:
+    """Check the pending/batch/processed tiers, asserting content agreement."""
     found_kind: str | None = None
 
     pending = service.pending_events.get(event_id)
@@ -188,6 +145,31 @@ def find_stable_event(
             processed.event_data, candidate_data,
         )
         found_kind = found_kind or "processed"
+
+    return found_kind
+
+
+def is_live_duplicate(service: IdempotencyHost, event: PendingEvent) -> bool:
+    if _live_event_kind(
+        service, event.event_id, event.channel_id, event.event_data
+    ) is not None:
+        return True
+    rejections: OrderingRejections | None = getattr(service, "rejections", None)
+    if rejections is not None and rejections.contains(event.event_id, event.channel_id):
+        kind, _ = find_stable_event(service, event.event_id, event.channel_id, event.event_data)
+        if kind != "rejected":
+            raise ValueError(f"Rejected event {event.event_id} is missing from the ordering journal")
+        return True
+    return False
+
+
+def find_stable_event(
+    service: IdempotencyHost,
+    event_id: str,
+    channel_id: str,
+    candidate_data: dict[str, object],
+) -> tuple[str | None, dict[str, object] | None]:
+    found_kind: str | None = _live_event_kind(service, event_id, channel_id, candidate_data)
 
     if is_stored_duplicate(service, event_id, channel_id, candidate_data):
         found_kind = found_kind or "stored"

@@ -41,35 +41,8 @@ def _verify_chain_links(blocks: list[Block]) -> None:
 def _block_from_dict(
     data: Mapping[str, object], trusted_public_keys: dict[str, bytes]
 ) -> Block:
-    """Create a Block from dictionary data with hash verification."""
-    block = object.__new__(Block)
-    block.index = cast(int, data["index"])
-    block.timestamp = cast(float, data["timestamp"])
-    block.previous_hash = cast(str, data["previous_hash"])
-    block.nonce = cast(int, data.get("nonce", 0))
-    block.creator_id = cast(str | None, data.get("creator_id"))
-    block.signature = cast(str | None, data.get("signature"))
-    block.merkle_root = cast(str, data.get("merkle_root") or "")
-    block._events = convert_events_to_arrow(cast(Sequence[Mapping[str, object]], data["events"]))
-
-    calculated_merkle_root = block.calculate_merkle_root()
-    if block.merkle_root != calculated_merkle_root:
-        raise ValueError(
-            f"Block Merkle root MISMATCH! block={block.index} "
-            f"stored={block.merkle_root[:16]} "
-            f"computed={calculated_merkle_root[:16]}"
-        )
-
-    # Recompute hash and compare with stored hash.
-    # Verify the header only after checking the events against their Merkle root.
-    stored_hash = cast(str, data["hash"])
-    computed_hash = block.calculate_hash()
-    if stored_hash != computed_hash:
-        raise ValueError(
-            f"Block hash MISMATCH! block={block.index} "
-            f"stored={stored_hash[:16]} computed={computed_hash[:16]}"
-        )
-    block.hash = stored_hash
+    """Create a verified Block from persisted data and check its signature."""
+    block = Block.from_verified_dict(data)
     public_key = trusted_public_keys.get(block.creator_id)
     if not get_block_verifier().verify_block_signature(block, public_key=public_key).is_valid:
         raise ValueError(f"Block signature invalid or untrusted: index={block.index}")

@@ -15,7 +15,12 @@ from hierachain.consensus.ordering.idempotency import (
     event_content_fingerprint,
     get_ordered_event,
 )
-from hierachain.consensus.ordering.types import BLOCK_CUT_EVENT, EventStatus, PendingEvent
+from hierachain.consensus.ordering.types import (
+    BLOCK_CUT_EVENT,
+    REJECTED_EVENT,
+    EventStatus,
+    PendingEvent,
+)
 from hierachain.consensus.ordering.utils import generate_event_id, make_serializable
 from hierachain.core.event_contract import EventStorageError, validate_storable_event
 
@@ -24,7 +29,7 @@ if TYPE_CHECKING:
     from hierachain.consensus.ordering.lifecycle import OrderingLifecycleHost
     from hierachain.consensus.ordering.processor import OrderingProcessor
     from hierachain.consensus.ordering.rejections import OrderingRejections
-    from hierachain.error_mitigation.journal import EventJournal
+    from hierachain.journal.journal import EventJournal
 
 logger = logging.getLogger(__name__)
 
@@ -75,6 +80,7 @@ class OrderingRecovery:
         self.rejections: OrderingRejections | None = getattr(service, "rejections", None)
         self._committed_fingerprints: dict[str, bytes] = {}
         self._replayed_fingerprints: dict[str, tuple[str, bytes]] = {}
+        self._tombstoned_ids: set[str] = set()
 
     async def recover_state_async(self) -> None:
         """Recover state from the event journal by replaying events"""
@@ -100,7 +106,7 @@ class OrderingRecovery:
         count: int = 0
         skipped_events: int = 0
         
-        recovery_blocks = getattr(self.service, "_recovery_blocks", None)
+        recovery_blocks = self.service._recovery_blocks
         try:
             if recovery_blocks is not None:
                 for block in recovery_blocks:
@@ -110,7 +116,16 @@ class OrderingRecovery:
                             fingerprint = _fingerprint(event)
                             if self._committed_fingerprints.setdefault(event_id, fingerprint) != fingerprint:
                                 raise ValueError(f"Conflicting content for ordered event {event_id}")
-            for event_data in self.journal.replay():
+            entries = list(self.journal.replay())
+            self._tombstoned_ids = {
+                entity_id
+                for entry in entries
+                if isinstance(entry, dict)
+                and entry.get("event") == REJECTED_EVENT
+                and isinstance(entity_id := entry.get("entity_id"), str)
+                and entity_id
+            }
+            for event_data in entries:
                 result = await self._process_single_journal_entry(event_data)
                 if result == "restored":
                     count += 1
@@ -121,6 +136,7 @@ class OrderingRecovery:
         finally:
             self._committed_fingerprints.clear()
             self._replayed_fingerprints.clear()
+            self._tombstoned_ids.clear()
 
         return count, skipped_events
 
@@ -144,7 +160,13 @@ class OrderingRecovery:
             if _is_block_cut_marker(event_data):
                 await self._handle_block_cut_marker_async(event_data)
                 return "skipped"
-            
+
+            if event_data.get("event") == REJECTED_EVENT:
+                return "skipped"
+            if event_id in self._tombstoned_ids:
+                logger.warning("Skipping tombstoned poison event %s during recovery", event_id)
+                return "skipped"
+
             committed = self._committed_fingerprints.get(event_id)
             if committed is not None:
                 if committed != _fingerprint(event_data):

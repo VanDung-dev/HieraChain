@@ -16,14 +16,17 @@ from hierachain.consensus.ordering.types import OrderingStatus, PendingEvent
 if TYPE_CHECKING:
     from hierachain.consensus.ordering.block_builder import BlockBuilder
     from hierachain.consensus.ordering.certifier import EventCertifier
+    from hierachain.consensus.ordering.journal_lookup import JournalEventLookup
     from hierachain.consensus.ordering.metrics import OrderingMetrics
     from hierachain.consensus.ordering.rejections import OrderingRejections
     from hierachain.consensus.ordering.storage import OrderingStorageHandler
     from hierachain.core.block import Block
-    from hierachain.error_mitigation.journal import EventJournal
+    from hierachain.journal.journal import EventJournal
     from hierachain.security.identity_loader import NodeIdentity
 
 logger = logging.getLogger(__name__)
+
+_ACTIVATION_TIMEOUT_DEFAULT = -1.0
 
 
 class OrderingLifecycleHost(Protocol):
@@ -45,6 +48,8 @@ class OrderingLifecycleHost(Protocol):
     blocks_created: int
     enqueue_timeout: float
     _unconfirmed_block: Block | None
+    _bootstrap_blocks: list[Block] | None
+    _journal_lookup: JournalEventLookup
     _recovery_blocks: list[Block] | None
     _status: OrderingStatus
     _recovering: bool
@@ -60,6 +65,8 @@ class OrderingLifecycleHost(Protocol):
     def _reopen_resources(self) -> None: ...
 
     def _close_journals(self) -> None: ...
+
+    def compact_journal(self) -> int: ...
 
 
 class OrderingLifecycleMixin(OrderingLifecycleHost):
@@ -120,16 +127,20 @@ class OrderingLifecycleMixin(OrderingLifecycleHost):
             finally:
                 self.loop.close()
 
-    def wait_for_active(self, timeout: float | None = 5.0) -> bool:
+    def wait_for_active(self, timeout: float | None = _ACTIVATION_TIMEOUT_DEFAULT) -> bool:
         """
         Wait for the service to become active.
 
         Args:
             timeout: Maximum time to wait in seconds, or None to finish recovery.
+                When omitted, the configured activation timeout (default 5s) applies.
 
         Returns:
             True if active, False on timeout, shutdown, or processor failure.
         """
+        if timeout is not None and timeout < 0:
+            configured = getattr(self, "_activation_timeout", None)
+            timeout = configured if configured is not None else 5.0
         deadline = None if timeout is None else time.monotonic() + timeout
         while True:
             if self.should_stop.is_set() or not self.processing_thread or not self.processing_thread.is_alive():
@@ -166,7 +177,15 @@ class OrderingLifecycleMixin(OrderingLifecycleHost):
                 self.event_pool.not_full.notify_all()
             if self.processing_thread and self.processing_thread.is_alive():
                 # In-flight processing must finish before releasing its storage and writer lease.
-                self.processing_thread.join()
+                self.processing_thread.join(timeout=10)
+                if self.processing_thread.is_alive():
+                    logger.critical(
+                        "Ordering processing thread did not stop within 10s; proceeding with shutdown"
+                    )
+            try:
+                self.compact_journal()
+            except Exception:
+                logger.warning("Journal compaction during shutdown failed", exc_info=True)
             try:
                 self.storage_handler.close()
             finally:

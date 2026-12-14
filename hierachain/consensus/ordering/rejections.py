@@ -1,7 +1,8 @@
 import time
 
 from hierachain.consensus.ordering.types import REJECTED_EVENT, PendingEvent
-from hierachain.error_mitigation.journal import EventJournal
+from hierachain.journal.journal import EventJournal
+
 
 class OrderingRejections:
     def __init__(self, journal: EventJournal) -> None:

@@ -9,11 +9,10 @@ import time
 from _thread import RLock
 from collections import OrderedDict
 from collections.abc import Callable
-from typing import TypedDict
 
 import pyarrow as pa
 
-from hierachain.config.settings import settings
+from hierachain.config.settings import Settings, settings
 from hierachain.consensus.ordering.types import CertificationResult, PendingEvent
 from hierachain.consensus.ordering.utils import verify_event_signature
 from hierachain.core.block import EVENT_SCHEMA as _EVENT_SCHEMA
@@ -22,52 +21,26 @@ from hierachain.security.verify.zk_verifier import ZKVerifier
 logger = logging.getLogger(__name__)
 
 
-class _ZKProofResult(TypedDict):
-    verified: bool
-    required: bool
-    reason: str
-
-
-def _verify_zk_proof(event: PendingEvent) -> _ZKProofResult:
+def _verify_zk_proof(event: PendingEvent, settings_obj: Settings = settings) -> bool:
     """Verify ZK proof attached to an event."""
-    result: _ZKProofResult = {
-        "verified": False,
-        "required": settings.ZK_PROOF_REQUIRED_FOR_MAINCHAIN,
-        "reason": ""
-    }
-
     zk_proof_hex = event.event_data.get("zk_proof")
-    if zk_proof_hex is None:
-        if settings.ZK_PROOF_REQUIRED_FOR_MAINCHAIN:
-            result["reason"] = "ZK proof required but missing"
-            return result
-        result["verified"] = True
-        result["reason"] = "ZK proof not required"
-        return result
     if not isinstance(zk_proof_hex, str):
-        result["reason"] = "Invalid ZK proof format"
-        return result
+        return False
 
     try:
         zk_proof = bytes.fromhex(zk_proof_hex)
     except ValueError:
-        result["reason"] = "Invalid ZK proof format"
-        return result
+        return False
 
     details = event.event_data.get("details", {})
     if not isinstance(details, dict):
-        result["reason"] = "Invalid ZK proof inputs"
-        return result
+        return False
     public_inputs = {
         "old_state_root": details.get("previous_state", ""),
         "new_state_root": details.get("current_state", ""),
         "block_index": details.get("block_index", 0)
     }
-    verified = ZKVerifier(mode=settings.ZK_MODE).verify(zk_proof, public_inputs)
-    result["verified"] = verified
-    result["reason"] = "ZK proof valid" if verified else "ZK proof invalid"
-
-    return result
+    return ZKVerifier(mode=settings_obj.ZK_MODE).verify(zk_proof, public_inputs)
 
 
 def _validate_structure(
@@ -143,31 +116,38 @@ def _check_structure_and_fields(
 
 
 def _check_zk_proof(
-    event: PendingEvent, certification: CertificationResult,
+    event: PendingEvent, certification: CertificationResult, settings_obj: Settings = settings,
 ) -> None:
-    """Run ZK proof verification if enabled and still valid."""
-    if not certification["valid"]:
-        return
-    if not settings.ENABLE_ZK_PROOFS:
-        return
+    """Run ZK proof verification if enabled; a presented bad proof fails.
 
-    zk_result = _verify_zk_proof(event)
-    certification["zk_verified"] = zk_result["verified"]
-    if not zk_result["verified"] and zk_result["required"]:
-        certification["valid"] = False
-        certification["validation_errors"].append(
-            "ZK proof verification failed: "
-            f"{zk_result['reason']}"
+    Missing proofs are not rejected here: ZK is bound at main-chain proof
+    submission, where the required-for-mainchain setting is enforced.
+    """
+    if certification["valid"] and settings_obj.ENABLE_ZK_PROOFS:
+        presented = (
+            "zk_proof" in event.event_data
+            and event.event_data.get("zk_proof") is not None
         )
+        if not presented:
+            return
+        try:
+            verified: bool = _verify_zk_proof(event, settings_obj)
+        except Exception:
+            verified = False
+        certification["zk_verified"] = verified
+        if not verified:
+            certification["valid"] = False
+            certification["validation_errors"].append("ZK proof verification failed")
 
 
 class EventCertifier:
     """Event certification and validation"""
     
-    def __init__(self, max_history: int = 10000) -> None:
+    def __init__(self, max_history: int = 10000, settings_obj: Settings = settings) -> None:
         if max_history < 1:
             raise ValueError("Certification history must have a positive capacity")
         self.max_history: int = max_history
+        self._settings: Settings = settings_obj
         self._history_lock: RLock = threading.RLock()
         self.validation_rules: list[Callable[[dict[str, object]], bool]] = []
         self.certified_events: OrderedDict[str, CertificationResult] = OrderedDict()
@@ -221,7 +201,7 @@ class EventCertifier:
             verify_event_signature(event, certification)
 
         # 4. ZK verification
-        _check_zk_proof(event, certification)
+        _check_zk_proof(event, certification, self._settings)
 
         with self._history_lock:
             self.certified_events[event.event_id] = certification

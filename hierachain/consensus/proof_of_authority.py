@@ -14,7 +14,13 @@ from typing import TypedDict
 
 import pyarrow as pa
 
-from hierachain.consensus.base_consensus import BaseConsensus, ConsensusConfig, _verify_block_zk_proof
+from hierachain.config.settings import Settings, settings
+from hierachain.consensus.base_consensus import (
+    BaseConsensus,
+    ConsensusConfig,
+    _unfinalized_merkle_root,
+    _verify_block_zk_proof,
+)
 from hierachain.core.block import (
     Block,
     calculate_merkle_from_list,
@@ -49,7 +55,10 @@ class ProofOfAuthority(BaseConsensus):
         '_membership_epochs', '_last_seen_height', 'block_interval',
     )
 
-    def __init__(self, name: str = "ProofOfAuthority", block_interval: float | None = None) -> None:
+    def __init__(
+        self, name: str = "ProofOfAuthority", block_interval: float | None = None,
+        settings_obj: "Settings" = settings,
+    ) -> None:
         """
         Initialize Proof of Authority consensus.
         Args:
@@ -57,7 +66,7 @@ class ProofOfAuthority(BaseConsensus):
             block_interval: Optional spacing setting (None = 0.0, no additional delay).
                 Positive values retain the validation threshold of half this value.
         """
-        super().__init__(name)
+        super().__init__(name, settings_obj)
         self.authorities: set[str] = set()
         self.authority_metadata: dict[str, dict[str, object]] = {}
         self._authority_private_keys: dict[str, str] = {}
@@ -208,7 +217,9 @@ class ProofOfAuthority(BaseConsensus):
                 logger.debug("Block %d authority signature validation failed", block.index)
                 return False
 
-        zk_ok = _verify_block_zk_proof(block)
+        zk_ok = _verify_block_zk_proof(
+            block, previous_block, bind_block_merkle_roots=True, settings_obj=self._settings
+        )
         if not zk_ok:
             logger.debug("Block %d ZK proof verification failed", block.index)
             return False
@@ -263,12 +274,9 @@ class ProofOfAuthority(BaseConsensus):
     def _get_signature_metadata(self, block: Block) -> tuple[str, str, str, dict[str, object]] | None:
         """Extract authority_id, signature, public_key, and details from block."""
         events = block.to_event_list()
-        consensus_event = next(
-            (e for e in events if e.get("event") == "consensus_finalization"),
-            None
-        )
-        if not consensus_event:
+        if not events or events[-1].get("event") != "consensus_finalization":
             return None
+        consensus_event = events[-1]
 
         details = consensus_event.get("details", {})
         if not isinstance(details, dict):
@@ -306,14 +314,12 @@ class ProofOfAuthority(BaseConsensus):
             return False
 
         # Reconstruct the unfinalized block's hash by removing the consensus_finalization event
-        events = block.to_event_list()
-        unfinalized_events = [e for e in events if e.get("event") != "consensus_finalization"]
         unfinalized_hash = generate_hash({
             "index": block.index,
             "timestamp": block.timestamp,
             "previous_hash": block.previous_hash,
             "nonce": block.nonce,
-            "merkle_root": calculate_merkle_from_list(unfinalized_events),
+            "merkle_root": _unfinalized_merkle_root(block),
             "creator_id": block.creator_id
         })
 

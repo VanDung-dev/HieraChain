@@ -68,18 +68,42 @@ def verify_event_signature(event: PendingEvent, certification: CertificationResu
             certification["validation_errors"].append("Invalid signature")
         return
 
-    if isinstance(signature, str) and isinstance(sender, str):
-        details = event.event_data.get("details", {})
-        payload = details.get("payload") if isinstance(details, dict) else None
+    sender_value = sender if isinstance(sender, str) and sender else None
+    signature_value = signature if isinstance(signature, str) and signature else None
 
-        # Skip verification if no string payload to verify against
-        if not isinstance(payload, str):
-            return
+    if sender_value is None and signature_value is not None:
+        certification["valid"] = False
+        certification["validation_errors"].append("Invalid signature")
+        return
 
-        from hierachain.security.security_utils import verify_signature
-        if not verify_signature(sender.removeprefix("0x"), payload.encode('utf-8'), signature.removeprefix("0x")):
-            certification["valid"] = False
-            certification["validation_errors"].append("Invalid signature")
+    if sender_value is None:
+        return
+
+    if signature_value is None:
+        certification["valid"] = False
+        certification["validation_errors"].append("Invalid signature")
+        return
+
+    details = event.event_data.get("details", {})
+    payload = details.get("payload") if isinstance(details, dict) else None
+    if not isinstance(payload, str) or not payload:
+        certification["valid"] = False
+        certification["validation_errors"].append("Invalid signature")
+        return
+
+    from hierachain.security.security_utils import verify_signature
+
+    try:
+        verified: bool = verify_signature(
+            sender_value.removeprefix("0x"),
+            payload.encode("utf-8"),
+            signature_value.removeprefix("0x"),
+        )
+    except Exception:
+        verified = False
+    if not verified:
+        certification["valid"] = False
+        certification["validation_errors"].append("Invalid signature")
 
 
 def _verify_canonical_event(data: dict[str, object]) -> bool:
