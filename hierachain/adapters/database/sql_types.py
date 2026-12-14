@@ -1,5 +1,14 @@
 from collections.abc import Iterable, Iterator, Mapping, Sequence
+from decimal import Decimal
 from typing import Protocol, TypedDict, cast
+
+from hierachain.serialization import (
+    loads_json,
+    require_json_float,
+    require_json_int,
+    require_json_string,
+    require_optional_json_string,
+)
 
 
 class SQLRow(Protocol):
@@ -51,8 +60,39 @@ class StoredChain(TypedDict):
     pending_events: list[dict[str, object]]
 
 
+def stored_block_from_row(
+    block_row: SQLRow, events: list[dict[str, object]]
+) -> StoredBlock:
+    """Decode one DB block row at the storage boundary (fails loud on bad types)."""
+    metadata: dict[str, object] = {}
+    raw: object = None
+    try:
+        raw = block_row["metadata_json"]
+    except (KeyError, IndexError, TypeError):
+        raw = None
+    if raw:
+        decoded: object = loads_json(raw) if isinstance(raw, (str, bytes, bytearray)) else raw
+        if not isinstance(decoded, dict):
+            raise TypeError("Block metadata_json must decode to an object")
+        metadata = cast(dict[str, object], decoded)
+    timestamp_value: object = block_row["timestamp"]
+    if isinstance(timestamp_value, Decimal):
+        timestamp_value = float(timestamp_value)
+    return {
+        "index": require_json_int(block_row["index"]),
+        "events": events,
+        "timestamp": require_json_float(timestamp_value),
+        "previous_hash": require_json_string(block_row["previous_hash"]),
+        "nonce": require_json_int(block_row["nonce"]),
+        "hash": require_json_string(block_row["hash"]),
+        "merkle_root": require_optional_json_string(metadata.get("merkle_root")),
+        "creator_id": require_optional_json_string(metadata.get("creator_id")),
+        "signature": require_optional_json_string(metadata.get("signature")),
+    }
+
+
 def read_count(cursor: SQLCursor, column: str) -> int:
     row = cursor.fetchone()
     if row is None:
         raise TypeError("SQL COUNT query returned no row")
-    return cast(int, row[column])
+    return require_json_int(row[column])

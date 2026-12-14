@@ -23,6 +23,7 @@ class ChannelLedgerSuffix(TypedDict):
     records: list[JSONValue]
 
 
+@runtime_checkable
 class ChannelLedgerStorage(Protocol):
     def load_channel_records(self, channel_id: str, *, after_sequence: int = 0) -> ChannelLedgerSuffix: ...
 
@@ -34,6 +35,12 @@ class ChannelLedgerStorage(Protocol):
 
 @runtime_checkable
 class LedgerStorage(Protocol):
+    def save_block(self, block_data: Mapping[str, object]) -> bool: ...
+
+    def get_block_by_index(
+        self, index: int, chain_name: str | None = None,
+    ) -> Mapping[str, object] | None: ...
+
     def store_chain(self, chain: Blockchain) -> bool: ...
 
     def load_chain(self, chain_name: str) -> Mapping[str, object] | None: ...

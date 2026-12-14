@@ -5,6 +5,7 @@ Provides SQLite persistence for blockchain data by extending SQLBase.
 Uses sqlite3 module for connection management and SQL execution.
 """
 
+import os
 import sqlite3
 import threading
 import uuid
@@ -40,6 +41,14 @@ class SQLiteAdapter(SQLBase):
             self._keeper_connection = sqlite3.connect(self._memory_uri, uri=True, check_same_thread=False)
         try:
             self._init_schema()
+            if self._memory_uri is None:
+                for suffix in ("", "-wal", "-shm"):
+                    candidate = self.database_path + suffix
+                    try:
+                        if os.path.exists(candidate):
+                            os.chmod(candidate, 0o600)
+                    except OSError:
+                        pass
         except Exception:
             self.close()
             raise
@@ -57,6 +66,7 @@ class SQLiteAdapter(SQLBase):
                 # FULL sync is required before acknowledging durable blocks and proofs.
                 conn.execute("PRAGMA journal_mode=WAL;")
                 conn.execute("PRAGMA synchronous=FULL;")
+                conn.execute("PRAGMA busy_timeout=5000;")
                 conn.execute("PRAGMA cache_size=-64000;")  # 64MB cache size
                 yield conn
             except Exception:
