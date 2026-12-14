@@ -92,6 +92,13 @@ class WorldState:
         with self._lock:
             return len(self._states)
 
+    def restore(
+        self, states: Mapping[str, EntityState], tip_index: int, tip_hash: str
+    ) -> None:
+        with self._lock:
+            self._states = deepcopy(dict(states))
+            self._applied_blocks = {(tip_index, tip_hash)} if tip_hash else set()
+
     def clear(self) -> None:
         with self._lock:
             self._states.clear()
