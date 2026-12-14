@@ -16,16 +16,17 @@ import re
 import struct
 import threading
 import time
+import zlib
 from _thread import LockType
-from collections.abc import Generator, Mapping
+from collections.abc import Generator, Mapping, Set
 from pathlib import Path
-from typing import BinaryIO
+from typing import BinaryIO, cast
 
 import pyarrow as pa
 import pyarrow.parquet as pq
 
 from hierachain.core.block import EVENT_SCHEMA as _EVENT_SCHEMA
-from hierachain.error_mitigation.journal_codec import (
+from hierachain.journal.journal_codec import (
     _iterate_journal_batches,
     _pack_extra_fields,
     _process_details_field,
@@ -33,11 +34,11 @@ from hierachain.error_mitigation.journal_codec import (
     _serialize_data_field,
     _unpack_row_data,
 )
-from hierachain.error_mitigation.journal_constants import (
+from hierachain.journal.journal_constants import (
     _JOURNAL_MAX_FILE_SIZE,
     _JOURNAL_MAX_FRAME_SIZE,
 )
-from hierachain.error_mitigation.journal_io import (
+from hierachain.journal.journal_io import (
     _build_storage_path,
     _file_write_state,
     _is_parquet_file,
@@ -288,7 +289,10 @@ class EventJournal:
                     raise OSError(
                         f"Serialized journal frame exceeds {_JOURNAL_MAX_FRAME_SIZE} bytes"
                     )
-                for chunk in (struct.pack("<I", len(payload)), payload):
+                header = struct.pack(
+                    "<II", len(payload), zlib.crc32(payload) & 0xFFFFFFFF
+                )
+                for chunk in (header, payload):
                     remaining: memoryview[int] = memoryview(chunk)
                     while remaining:
                         self._synced_file_state = None
@@ -358,7 +362,7 @@ class EventJournal:
                     table = pq.read_table(handle, schema=self._schema)
                 for batch in table.to_batches():
                     for row in batch.to_pylist():
-                        yield _unpack_row_data(row)
+                        yield cast(dict[str, object], _unpack_row_data(row))
             except (OSError, ValueError, pa.ArrowException) as exc:
                 raise ValueError(f"Could not replay legacy Parquet journal {path}: {exc}") from exc
             return
@@ -456,6 +460,44 @@ class EventJournal:
                 logger.info("Event journal cleared (Arrow format).")
             except OSError as e:
                 logger.error("Failed to clear journal: %s", e)
+
+
+    def compact_journal(self, ordered_event_ids: Set[str]) -> int:
+        """Delete rotated archives whose records are all confirmed ordered.
+
+        The active file is never touched. Archives containing any
+        unconfirmed record, tombstone, or unreadable content are kept.
+        """
+        removed: int = 0
+        with self._lock:
+            for path in self._get_journal_files():
+                if path == self.active_log_file:
+                    continue
+                try:
+                    records = list(self._iter_parquet_file(path))
+                except Exception:
+                    logger.warning("Keeping unreadable journal archive %s during compaction", path)
+                    continue
+                droppable = all(
+                    (isinstance(record.get("event_id"), str) and record["event_id"] in ordered_event_ids)
+                    or record.get("event") == "$SYSTEM_BLOCK_CUT"
+                    for record in records
+                )
+                if not droppable:
+                    continue
+                try:
+                    descriptor = _open_storage_directory(path.parent)
+                    try:
+                        os.unlink(path.name, dir_fd=descriptor)
+                        os.fsync(descriptor)
+                    finally:
+                        os.close(descriptor)
+                    removed += 1
+                except OSError:
+                    logger.warning("Could not compact journal archive %s", path)
+        if removed:
+            logger.info("Journal compaction removed %d archive file(s)", removed)
+        return removed
 
 
 # Backward-compatible alias; the event ledger calls this an event journal.

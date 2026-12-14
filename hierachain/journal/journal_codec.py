@@ -3,15 +3,30 @@
 import json
 import logging
 from collections.abc import Generator, Iterable, Mapping
-from typing import BinaryIO, cast
+from typing import BinaryIO, TypedDict, cast
 
 import pyarrow as pa
 
-from hierachain.error_mitigation.journal_constants import _JOURNAL_DATA_MARKER
-from hierachain.error_mitigation.journal_io import _read_next_batch
+from hierachain.journal.journal_constants import _JOURNAL_DATA_MARKER
+from hierachain.journal.journal_io import _read_next_batch
 from hierachain.serialization import dumps_json, loads_json
 
 logger = logging.getLogger(__name__)
+
+
+class JournalRecord(TypedDict, total=False):
+    """One unpacked journal row with the fixed internal event shape."""
+
+    entity_id: str
+    event: str
+    timestamp: float
+    details: dict[str, object]
+    data: object
+    event_id: str
+    channel_id: str
+    submitted_by: str | None
+    sender: str | None
+    signature: str | None
 
 
 def _process_details_field(ev: dict[str, object]) -> None:
@@ -126,7 +141,7 @@ def _unpack_extra_field_content(row: dict[str, object], data_content: object) ->
     row["data"] = decoded
 
 
-def _unpack_row_data(row: dict[str, object]) -> dict[str, object]:
+def _unpack_row_data(row: dict[str, object]) -> JournalRecord:
     """Unpack details and extra data from a record row."""
     # Unpack 'details' map back to dict
     if details := row.get("details"):
@@ -136,7 +151,7 @@ def _unpack_row_data(row: dict[str, object]) -> dict[str, object]:
     # Unpack 'data' if it contains extra fields
     _unpack_extra_field_content(row, row.get("data"))
 
-    return row
+    return cast(JournalRecord, row)
 
 
 def _iterate_journal_batches(
@@ -155,6 +170,6 @@ def _iterate_journal_batches(
                 reader = pa.ipc.open_stream(batch_data)
                 batch = reader.read_next_batch()
             for row in batch.to_pylist():
-                yield _unpack_row_data(row)
+                yield cast(dict[str, object], _unpack_row_data(row))
         except (OSError, pa.ArrowException, StopIteration, ValueError) as arrow_err:
             raise ValueError(f"Corrupt Arrow batch in journal: {arrow_err}") from arrow_err

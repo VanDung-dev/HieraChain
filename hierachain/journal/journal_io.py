@@ -3,10 +3,11 @@
 import os
 import re
 import struct
+import zlib
 from pathlib import Path
 from typing import BinaryIO, Literal
 
-from hierachain.error_mitigation.journal_constants import (
+from hierachain.journal.journal_constants import (
     _JOURNAL_MAX_FRAME_SIZE,
 )
 
@@ -108,8 +109,16 @@ def _build_storage_path(data_root: Path, storage_dir: str) -> Path:
     return data_root.joinpath(*safe_parts) if safe_parts else data_root
 
 
+_ARROW_CONTINUATION = b"\xff\xff\xff\xff"
+
+
 def _read_next_batch(f: BinaryIO) -> bytes | None:
-    """Read the next length-prefixed batch from file."""
+    """Read the next length-prefixed batch from file, verifying its CRC32.
+
+    New frames are ``<len><crc32><payload>``; legacy frames are
+    ``<len><payload>`` where the payload starts with the Arrow IPC
+    continuation marker, which distinguishes the two framings.
+    """
     len_bytes = f.read(4)
     if not len_bytes:
         return None
@@ -120,10 +129,21 @@ def _read_next_batch(f: BinaryIO) -> bytes | None:
     msg_len = struct.unpack("<I", len_bytes)[0]
     if msg_len > _JOURNAL_MAX_FRAME_SIZE:
         raise ValueError(f"Journal frame length {msg_len} exceeds maximum")
+    peek = f.read(4)
+    if len(peek) < 4:
+        raise ValueError("Truncated journal file (incomplete frame header)")
+    crc: int | None
+    if peek == _ARROW_CONTINUATION:
+        crc = None
+        f.seek(-4, os.SEEK_CUR)
+    else:
+        crc = struct.unpack("<I", peek)[0]
     batch_data = f.read(msg_len)
 
     if len(batch_data) < msg_len:
         raise ValueError("Truncated journal file (incomplete batch data)")
+    if crc is not None and zlib.crc32(batch_data) & 0xFFFFFFFF != crc:
+        raise ValueError("Journal frame checksum mismatch")
 
     return batch_data
 
@@ -180,7 +200,11 @@ def _rename_safe_file(source: Path, target: Path) -> None:
 
 
 def _repair_truncated_active_file(path: Path) -> None:
-    """Discard an incomplete final frame before the active file is opened for append."""
+    """Discard an incomplete or corrupt final frame before opening for append.
+
+    Walks frames keeping only those with valid bounds and, for new-format
+    frames, a matching CRC32; truncates at the first invalid frame.
+    """
     file_size = path.stat().st_size
     valid_end: int = 0
     with _open_safe_file(path, "r+b", buffering=0) as handle:
@@ -192,11 +216,25 @@ def _repair_truncated_active_file(path: Path) -> None:
 
             frame_length = struct.unpack("<I", length_bytes)[0]
             if frame_length > _JOURNAL_MAX_FRAME_SIZE:
-                raise ValueError(f"Journal frame length {frame_length} exceeds maximum")
+                break
 
-            payload_start = valid_end + 4
+            peek = handle.read(4)
+            if len(peek) < 4:
+                break
+            payload_start: int
+            if peek == _ARROW_CONTINUATION:
+                crc: int | None = None
+                payload_start = valid_end + 4
+            else:
+                crc = struct.unpack("<I", peek)[0]
+                payload_start = valid_end + 8
             if frame_length > file_size - payload_start:
                 break
+            if crc is not None:
+                handle.seek(payload_start)
+                payload = handle.read(frame_length)
+                if zlib.crc32(payload) & 0xFFFFFFFF != crc:
+                    break
             valid_end = payload_start + frame_length
 
         if valid_end != file_size:
