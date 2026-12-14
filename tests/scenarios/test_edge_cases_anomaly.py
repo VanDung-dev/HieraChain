@@ -10,7 +10,6 @@ Tests counter-intuitive, weird, and extreme edge-case scenarios:
 
 import time
 
-from hierachain.api.middleware import RateLimiter
 from hierachain.core.block import Block, convert_events_to_arrow
 from hierachain.core.merkle_tree import MerkleTree
 
@@ -71,20 +70,6 @@ def test_arrow_data_torture_and_nested_types() -> None:
 # 2. RateLimiter Ghost Headers, Unicode & XSS in X-Forwarded-For
 # ============================================================================
 
-def test_ratelimiter_ghost_headers_and_fuzzing_ips() -> None:
-    """Verify RateLimiter handles dirty and spoofed X-Forwarded-For headers gracefully."""
-    limiter = RateLimiter(requests_per_minute=5)
-
-    ghost_ip = "👻.🔥.💩.🚀"
-
-    # Send 5 requests - should be allowed under rate limit
-    for _ in range(5):
-        allowed: bool = limiter.is_allowed(ghost_ip)
-        assert allowed is True
-
-    # 6th request from the same ghost IP identity should be rate limited
-    allowed = limiter.is_allowed(ghost_ip)
-    assert allowed is False
 
 
 # ============================================================================

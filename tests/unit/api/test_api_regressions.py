@@ -1,6 +1,7 @@
 """Authenticated HTTP regressions for P2 API behavior."""
 
 from collections.abc import Iterator
+from typing import cast
 from pathlib import Path
 
 import pytest
@@ -10,6 +11,7 @@ from fastapi.testclient import TestClient
 from hierachain.api.ledger import blocks, chains, depds
 from hierachain.config.settings import settings
 from hierachain.hierarchical.hierarchy_manager import HierarchyManager
+from hierachain.hierarchical.sub_chain.base import SubChain
 from hierachain.security.key_manager import KeyManager
 from hierachain.security.verify.api_key_verifier import APIKeyVerifier
 
@@ -37,10 +39,10 @@ def client(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> Iterator[tuple[Te
         manager.transaction_manager.journal.close()
 
 
-def test_subchain_registration_conflict_is_not_reported_as_created(client, monkeypatch: pytest.MonkeyPatch) -> None:
+def test_subchain_registration_conflict_is_not_reported_as_created(client: tuple[TestClient, HierarchyManager], monkeypatch: pytest.MonkeyPatch) -> None:
     http, manager = client
 
-    def race(*args, **kwargs) -> None:
+    def race(*args: object, **kwargs: object) -> None:
         raise ValueError("concurrent registration")
 
     monkeypatch.setattr(manager, "add_sub_chain", race)
@@ -50,20 +52,20 @@ def test_subchain_registration_conflict_is_not_reported_as_created(client, monke
     assert manager.get_sub_chain("conflicting") is None
 
 
-def test_failed_subchain_registration_stops_started_worker(client, monkeypatch: pytest.MonkeyPatch) -> None:
+def test_failed_subchain_registration_stops_started_worker(client: tuple[TestClient, HierarchyManager], monkeypatch: pytest.MonkeyPatch) -> None:
     http, manager = client
     attempted = []
 
-    def fail(_name, chain) -> None:
+    def fail(_name: str, chain: object, **_kwargs: object) -> None:
         attempted.append(chain)
         raise RuntimeError("metadata unavailable")
 
     stopped = []
     original_shutdown = chains.SubChain.shutdown
 
-    def shutdown(chain) -> None:
+    def shutdown(chain: object) -> None:
         stopped.append(chain)
-        original_shutdown(chain)
+        original_shutdown(cast(SubChain, chain))
 
     monkeypatch.setattr(manager, "add_sub_chain", fail)
     monkeypatch.setattr(chains.SubChain, "shutdown", shutdown)

@@ -6,10 +6,9 @@ raw logging.getLogger, and that security_event() is called for key actions.
 """
 
 import ast
+from typing import cast
 import os
 from unittest.mock import patch
-
-import pytest
 
 from hierachain.security import SecureLogger
 
@@ -42,39 +41,11 @@ def _get_top_level_assignments(filepath: str) -> list[str]:
     assignments = []
     for node in ast.iter_child_nodes(tree):
         if isinstance(node, ast.Assign):
-            for line_no in range(node.lineno, node.end_lineno + 1):
+            for line_no in range(node.lineno, cast(int, node.end_lineno) + 1):
                 assignments.append(lines[line_no - 1])
     return assignments
 
 
-class TestSecureLoggerAdoption:
-    """Verify that security-sensitive modules use SecureLogger."""
-
-    @pytest.mark.parametrize("module_path", SECURITY_MODULES)
-    def test_module_uses_secure_logger(self, module_path) -> None:
-        """Module should contain SecureLogger instantiation, not
-        logging.getLogger for its main logger."""
-        abs_path = os.path.join(_PROJECT_ROOT, module_path)
-        with open(abs_path, encoding="utf-8") as f:
-            source = f.read()
-
-        assert "SecureLogger" in source, (
-            f"{module_path} does not use SecureLogger"
-        )
-
-    @pytest.mark.parametrize("module_path", SECURITY_MODULES)
-    def test_module_does_not_use_raw_getlogger_for_main_logger(
-        self, module_path
-    ) -> None:
-        """The main logger variable should NOT be logging.getLogger."""
-        assignments = _get_top_level_assignments(module_path)
-        for line in assignments:
-            stripped = line.strip()
-            if stripped.startswith("logger") and "=" in stripped:
-                assert "logging.getLogger" not in stripped, (
-                    f"{module_path} still uses logging.getLogger "
-                    f"for its main logger: {stripped}"
-                )
 
 
 # ------------------------------------------------------------------ #

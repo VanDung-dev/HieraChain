@@ -1,6 +1,7 @@
 """Unit tests for API ledger event endpoints."""
 
 import threading
+from typing import cast
 from unittest.mock import patch
 
 import pytest
@@ -9,6 +10,7 @@ from fastapi import BackgroundTasks
 from hierachain.api.ledger.events import add_event
 from hierachain.api.ledger.schemas import EventRequest
 from hierachain.consensus.ordering.types import EventAdmission
+from hierachain.hierarchical.hierarchy_manager import HierarchyManager
 
 
 class _SubChain:
@@ -43,7 +45,7 @@ async def test_add_event_returns_authoritative_event_id() -> None:
             request,
             BackgroundTasks(),
             {"user_id": "tester"},
-            _Manager(sub_chain),
+            cast(HierarchyManager, _Manager(sub_chain)),
         )
 
     assert response.event_id == "evt-authoritative-id"

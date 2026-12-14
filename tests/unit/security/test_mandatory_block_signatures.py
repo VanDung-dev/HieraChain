@@ -95,6 +95,7 @@ def test_block_key_rotation_preserves_ordering_and_channel_history(
         second.processor.block_manager.commit_block(Block(0, [event]))
         blocks = second.storage_handler.get_blocks_from_db(0)
         assert [block.creator_id for block in blocks] == [old_identity.node_id, new_id]
+        assert tip is not None
         assert blocks[0].hash == tip.hash == blocks[1].previous_hash
         assert new_identity.node_id == old_identity.node_id
     finally:

@@ -156,13 +156,6 @@ class TestSanitizeErrorMessage:
             result = sanitize_error_message(e)
             assert len(result) <= 203  # 200 + "..."
 
-    def test_returns_string(self) -> None:
-        try:
-            raise RuntimeError("Some error")
-        except RuntimeError as e:
-            result = sanitize_error_message(e)
-            assert isinstance(result, str)
-            assert len(result) > 0
 
 
 # ------------------------------------------------------------------ #

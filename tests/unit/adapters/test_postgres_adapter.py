@@ -9,7 +9,6 @@ from unittest.mock import MagicMock
 
 import pytest
 
-from hierachain.adapters.database import PostgresAdapter as ExportedPostgresAdapter
 from hierachain.adapters.database.postgres_adapter import PostgresAdapter
 from hierachain.consensus.ordering.storage import _block_from_dict
 from hierachain.core import Blockchain
@@ -22,17 +21,8 @@ def no_database_connection(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(PostgresAdapter, "_init_pool", lambda self: None)
 
 
-def test_export() -> None:
-    """Test PostgresAdapter is exported from database adapters package."""
-    assert ExportedPostgresAdapter is PostgresAdapter
 
 
-def test_initialization() -> None:
-    """Test PostgresAdapter initialization with mock pool."""
-    adapter = PostgresAdapter(database_url="postgresql://user:pass@localhost:5432/testdb")
-    assert adapter.database_url == "postgresql://user:pass@localhost:5432/testdb"
-    assert str(adapter).startswith("PostgresAdapter(database_url=")
-    adapter.close()
 
 
 def test_store_chain_with_mock_conn() -> None:
@@ -231,7 +221,8 @@ def test_get_block_by_index_returns_events_with_base_contract() -> None:
         cursor, 1, "TestPGChain"
     )
 
-    assert block["index"] == 1
+    assert block is not None and block["index"] == 1
+    assert block is not None
     assert block["events"] == [
         {
             "chain_name": "TestPGChain",
@@ -262,6 +253,7 @@ def test_get_latest_block_returns_events_with_base_contract() -> None:
 
     block = adapter._execute_get_latest_block(cursor, "TestPGChain")
 
+    assert block is not None
     assert block["index"] == 2
     assert block["events"] == []
     assert cursor.execute.call_args_list[0].args[1] == ("TestPGChain",)

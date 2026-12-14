@@ -21,7 +21,7 @@ from hierachain.hierarchical.hierarchy_manager import HierarchyManager
 from hierachain.security.identity_loader import NodeIdentity
 from hierachain.security.key_manager import KeyManager
 from hierachain.security.verify.api_key_verifier import APIKeyVerifier
-from tests.test_infra import load_registry_snapshot, require_channel, require_registry_storage, synchronize_call
+from tests.support.infra import load_registry_snapshot, require_channel, require_registry_storage, synchronize_call
 
 
 @pytest.fixture(autouse=True)

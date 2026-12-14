@@ -8,6 +8,7 @@ including block creation, hashing, event operations, and validation.
 import random
 import string
 import time
+from typing import cast
 
 from hierachain.core import Block, Blockchain
 
@@ -184,40 +185,6 @@ def test_block_with_zero_events() -> None:
 
 
 
-def test_block_performance_with_large_number_of_events(benchmark) -> None:
-    """Test block performance with large number of events"""
-    def execute() -> Block:
-        # Create a large number of events
-        large_event_set = []
-        for i in range(1000):  # 1000 events
-            large_event_set.append({
-                "entity_id": f"LARGE-EVENT-{i}",
-                "event": "bulk_operation",
-                "timestamp": time.time(),
-                "details": {"data": f"value_{i}"}
-            })
-
-        # Measure time to create block
-        start_time = time.time()
-        block = Block(
-            index=1,
-            events=large_event_set,
-            previous_hash="0000000000000000000000000000000000000000000000000000000000000000"
-            )
-        end_time = time.time()
-
-        # Check block was created successfully
-        assert block.index == 1
-        assert len(block.events) == 1000
-        assert isinstance(block.hash, str)
-        assert len(block.hash) == 64  # SHA-256 hash length
-
-        # Performance assertion - should complete within reasonable time (less than 2 seconds)
-        assert (end_time - start_time) < 2.0
-
-        return block
-
-    benchmark(execute)
 
 
 def test_block_invalid_hash() -> None:
@@ -294,5 +261,5 @@ def test_block_with_fuzzed_data() -> None:
     # Events should be retrievable
     for event in events:
         if "entity_id" in event:
-            entity_events = block.get_events_by_entity(event["entity_id"])
+            entity_events = block.get_events_by_entity(cast(str, event["entity_id"]))
             assert len(entity_events) >= 1

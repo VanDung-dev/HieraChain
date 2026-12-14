@@ -654,7 +654,7 @@ def test_ambiguous_event_append_is_reconciled_once_without_duplicate_journal_row
 def test_transaction_event_markers_round_trip_as_top_level_journal_fields(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    from hierachain.error_mitigation.journal import TransactionJournal
+    from hierachain.journal.journal import TransactionJournal
 
     monkeypatch.chdir(tmp_path)
     journal = TransactionJournal(storage_dir="ordering", active_log_name="events.arrow")
@@ -689,7 +689,7 @@ def test_participant_keeps_prepared_payload_until_both_events_are_ordered() -> N
     ))
     chain._tx_manager.store_pending(tx_id, _payload(), is_source=True)
 
-    def execute(_tx_id: str, _pending: Mapping[str, object]) -> bool:
+    def execute(_tx_id: str, _pending: Mapping[str, object], **_kwargs: object) -> bool:
         if not event_journal.records:
             event_journal.records.extend(
                 {
@@ -724,7 +724,7 @@ def test_participant_keeps_pending_when_ordering_ack_has_no_durable_events() -> 
     chain._transaction_event_markers = None
     chain.ordering_service = cast(OrderingService, SimpleNamespace(journal=_EventJournal()))
     chain._tx_manager.store_pending(tx_id, _payload(), is_source=True)
-    setattr(chain, "_execute_commit", lambda _tx_id, _pending: True)
+    setattr(chain, "_execute_commit", lambda _tx_id, _pending, **_kwargs: True)
 
     assert chain.commit_transaction(tx_id) is False
     assert tx_id in chain.pending_transactions
@@ -839,7 +839,9 @@ def test_real_hierarchy_restart_recovers_entity_state_and_committed_transaction(
         assert source is not None and destination is not None
         initial_data = {"asset_type": "equipment"}
         assert source.register_entity("asset-1", initial_data)
+        assert source.flush_pending_and_finalize(timeout=10.0) is not None
         assert destination.register_entity("asset-1", initial_data)
+        assert destination.flush_pending_and_finalize(timeout=10.0) is not None
 
         monkeypatch.setattr(destination, "commit_transaction", lambda _tx_id: False)
         tx_id = manager.initiate_cross_chain_transaction(
@@ -888,6 +890,7 @@ def test_real_hierarchy_restart_recovers_entity_state_and_committed_transaction(
         assert destination_info is not None and destination_info["asset_type"] == "equipment"
         assert source_info.get("current_operation") is None
         assert source.start_domain_operation("asset-1", "inspection")
+        assert source.flush_pending_and_finalize(timeout=10.0) is not None
         inspection = source.get_entity_info("asset-1")
         assert inspection is not None and inspection["current_operation"] == "inspection"
         assert not source.start_domain_operation("asset-1", "approval")
@@ -914,9 +917,8 @@ def test_real_hierarchy_restart_recovers_entity_state_and_committed_transaction(
         recovered.close()
 
 
-@pytest.mark.parametrize("failure", [False, True])
-def test_domain_chain_can_replace_generic_restored_placeholder(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, failure: bool,
+def test_generic_restored_placeholder_is_not_promoted_and_still_recovers(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     from hierachain.hierarchical.hierarchy_manager import HierarchyManager
     from hierachain.hierarchical.sub_chain import SubChain
@@ -941,18 +943,13 @@ def test_domain_chain_can_replace_generic_restored_placeholder(
         placeholder = manager.get_sub_chain("payments")
         assert type(placeholder) is SubChain
         pending_id = placeholder.add_event({"entity_id": "payment", "event": "reviewed"})
-        if failure:
-            with monkeypatch.context() as patch:
-                patch.setattr(manager.storage, "store_chain", lambda _chain: False)
-                with pytest.raises(RuntimeError, match="Failed to persist DomainChain"):
-                    manager.create_sub_chain("payments", "finance")
-            assert manager.get_sub_chain("payments") is placeholder
-            assert placeholder.ordering_service.status is OrderingStatus.ACTIVE
-        else:
-            assert manager.create_sub_chain("payments", "finance")
-            assert isinstance(manager.get_sub_chain("payments"), DomainChain)
-            assert placeholder.ordering_service.status is OrderingStatus.SHUTDOWN
+
+        assert manager.create_sub_chain("payments", "finance") is False
+        assert manager.get_sub_chain("payments") is placeholder
+        assert placeholder.ordering_service.status is OrderingStatus.ACTIVE
+
         current = manager.get_sub_chain("payments")
+        current.flush_pending_and_finalize(timeout=10.0)
         assert current.pending_events == []
         assert [block.hash for block in current.chain][:len(before)] == before
         events = [event.get("event_id") for block in current.chain for event in block.to_event_list()]
@@ -964,8 +961,7 @@ def test_domain_chain_can_replace_generic_restored_placeholder(
 
     manager = HierarchyManager()
     try:
-        expected = SubChain if failure else DomainChain
-        assert type(manager.get_sub_chain("payments")) is expected
+        assert type(manager.get_sub_chain("payments")) is SubChain
     finally:
         manager.close()
 
@@ -1016,6 +1012,9 @@ def test_restore_uses_domain_chains_only_for_unresolved_participants(monkeypatch
             self.registered_sub_chains: set[str] = set()
             self.pending_events: list[dict[str, object]] = []
 
+        def _restore_pending_from_journal(self) -> None:
+            return None
+
     class _Chain:
         def __init__(self, name: str, domain_type: str, **_kwargs: object) -> None:
             self.name: str = name
@@ -1047,10 +1046,66 @@ def test_restore_uses_domain_chains_only_for_unresolved_participants(monkeypatch
         "_create_storage",
         staticmethod(lambda: _Storage()),
     )
-    monkeypatch.setattr("hierachain.hierarchical.sub_chain.SubChain", _Chain)
+    monkeypatch.setattr("hierachain.hierarchical.chain_factory.SubChain", _Chain)
     monkeypatch.setattr("hierachain.domains.chains.domain_chain.DomainChain", _DomainParticipant)
 
     manager = hierarchy_module.HierarchyManager()
 
     assert isinstance(manager.get_sub_chain("source"), _DomainParticipant)
     assert type(manager.get_sub_chain("unrelated")) is _Chain
+
+
+def test_manual_operation_blocked_while_reserved_and_commit_skips_revalidation(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import time
+
+    from hierachain.adapters.database.sqlite_adapter import SQLiteAdapter
+
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setenv("HRC_STORAGE_BACKEND", "sqlite")
+    monkeypatch.setattr(
+        settings, "DATABASE_URL", f"sqlite:///{tmp_path / 'metadata.db'}"
+    )
+    monkeypatch.setattr(settings, "CROSS_LEVEL_SYNC_ENABLED", False)
+
+    manager = HierarchyManager()
+    try:
+        assert isinstance(manager.storage, SQLiteAdapter)
+        assert manager.create_sub_chain("source", "finance")
+        source = manager.get_sub_chain("source")
+        assert source is not None
+        assert source.register_entity("asset-1", {"asset_type": "equipment"})
+        assert source.flush_pending_and_finalize(timeout=10.0) is not None
+
+        tx_id = "tx-reservation-fault-injection"
+        assert source.prepare_transaction(tx_id, _payload(), is_source=True)
+
+        assert not source.start_operation("asset-1", "inspection", {})
+        assert not source.start_domain_operation("asset-1", "inspection")
+
+        monkeypatch.setattr(
+            source, "validate_domain_operation", lambda *_args, **_kwargs: False
+        )
+        committed: bool = False
+        for _ in range(100):
+            if source.commit_transaction(tx_id):
+                committed = True
+                break
+            time.sleep(0.1)
+        assert committed
+        info = source.get_entity_info("asset-1")
+        assert info is not None and info.get("current_operation") is None
+
+        monkeypatch.undo()
+        assert source.start_domain_operation("asset-1", "inspection")
+        assert source.complete_domain_operation("asset-1", "inspection")
+
+        tx_id2 = "tx-reservation-rollback"
+        assert source.prepare_transaction(tx_id2, _payload(), is_source=True)
+        assert not source.start_operation("asset-1", "inspection", {})
+        assert source.rollback_transaction(tx_id2)
+        assert source.start_domain_operation("asset-1", "inspection")
+        assert source.complete_domain_operation("asset-1", "inspection")
+    finally:
+        manager.close()

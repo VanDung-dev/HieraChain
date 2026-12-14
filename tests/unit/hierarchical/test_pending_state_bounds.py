@@ -9,6 +9,7 @@ from unittest.mock import Mock
 import pytest
 
 from hierachain.config.settings import settings
+from hierachain.consensus.ordering.service import OrderingService
 from hierachain.consensus.ordering.types import EventAdmission
 from hierachain.core.block import Block
 from hierachain.hierarchical.sub_chain import SubChain
@@ -21,14 +22,14 @@ def test_subchain_pending_events_are_bounded(monkeypatch: pytest.MonkeyPatch) ->
     monkeypatch.setattr(SubChain, "_PENDING_EVENTS_LIMIT", 3)
     chain = object.__new__(SubChain)
     chain.name = "bounded"
-    chain.lock = threading.Lock()
+    chain.lock = threading.RLock()
     chain.pending_events = []
-    chain.ordering_service = SimpleNamespace(
+    chain.ordering_service = cast(OrderingService, SimpleNamespace(
         receive_event_result=Mock(side_effect=lambda **kwargs: EventAdmission(
             f"id-{kwargs['event_data']['entity_id']}", True,
         )),
         is_event_in_flight=Mock(return_value=True),
-    )
+    ))
 
     for index in range(6):
         chain.add_event({"entity_id": f"entity-{index}", "event": "created"})
@@ -36,13 +37,14 @@ def test_subchain_pending_events_are_bounded(monkeypatch: pytest.MonkeyPatch) ->
     assert [event["entity_id"] for event in chain.pending_events] == [
         "entity-3", "entity-4", "entity-5"
     ]
-    chain.ordering_service.is_event_in_flight.return_value = False
+    cast(Mock, chain.ordering_service.is_event_in_flight).return_value = False
     assert chain.add_event({"entity_id": "entity-1", "event": "created"}) == "id-entity-1"
     assert [event["entity_id"] for event in chain.pending_events] == ["entity-3", "entity-4", "entity-5"]
 
 
 def test_committed_blocks_remove_their_pending_events() -> None:
     block = SimpleNamespace(
+        index=1,
         to_event_list=lambda: [{"event_id": "id-1"}, {"event_id": "id-2"}],
     )
     sub_chain = SimpleNamespace(
@@ -52,6 +54,8 @@ def test_committed_blocks_remove_their_pending_events() -> None:
         add_block=Mock(return_value=True),
         world_state=SimpleNamespace(apply_block=Mock()),
         auto_submit_proof_if_needed=Mock(),
+        _maybe_write_snapshot=Mock(),
+        _apply_committed_block=lambda block: sub_chain.world_state.apply_block(block),
     )
 
     assert _process_and_finalize_single_block(cast(SubChain, sub_chain), cast(Block, block))

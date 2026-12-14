@@ -85,25 +85,22 @@ print(json.dumps({
 
 
 def test_kubernetes_environment_aliases_are_read() -> None:
-    """Legacy Kubernetes names map to node, peer, P2P-port, and Redis settings."""
+    """Legacy Kubernetes names map to node and Redis settings."""
     result = _run_settings_probe(
         REPOSITORY_ROOT,
         {
             "NODE_ID": "legacy-node-2",
-            "NODE_PORT": "5002",
-            "PEERS": "node1@node1:5001, node3@node3:5003",
             "HRC_REDIS_HOST": "redis.hierachain.svc",
             "HRC_REDIS_PORT": "6380",
         },
         """
 import json
 from hierachain.config.settings import Settings
+_config = Settings()
 print(json.dumps({
-    'node_id': Settings.NODE_ID,
-    'p2p_port': Settings.P2P_PORT,
-    'peers': Settings.P2P_PEERS,
-    'redis_host': Settings.REDIS_HOST,
-    'redis_port': Settings.REDIS_PORT,
+    'node_id': _config.NODE_ID,
+    'redis_host': _config.REDIS_HOST,
+    'redis_port': _config.REDIS_PORT,
 }))
 """,
     )
@@ -112,38 +109,13 @@ print(json.dumps({
     config = json.loads(result.stdout.strip().splitlines()[-1])
     assert config == {
         "node_id": "legacy-node-2",
-        "p2p_port": 5002,
-        "peers": ["node1@node1:5001", "node3@node3:5003"],
         "redis_host": "redis.hierachain.svc",
         "redis_port": 6380,
     }
 
 
-def test_kubernetes_deployment_peer_seeds_include_runtime_node_ids() -> None:
-    manifest = (REPOSITORY_ROOT / "docker/k8s/node-deployment.yaml").read_text()
-    for seed_list in (
-        "node2@hierachain-node2:5002,node3@hierachain-node3:5003,"
-        "node4@hierachain-node4:5004",
-        "node1@hierachain-node1:5001,node3@hierachain-node3:5003,"
-        "node4@hierachain-node4:5004",
-        "node1@hierachain-node1:5001,node2@hierachain-node2:5002,"
-        "node4@hierachain-node4:5004",
-        "node1@hierachain-node1:5001,node2@hierachain-node2:5002,"
-        "node3@hierachain-node3:5003",
-    ):
-        assert f'value: "{seed_list}"' in manifest
 
 
-def test_cli_default_node_configuration_uses_settings_value() -> None:
-    from click.testing import CliRunner
-
-    from hierachain.cli import hrc
-
-    result = CliRunner().invoke(hrc, ["--help"])
-
-    assert result.exit_code == 0
-    assert "data/config.yaml" in result.output
-    assert Settings.CLI_CONFIG_FILE == "data/config.yaml"
 
 
 def test_unsupported_master_key_settings_fail_closed() -> None:
@@ -162,4 +134,4 @@ def test_unsupported_master_key_settings_fail_closed() -> None:
 def test_environment_master_key_alias_remains_accepted() -> None:
     """Keep the existing environment-secret behavior while dropping unused metadata."""
     with patch.dict(os.environ, {"HRC_MASTER_KEY_SOURCE": "env"}, clear=True):
-        assert "master_key" not in Settings.get_auth_config()
+        assert "master_key" not in Settings().get_auth_config()

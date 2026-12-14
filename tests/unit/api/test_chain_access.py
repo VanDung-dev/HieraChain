@@ -192,13 +192,14 @@ def test_websocket_subscription_and_live_revocation(setup: ChainAccessSetup) -> 
                 bob.receive_json()
                 bob.send_json({"type": "subscribe", "chain_name": "private"})
                 assert bob.receive_json()["type"] == "error"
-                message: dict[str, object] = {"type": "event", "chain_name": "private", "data": {"secret": 1}}
-                portal.call(ws_manager.broadcast_to_all, message)
+                alice.send_json({"type": "subscribe", "chain_name": "private"})
+                assert alice.receive_json()["type"] == "subscribed"
+                portal.call(ws_manager.broadcast_event, "private", {"secret": 1})
                 assert alice.receive_json()["data"] == {"secret": 1}
                 bob.send_json({"type": "ping", "timestamp": 1})
                 assert bob.receive_json()["type"] == "pong"
                 assert manager.revoke_organization_from_chain("org-a", "private")
-                portal.call(ws_manager.broadcast_to_all, message)
+                portal.call(ws_manager.broadcast_event, "private", {"secret": 1})
                 alice.send_json({"type": "ping", "timestamp": 2})
                 assert alice.receive_json()["type"] == "pong"
 
@@ -215,11 +216,11 @@ def test_existing_websocket_observes_first_assignment_and_backend_failure(
             bob.send_json({"type": "subscribe", "chain_name": "public", "event_types": ["created"]})
             assert bob.receive_json()["type"] == "subscribed"
             message: dict[str, object] = {"type": "event", "chain_name": "public", "data": {"value": 1}}
-            portal.call(ws_manager.broadcast_to_event_type, "public", "created", message)
+            portal.call(ws_manager.broadcast_event, "public", {"value": 1})
             assert bob.receive_json()["data"] == {"value": 1}
             assert manager.assign_organization_to_chain("org-a", "public", permissions=["read"])
             portal.call(ws_manager.broadcast_to_chain, "public", message)
-            portal.call(ws_manager.broadcast_to_event_type, "public", "created", message)
+            portal.call(ws_manager.broadcast_event, "public", {"value": 1})
             bob.send_json({"type": "ping"})
             assert bob.receive_json()["type"] == "pong"
             assert "public" not in client.get("/ws/status", headers=headers["bob"]).json()["stats"]["chains"]

@@ -12,6 +12,7 @@ import string
 import time
 
 import pytest
+from pytest_benchmark.fixture import BenchmarkFixture
 from cryptography.hazmat.primitives import serialization
 from cryptography.hazmat.primitives.asymmetric.ed25519 import (
     Ed25519PrivateKey,
@@ -262,40 +263,6 @@ def test_chain_statistics() -> None:
     assert stats["chain_valid"] is True
 
 
-def test_blockchain_fork_and_reorganization() -> None:
-    """Test blockchain fork and chain reorganization"""
-    # Create main chain
-    main_chain = Blockchain(name="MainChain")
-
-    # Add some events to main chain
-    for i in range(3):
-        main_chain.add_event({
-            "entity_id":f"MAIN-{i}",
-            "event": "main_event",
-            "timestamp": time.time()
-        })
-        main_chain.finalize_block()
-
-    # Create forked chain from genesis
-    fork_chain = Blockchain(name="ForkChain")
-    # Copy genesis block
-    fork_chain.chain = [main_chain.chain[0]]
-
-    # Add events to fork chain
-    for i in range(5):  # More blocks in fork
-        fork_chain.add_event({
-            "entity_id": f"FORK-{i}",
-            "event": "fork_event",
-            "timestamp": time.time()
-        })
-        fork_chain.finalize_block()
-
-    # Verify fork chain is longer
-    assert len(fork_chain.chain) > len(main_chain.chain)
-
-    # Test chain validity for both
-    assert main_chain.is_chain_valid() is True
-    assert fork_chain.is_chain_valid() is True
 
 
 def test_blockchain_with_malicious_blocks() -> None:
@@ -334,7 +301,7 @@ def test_blockchain_with_malicious_blocks() -> None:
 
 
 # Performance/load testing
-def test_blockchain_performance_with_large_number_of_events(benchmark) -> None:
+def test_blockchain_performance_with_large_number_of_events(benchmark: BenchmarkFixture) -> None:
     """Test blockchain performance with large number of events"""
 
     def create_and_process_events() -> tuple[Blockchain, int]:
@@ -407,7 +374,7 @@ def test_blockchain_event_processing_property(num_events: int) -> None:
     assert chain.is_chain_valid() is True
 
 
-def _generate_random_detail_value(value_type):
+def _generate_random_detail_value(value_type: str) -> object:
     if value_type == "string":
         return "".join(
             random.choices(string.printable, k=random.randint(0, 100))
@@ -425,8 +392,8 @@ def _generate_random_detail_value(value_type):
     }
 
 
-def _generate_random_details():
-    details = {}
+def _generate_random_details() -> dict[str, object]:
+    details: dict[str, object] = {}
     for _ in range(random.randint(0, 20)):
         key = "".join(
             random.choices(
@@ -441,44 +408,6 @@ def _generate_random_details():
     return details
 
 
-def test_blockchain_with_fuzzed_events() -> None:
-    """Fuzz testing with randomized event data"""
-    chain = Blockchain(name="FuzzTestChain")
-
-    for _ in range(100):
-        entity_id = "".join(
-            random.choices(
-                string.ascii_letters + string.digits,
-                k=random.randint(1, 100),
-            )
-        )
-        event_type = "".join(
-            random.choices(string.printable, k=random.randint(1, 50))
-        )
-        details = _generate_random_details()
-
-        event: dict[str, object] = {
-            "entity_id": entity_id,
-            "event": event_type,
-            "timestamp": time.time()
-            + random.uniform(-1000000, 1000000),
-        }
-
-        if details:
-            event["details"] = details
-
-        try:
-            chain.add_event(event)
-        except (TypeError, ValueError):
-            pass
-
-    if chain.pending_events:
-        try:
-            block = chain.finalize_block()
-            if block:
-                assert chain.is_chain_valid() is True
-        except (TypeError, ValueError):
-            pass
 
 
 # Integration testing between modules

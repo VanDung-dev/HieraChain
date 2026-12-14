@@ -2,11 +2,15 @@ from types import SimpleNamespace
 from typing import Never, cast
 
 import pyarrow as pa
+from collections.abc import Callable
+from typing import cast
+
 import pytest
 
 from hierachain.core import event_query
 from hierachain.core.block import Block
 from hierachain.core.blockchain import Blockchain
+from hierachain.core.event_query import EventPageRow
 
 
 def _append(chain: Blockchain, events: list[dict[str, object]]) -> None:
@@ -43,7 +47,7 @@ def test_index_queries_do_not_read_blocks(
         pytest.fail("Indexed query must not read block event data")
 
     monkeypatch.setattr(Block, "events", property(unexpected))
-    assert len(chain.get_event_page(limit=1, **filters)) == expected
+    assert len(cast(Callable[..., list[dict[str, object]]], chain.get_event_page)(limit=1, **filters)) == expected
 
 
 def test_combined_filters_and_payload_ownership(chain: Blockchain) -> None:
@@ -89,7 +93,7 @@ def test_event_pages_keep_order_and_exclude_pending(chain: Blockchain, indexed: 
     after: tuple[int, int] | None = None
     for _ in range(5):
         if indexed:
-            rows = chain.get_event_page(entity_id="shared", limit=17, after=after)
+            rows: list[EventPageRow] = chain.get_event_page(entity_id="shared", limit=17, after=after)
         else:
             rows = event_query.select_event_page(chain.chain, entity_id="shared", limit=17, after=after)
         if not rows:

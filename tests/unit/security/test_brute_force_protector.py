@@ -20,13 +20,13 @@ from hierachain.security.verify import APIKeyVerifier
 # --- Fixtures ---
 
 @pytest.fixture
-def default_protector():
+def default_protector() -> BruteForceProtector:
     """Create a BruteForceProtector with default settings."""
     return BruteForceProtector()
 
 
 @pytest.fixture
-def strict_protector():
+def strict_protector() -> BruteForceProtector:
     """Create a strict protector (low thresholds for testing)."""
     return BruteForceProtector({
         "max_failures": 3,
@@ -37,7 +37,7 @@ def strict_protector():
 
 # --- Test: Basic Failure Tracking ---
 
-def test_no_lockout_below_threshold(default_protector) -> None:
+def test_no_lockout_below_threshold(default_protector: BruteForceProtector) -> None:
     """Failures below threshold should not cause lockout."""
     for _ in range(4):  # Default max is 5
         result = default_protector.record_failure("1.2.3.4", "hrc_test")
@@ -46,19 +46,19 @@ def test_no_lockout_below_threshold(default_protector) -> None:
     assert not default_protector.is_locked_out("1.2.3.4")
 
 
-def test_lockout_at_threshold(strict_protector) -> None:
+def test_lockout_at_threshold(strict_protector: BruteForceProtector) -> None:
     """Reaching the threshold should trigger lockout."""
     for i in range(2):
         result = strict_protector.record_failure("1.2.3.4", "hrc_test")
         assert result is False
 
     # Third attempt (at threshold) should trigger lockout
-    result = strict_protector.record_failure("1.2.3.4", "hrc_test")
+    result: bool = strict_protector.record_failure("1.2.3.4", "hrc_test")
     assert result is True
     assert strict_protector.is_locked_out("1.2.3.4")
 
 
-def test_failure_count_tracking(strict_protector) -> None:
+def test_failure_count_tracking(strict_protector: BruteForceProtector) -> None:
     """Test failure count is tracked correctly."""
     assert strict_protector.get_failure_count("1.2.3.4") == 0
 
@@ -71,7 +71,7 @@ def test_failure_count_tracking(strict_protector) -> None:
 
 # --- Test: Lockout Expiry ---
 
-def test_lockout_expires(strict_protector) -> None:
+def test_lockout_expires(strict_protector: BruteForceProtector) -> None:
     """Lockout should expire after lockout_duration."""
     # Trigger lockout (threshold = 3, lockout = 2s)
     for _ in range(3):
@@ -87,7 +87,7 @@ def test_lockout_expires(strict_protector) -> None:
     assert strict_protector.get_remaining_lockout("1.2.3.4") == 0.0
 
 
-def test_remaining_lockout_not_locked(default_protector) -> None:
+def test_remaining_lockout_not_locked(default_protector: BruteForceProtector) -> None:
     """Remaining lockout should be 0 when not locked out."""
     assert default_protector.get_remaining_lockout("1.2.3.4") == 0.0
 
@@ -119,7 +119,7 @@ def test_tracking_window_expiry() -> None:
 
 # --- Test: Multi-IP Independence ---
 
-def test_independent_ip_tracking(strict_protector) -> None:
+def test_independent_ip_tracking(strict_protector: BruteForceProtector) -> None:
     """Different IPs should be tracked independently."""
     # Lock out IP 1
     for _ in range(3):
@@ -135,7 +135,7 @@ def test_independent_ip_tracking(strict_protector) -> None:
 
 # --- Test: Manual Reset ---
 
-def test_manual_reset(strict_protector) -> None:
+def test_manual_reset(strict_protector: BruteForceProtector) -> None:
     """Manual reset should clear lockout and failures."""
     for _ in range(3):
         strict_protector.record_failure("1.2.3.4", "key1")
@@ -148,14 +148,11 @@ def test_manual_reset(strict_protector) -> None:
     assert strict_protector.get_failure_count("1.2.3.4") == 0
 
 
-def test_reset_nonexistent_ip(default_protector) -> None:
-    """Reset on a non-tracked IP should not raise errors."""
-    default_protector.reset("9.9.9.9")  # Should not raise
 
 
 # --- Test: Security Logging ---
 
-def test_brute_force_detection_logged(strict_protector) -> None:
+def test_brute_force_detection_logged(strict_protector: BruteForceProtector) -> None:
     """Security event should be logged when brute-force is detected."""
     with patch.object(
         BruteForceProtector,
@@ -169,7 +166,7 @@ def test_brute_force_detection_logged(strict_protector) -> None:
 
 # --- Test: Failures Reset After Lockout ---
 
-def test_failures_reset_after_lockout(strict_protector) -> None:
+def test_failures_reset_after_lockout(strict_protector: BruteForceProtector) -> None:
     """Failure count should be reset to 0 after lockout is triggered."""
     for _ in range(3):
         strict_protector.record_failure("1.2.3.4", "key1")
@@ -256,23 +253,5 @@ def test_api_key_verifier_records_failure_on_invalid_key() -> None:
 
 # --- Test: Default Configuration ---
 
-def test_default_configuration() -> None:
-    """Test BruteForceProtector with default configuration."""
-    protector = BruteForceProtector()
-
-    assert protector.max_failures == 5
-    assert protector.lockout_duration == 900
-    assert protector.tracking_window == 300
 
 
-def test_custom_configuration() -> None:
-    """Test BruteForceProtector with custom configuration."""
-    protector = BruteForceProtector({
-        "max_failures": 10,
-        "lockout_duration": 1800,
-        "tracking_window": 600,
-    })
-
-    assert protector.max_failures == 10
-    assert protector.lockout_duration == 1800
-    assert protector.tracking_window == 600

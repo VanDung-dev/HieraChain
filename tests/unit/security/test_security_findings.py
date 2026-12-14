@@ -6,6 +6,8 @@ import sys
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
+from typing import cast
+
 import pytest
 from cryptography.hazmat.primitives import serialization
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
@@ -15,6 +17,7 @@ from hierachain.core.block import Block
 from hierachain.security.brute_force_protector import BruteForceProtector
 from hierachain.security.key_manager import KeyManager
 from hierachain.security.key_store import HashedKeyStorage
+from hierachain.security.security_utils import trusted_client_ip
 from hierachain.security.verify.block_verifier import BlockVerifier, VerificationStatus
 
 
@@ -163,4 +166,11 @@ def test_key_manager_fails_closed_for_malformed_loaded_permission_shapes(permiss
 
 def test_key_manager_rejects_malformed_permissions_when_creating_a_key() -> None:
     with pytest.raises(ValueError, match="permissions must be a list of strings"):
-        KeyManager().create_key("user-1", "small")  # type: ignore[arg-type]
+        KeyManager().create_key("user-1", cast(list[str], "small"))
+
+
+def test_trusted_client_ip_only_honours_forwarded_for_from_trusted_proxies() -> None:
+    assert trusted_client_ip("203.0.113.9", "198.51.100.1", "127.0.0.1") == "203.0.113.9"
+    assert trusted_client_ip("127.0.0.1", "198.51.100.1, 10.0.0.1", "127.0.0.1") == "198.51.100.1"
+    assert trusted_client_ip(None, "198.51.100.1", "127.0.0.1") == "unknown"
+    assert trusted_client_ip("127.0.0.1", None, "127.0.0.1") == "127.0.0.1"

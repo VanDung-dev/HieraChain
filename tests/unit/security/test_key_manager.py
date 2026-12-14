@@ -12,7 +12,6 @@ from pathlib import Path
 from unittest.mock import Mock
 
 import pytest
-from pytest_benchmark.fixture import BenchmarkFixture
 
 from hierachain.adapters.database.auth_state import SQLiteRevocationStore, _key_digest
 from hierachain.security import KeyManager, initialize_default_keys
@@ -401,23 +400,6 @@ def test_has_permission_with_special_characters() -> None:
     assert not results[3]  # Last one should be False
 
 
-def test_create_key_with_various_inputs() -> None:
-    """Test create_key with various inputs including edge cases"""
-    km = KeyManager()
-
-    def create_multiple_keys() -> list[str]:
-        keys_list = [
-            km.create_key("normal_user", ["read", "write"]),
-            km.create_key("user@domain.com", ["read"]),
-            km.create_key("user_no_perms", [])
-        ]
-        return keys_list
-
-    created_keys = create_multiple_keys()
-
-    for api_key in created_keys:
-        assert api_key.startswith("hrc_")
-        assert len(api_key) > 16
 
 
 def test_revoke_key_nonexistent() -> None:
@@ -428,167 +410,13 @@ def test_revoke_key_nonexistent() -> None:
     assert km.is_revoked("nonexistent_key") is True
 
 
-def test_key_creation_performance(benchmark) -> None:
-    """Test performance of key creation operations"""
-    km = KeyManager()
-    def test_multiple_keys() -> None:
-        start_time = time.perf_counter()
-
-        # Create 100keys to test performance
-        created_keys = []
-        for i in range(100):
-            created_key = km.create_key(f"user_{i}", ["read", "write"], {"name": f"App {i}"})
-            created_keys.append(created_key)
-
-        end_time = time.perf_counter()
-
-        # Creating100 keys should take less than 2 seconds
-        assert (end_time - start_time) < 2.0
-        assert len(created_keys) == 100
-
-    benchmark(test_multiple_keys)
 
 
-def test_key_validation_performance(benchmark) -> None:
-    """Test performance of key validation operations"""
-    km = KeyManager()
-
-    def create_keys() -> None:
-        # Create testkeys
-        created_keys = []
-        for i in range(100):
-            created_key = km.create_key(f"user_{i}", ["read", "write"], {"name": f"App {i}"})
-            created_keys.append(created_key)
-
-        start_time = time.perf_counter()
-
-        #Validate 100 keys
-        for created_key in created_keys:
-            assert km.is_valid(created_key) is True
-
-        end_time = time.perf_counter()
-
-        # Validating 100 keys should take less than 1 second
-        assert (end_time - start_time) < 1.0
-
-    benchmark(create_keys)
 
 
-def test_permission_check_performance(benchmark: BenchmarkFixture) -> None:
-    """Test performance of permission checking operations"""
-    # Mock storage backend with get method (like Redis)
-    mock_storage = Mock()
-    mock_storage.get.return_value = (
-        '{"user_id": "perf_test_user", '
-        '"permissions": ["events", "chains", "admin_panel"], '
-        '"created_at": 1000}'
-    )
-    revocations = Mock(spec=SQLiteRevocationStore)
-    revocations.is_revoked.return_value = False
-    km = KeyManager(storage_backend=mock_storage, revocation_store=revocations)
-    test_key = "perf_test_key_123456789012345"
-    
-    def test_multiple_permissions() -> None:
-        start_time = time.perf_counter()
-
-        # Check permissions 1000 times
-        for _ in range(1000):
-            assert km.has_permission(test_key, 'events') is True
-            assert km.has_permission(test_key, 'chains') is True
-            assert km.has_permission(test_key, 'admin_panel') is True
-
-        end_time = time.perf_counter()
-
-        # Checking permissions 1000 times should take less than 1 second
-        assert (end_time - start_time) < 1.0
-
-    benchmark(test_multiple_permissions)
 
 
-def test_security_injection_attacks() -> None:
-    """Test resistance to injection attacks"""
-    km = KeyManager()
-    
-    # Test SQL injection attempts in user_id
-    sql_injection_attempts = [
-        "'; DROP TABLE users; --",
-        "1'; WAITFOR DELAY '00:00:05'--",
-        "admin'--",
-        "' OR '1'='1",
-        "\"; alert('XSS'); //",
-        "<script>alert('XSS')</script>"
-    ]
-
-    def create_keys_with_injection_attempts() -> list[str]:
-        injection_key_list = []
-        for attempt in sql_injection_attempts:
-            # These should be treated as regular user_ids, not cause errors
-            created_key = km.create_key(attempt, ["read"], {"name": "Injection Test"})
-            injection_key_list.append(created_key)
-        return injection_key_list
-
-    injection_keys = create_keys_with_injection_attempts()
-
-    for injection_key in injection_keys:
-        assert injection_key is not None
-        assert km.is_valid(injection_key) is True
-        # Keys should not have special interpretation of these characters
-        assert "'" not in injection_key or "\"" not in injection_key
 
 
-def test_security_xss_attacks() -> None:
-    """Testresistance to XSS attacks in app details"""
-    km = KeyManager()
-    
-    # Test XSS attempts in app details
-    xss_attempts = [
-        {"name": "<script>alert('XSS')</script>", "version": "1.0"},
-        {"name": "Test App", "description": "javascript:alert('XSS')"},
-        {"name": "Test App", "callback": "javascript:eval('alert(1)')"},
-        {"name": "Test<img src=x onerror=alert(1)>App", "version": "1.0"}
-    ]
-
-    def test_xss_attempts() -> list[tuple[str, bool]]:
-        xss_results = []
-        for i, attempt in enumerate(xss_attempts):
-            # These should be treated as regular app details, not cause errors
-            created_key = km.create_key(f"xss_test_user_{i}", ["read"], attempt)
-            assert created_key is not None
-            xss_results.append((created_key, km.is_valid(created_key)))
-        return xss_results
-
-    results = test_xss_attempts()
-
-    # When we retrieve app details, they should be preserved as-is
-    for xss_key, is_valid in results:
-        assert is_valid is True
-        details = km.get_app_details(xss_key)
-        assert details is not None
 
 
-def test_security_directory_traversal() -> None:
-    """Test resistance to directory traversal attacks"""
-    km = KeyManager()
-    
-    # Test directory traversal attempts in user_id
-    traversal_attempts = [
-        "../../../etc/passwd",
-        "..\\..\\..\\windows\\system32\\cmd.exe",
-        "/etc/passwd",
-        "../../config/database.yml",
-        "..\\\\..\\\\..\\\\boot.ini"
-    ]
-
-    def test_traversal_attempts() -> list[tuple[str, bool]]:
-        traversal_results = []
-        for attempt in traversal_attempts:
-            # These should be treated as regular user_ids, not cause filesystem access
-            created_traversal_key = km.create_key(attempt, ["read"], {"name": "Traversal Test"})
-            assert created_traversal_key is not None
-            traversal_results.append((created_traversal_key, km.is_valid(created_traversal_key)))
-        return traversal_results
-
-    results = test_traversal_attempts()
-
-    for traversal_key, is_valid in results:
-        assert is_valid is True

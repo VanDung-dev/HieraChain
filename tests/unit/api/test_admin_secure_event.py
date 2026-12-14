@@ -1,9 +1,11 @@
 """Regression tests for signed admin event submission."""
 
+import json
 import threading
 from pathlib import Path
 from unittest.mock import Mock
 
+import httpx
 import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
@@ -11,6 +13,7 @@ from fastapi.testclient import TestClient
 from hierachain.api.admin import endpoints
 from hierachain.api.admin.endpoints import router
 from hierachain.api.ledger.depds import get_hierarchy_manager
+from hierachain.config.settings import get_settings
 from hierachain.consensus.ordering.types import EventAdmission, OrderingBackpressureError, OrderingUnavailableError
 from hierachain.core.utils import validate_event_structure
 from hierachain.hierarchical.sub_chain import SubChain
@@ -19,8 +22,25 @@ from hierachain.security.verify.api_key_verifier import require_chain_access
 from hierachain.security.verify.signature_verifier import SignatureVerifier
 
 
-def test_secure_event_preserves_signed_fields_and_rejects_tampering() -> None:
+def _trust_signer(
+    monkeypatch: pytest.MonkeyPatch, keypair: KeyPair, trust_file: Path
+) -> None:
+    existing: dict[str, object] = {}
+    current_path = get_settings().BLOCK_TRUSTED_KEYS_FILE
+    if current_path and Path(current_path).exists():
+        loaded = json.loads(Path(current_path).read_text(encoding="utf-8"))
+        if isinstance(loaded, dict):
+            existing = loaded
+    existing[keypair.public_key] = keypair.public_key
+    trust_file.write_text(json.dumps(existing), encoding="utf-8")
+    monkeypatch.setattr(get_settings(), "BLOCK_TRUSTED_KEYS_FILE", str(trust_file))
+
+
+def test_secure_event_preserves_signed_fields_and_rejects_tampering(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     keypair = KeyPair.generate()
+    _trust_signer(monkeypatch, keypair, tmp_path / "trusted.json")
     event = {
         "entity_id": "asset-001",
         "event_type": "transfer",
@@ -57,7 +77,7 @@ def test_secure_event_preserves_signed_fields_and_rejects_tampering() -> None:
     app.dependency_overrides[require_chain_access] = lambda: None
     client = TestClient(app)
 
-    response = client.post("/api/admin/chains/test-chain/secure-events", json=event)
+    response: httpx.Response = client.post("/api/admin/chains/test-chain/secure-events", json=event)
     assert response.status_code == 200, response.text
     assert len(committed) == 1
     assert all(committed[0][key] == value for key, value in event.items())
@@ -78,6 +98,7 @@ def test_secure_event_nonce_tracks_admission(
     monkeypatch.setenv("HRC_AUTH_STATE_REDIS_URL", "")
     monkeypatch.setenv("HRC_API_STATE_DB", str(tmp_path / "api-state.sqlite3") if shared else "")
     keypair = KeyPair.generate()
+    _trust_signer(monkeypatch, keypair, tmp_path / "trusted.json")
     event = {
         "entity_id": "asset-001",
         "event_type": "transfer",
@@ -144,6 +165,7 @@ def test_same_signed_request_recovers_its_id_after_writer_restart(
     monkeypatch.setenv("HRC_API_STATE_DB", "")
     monkeypatch.setattr(endpoints, "_seen_nonces", {})
     keypair = KeyPair.generate()
+    _trust_signer(monkeypatch, keypair, Path.cwd() / "trusted_signer.json")
     event = {
         "entity_id": "restart-asset",
         "event_type": "transfer",
@@ -180,7 +202,7 @@ def test_same_signed_request_recovers_its_id_after_writer_restart(
         else:
             accepted = client.post(path, json=event)
             assert accepted.status_code == 200
-            event_id = accepted.json()["event_hash"]
+            event_id: str = accepted.json()["event_hash"]
     finally:
         manager.chain.shutdown()
 

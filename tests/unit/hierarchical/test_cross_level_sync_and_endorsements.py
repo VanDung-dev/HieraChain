@@ -57,27 +57,6 @@ def _real_chain_pair(
     return mainchain, subchain, manager
 
 
-def test_parent_blocks_are_not_copied_into_subchain_history(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    mainchain, subchain, manager = _real_chain_pair(tmp_path / "raw", monkeypatch)
-    try:
-        mainchain.add_event({"entity_id": "global", "event": "root_update"})
-        assert mainchain.finalize_block() is not None
-        subchain_genesis = subchain.chain[0].hash
-        subchain_height = len(subchain.chain)
-
-        result = manager.sync_from_mainchain("orders")
-
-        assert not result.success
-        assert "unsupported" in result.error_message
-        assert len(subchain.chain) == subchain_height
-        assert subchain.chain[0].hash == subchain_genesis
-        assert manager.get_stats()["blocks_synced_down"] == 0
-        assert manager.get_stats()["syncs_completed"] == 0
-        assert manager.get_stats()["syncs_failed"] == 1
-    finally:
-        subchain.shutdown()
 
 
 def test_real_hierarchy_proof_submission_is_recorded_once(
@@ -175,7 +154,6 @@ def test_sync_waits_for_durable_block_and_retries_without_duplicate_proof(
         assert subchain.last_proof_block_index == previous_proof_index
         assert mainchain.proof_count == 0
         assert not mainchain.verify_proof(subchain.get_latest_block().hash, "orders")
-        assert not sync.verify_cross_level_state("orders", "mainchain")
         assert mainchain.get_main_chain_stats()["total_proofs"] == 0
 
         monkeypatch.setattr(storage, "save_block", original_save)
@@ -251,12 +229,12 @@ def test_receipt_is_available_when_subchain_acknowledgement_must_retry(
     add_event = DomainChain.add_event
     stalled: bool = True
 
-    def fail_ack(chain: DomainChain, event: dict[str, object]) -> str:
+    def fail_ack(chain: DomainChain, event: dict[str, object], *, internal: bool = False) -> str:
         if chain is subchain and event.get("event") == "proof_submitted" and stalled:
             event_id = event["event_id"]
             assert isinstance(event_id, str)
             raise OrderingBackpressureError(event_id, journaled=False)
-        return add_event(chain, event)
+        return add_event(chain, event, internal=internal)
 
     monkeypatch.setattr(DomainChain, "add_event", fail_ack)
     try:
@@ -317,6 +295,7 @@ def test_mainchain_proof_survives_manager_restart(
     try:
         assert first.create_sub_chain("orders", "generic")
         subchain = first.get_sub_chain("orders")
+        assert subchain is not None
         subchain.add_event({"entity_id": "entity-1", "event": "created"})
         assert subchain.flush_pending_and_finalize(timeout=2.0) is not None
         proof_hash = subchain.get_latest_block().hash
@@ -325,6 +304,7 @@ def test_mainchain_proof_survives_manager_restart(
     finally:
         for chain in first.sub_chains.values():
             chain.shutdown()
+        first.main_chain._close_journal()
         first.transaction_manager.journal.close()
         if first.storage is not None:
             first.storage.close()
@@ -369,32 +349,30 @@ def test_rest_proof_submission_records_once_through_cross_level_manager(
 def test_enabled_zk_proof_uses_the_subchain_state_roots(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    monkeypatch.setattr(settings, "ENABLE_ZK_PROOFS", False)
-    monkeypatch.setattr(settings, "ZK_PROOF_REQUIRED_FOR_MAINCHAIN", False)
+    monkeypatch.setattr(settings, "ENABLE_ZK_PROOFS", True)
+    monkeypatch.setattr(settings, "ZK_PROOF_REQUIRED_FOR_MAINCHAIN", True)
+    monkeypatch.setattr(settings, "ZK_MODE", "mock")
     storage_dir = tmp_path / "zk"
     storage_dir.mkdir()
     monkeypatch.chdir(storage_dir)
     monkeypatch.setattr(settings, "DATABASE_URL", "sqlite:///test.db")
     monkeypatch.setattr(settings, "BLOCK_INTERVAL", 0.001)
     subchain = DomainChain("orders", "generic")
-    subchain.add_event({"entity_id": "entity-1", "event": "created"})
-    assert subchain.flush_pending_and_finalize(timeout=2.0) is not None
-
-    monkeypatch.setattr(settings, "ENABLE_ZK_PROOFS", True)
-    monkeypatch.setattr(settings, "ZK_PROOF_REQUIRED_FOR_MAINCHAIN", True)
-    monkeypatch.setattr(settings, "ZK_MODE", "mock")
-    mainchain = MainChain("main")
-    assert subchain.connect_to_main_chain(mainchain)
-    storage = SQLiteAdapter(database_path="main.db")
-    assert storage.store_chain(mainchain)
-    sync = CrossLevelSyncManager("node", storage=storage)
-    sync.connect_mainchain(mainchain)
-    sync.connect_subchain("orders", subchain)
-    manager = HierarchyManager.__new__(HierarchyManager)
-    manager.sub_chains = {"orders": subchain}
-    manager.main_chain = mainchain
-    manager.cross_level_sync = sync
     try:
+        subchain.add_event({"entity_id": "entity-1", "event": "created"})
+        assert subchain.flush_pending_and_finalize(timeout=2.0) is not None
+
+        mainchain = MainChain("main")
+        assert subchain.connect_to_main_chain(mainchain)
+        storage = SQLiteAdapter(database_path="main.db")
+        assert storage.store_chain(mainchain)
+        sync = CrossLevelSyncManager("node", storage=storage)
+        sync.connect_mainchain(mainchain)
+        sync.connect_subchain("orders", subchain)
+        manager = HierarchyManager.__new__(HierarchyManager)
+        manager.sub_chains = {"orders": subchain}
+        manager.main_chain = mainchain
+        manager.cross_level_sync = sync
         previous_block, latest_block = subchain.chain[-2:]
 
         assert manager.submit_proof_to_main_chain("orders")

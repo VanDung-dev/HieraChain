@@ -12,7 +12,7 @@ from hierachain.consensus.ordering.service import OrderingService
 from hierachain.consensus.ordering.types import OrderingStatus, PendingEvent
 from hierachain.consensus.proof_of_authority import ProofOfAuthority
 from hierachain.core.block import Block
-from hierachain.error_mitigation.journal import TransactionJournal
+from hierachain.journal.journal import TransactionJournal
 from hierachain.hierarchical.sub_chain import base as sub_chain_base
 from hierachain.hierarchical.sub_chain.base import SubChain
 from hierachain.security.verify.block_verifier import sign_block

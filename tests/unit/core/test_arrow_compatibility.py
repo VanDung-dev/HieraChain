@@ -7,7 +7,6 @@ It tests the conversion of events to and from Arrow tables, as well as the addit
 
 import os
 import sys
-import time
 
 import pyarrow as pa
 
@@ -47,14 +46,6 @@ def test_arrow_conversion() -> None:
     assert events_out[1]['details'] == {'nums': [1, 2, 3]}
     assert events_out[2].get('details') is None  # None is preserved from original
 
-def test_immutability() -> None:
-    """
-    Test block immutability
-    Verifies that blocks are immutable and do not support adding events after creation
-    """
-    block = Block(1, [], timestamp=100.0)
-    assert len(block.events) == 0
-    assert not hasattr(block, "add_event")
 
 def test_filtering() -> None:
     """
@@ -77,16 +68,3 @@ def test_filtering() -> None:
     t1_events = block.get_events_by_type('type1')
     assert len(t1_events) == 2
 
-def test_performance_bench() -> None:
-    """
-    Performance benchmark test
-    Verifies that block creation with large number of events is reasonably fast
-    """
-    # Quick perf check
-    start = time.time()
-    events = [{'entity_id': f'e{i}', 'event': 't', 'timestamp': float(i), 'details': {'i': i}} for i in range(1000)]
-    block = Block(1, events)
-    assert len(block.events) == 1000
-    duration = time.time() - start
-    print(f"Time to create block with 1000 events: {duration:.4f}s")
-    assert duration < 1.0

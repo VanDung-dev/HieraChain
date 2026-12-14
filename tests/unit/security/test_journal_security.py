@@ -12,12 +12,12 @@ from pathlib import Path
 import pytest
 
 from hierachain.config.settings import settings
-from hierachain.error_mitigation import TransactionJournal
+from hierachain.journal import TransactionJournal
 from hierachain.hierarchical import SubChain
 
 
 def test_journal_rejects_unsupported_locking_before_creating_files(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
-    from hierachain.error_mitigation import journal as journal_module
+    from hierachain.journal import journal as journal_module
 
     monkeypatch.chdir(tmp_path)
     monkeypatch.setattr(journal_module, "fcntl", None)
@@ -47,7 +47,7 @@ def test_journal_writer_lease_blocks_other_process_and_releases_on_close(monkeyp
     script = f"""
 import sys
 sys.path.insert(0, {str(repository)!r})
-from hierachain.error_mitigation.journal import TransactionJournal
+from hierachain.journal.journal import TransactionJournal
 try:
     journal = TransactionJournal(storage_dir='journal', active_log_name='events.arrow')
 except RuntimeError:

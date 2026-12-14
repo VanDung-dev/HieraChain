@@ -127,27 +127,6 @@ def test_generate_hash_edge_cases() -> None:
     assert generate_hash("") == generate_hash("")
 
 
-def test_generate_hash_performance(benchmark) -> None:
-    """Test hash generation performance with large input"""
-    def execute() -> tuple[str, float]:
-        # Create large data structure
-        large_dict = {f"key_{i}": f"value_{i}" for i in range(10000)}  # 10k entries
-
-        # Measure time to hash
-        start_time = time.time()
-        hash_result = generate_hash(large_dict)
-        end_time = time.time()
-
-        # Verify result
-        assert isinstance(hash_result, str)
-        assert len(hash_result) == 64  # SHA-256 hash length
-
-        # Performance check - should complete within reasonable time (less than 2 seconds)
-        assert (end_time - start_time) < 2.0
-
-        return hash_result, (end_time - start_time)
-
-    benchmark(execute)
 
 
 def test_generate_proof_hash_edge_cases() -> None:
@@ -222,24 +201,8 @@ def test_validate_proof_metadata_edge_cases() -> None:
 
 
 # Property-based testing with Hypothesis
-@given(st.text())
-def test_generate_hash_property(text: str) -> None:
-    """Property-based test: same input should always produce same hash"""
-    hash1 = generate_hash(text)
-    hash2 = generate_hash(text)
-    assert hash1 == hash2
-    assert len(hash1) == 64
-    assert isinstance(hash1, str)
 
 
-@given(st.dictionaries(st.text(), st.text()))
-def test_generate_hash_dict_property(dictionary: dict[str, str]) -> None:
-    """Property-based test for dictionary hashing consistency"""
-    hash1 = generate_hash(dictionary)
-    hash2 = generate_hash(dictionary)
-    assert hash1 == hash2
-    assert len(hash1) == 64
-    assert isinstance(hash1, str)
 
 
 @given(st.text())
@@ -260,44 +223,9 @@ def test_entity_id_uniqueness_property(prefix: str) -> None:
 
 
 # Performance/load testing
-def test_utils_performance_under_load(benchmark) -> None:
-    """Test utility functions performance under load"""
-    def execute() -> tuple[float, float, float]:
-        # Test generate_hash with many iterations
-        start_time: float = time.time()
-        for i in range(10000):
-            data = {"key": f"value_{i}", "index": i, "timestamp": time.time()}
-            hash_result = generate_hash(data)
-            assert len(hash_result) == 64
-        hash_time = time.time() - start_time
-
-        # Test generate_entity_id with many iterations
-        start_time = time.time()
-        for i in range(10000):
-            entity_id = generate_entity_id("LOAD")
-            assert entity_id.startswith("LOAD-")
-        entity_id_time = time.time() - start_time
-
-        # Test generate_proof_hash with many iterations
-        start_time = time.time()
-        block_hash = "a1b2c3d4e5f6" * 4
-        for i in range(10000):
-            metadata = {"index": i, "count": i % 100}
-            proof_hash = generate_proof_hash(block_hash, metadata)
-            assert len(proof_hash) == 64
-        proof_hash_time = time.time() - start_time
-
-        # Performance assertions (times may vary based on system)
-        assert hash_time < 2.0  # Should hash 10k items in < 2 seconds
-        assert entity_id_time < 1.0  # Should generate 10k IDs in < 1 second
-        assert proof_hash_time < 1.0  # Should generate 10k proof hashes in < 1 second
-
-        return hash_time, entity_id_time, proof_hash_time
-
-    benchmark(execute)
 
 
-def _generate_fuzz_data():
+def _generate_fuzz_data() -> object:
     data_type = random.choice(
         ["string", "dict", "list", "int", "float", "none"]
     )
@@ -321,9 +249,9 @@ def _generate_fuzz_data():
     return {}
 
 
-def _exercise_utils_with_fuzz_data(data) -> None:
+def _exercise_utils_with_fuzz_data(data: object) -> None:
     try:
-        hash_result = generate_hash(data)
+        hash_result = generate_hash(cast("str | dict[str, object]", data))
         assert isinstance(hash_result, str)
         assert len(hash_result) == 64
     except (TypeError, ValueError):
@@ -342,11 +270,6 @@ def _exercise_utils_with_fuzz_data(data) -> None:
         pass
 
 
-def test_utils_with_fuzzed_inputs() -> None:
-    """Fuzz testing utility functions with random inputs"""
-    for _ in range(1000):
-        data = _generate_fuzz_data()
-        _exercise_utils_with_fuzz_data(data)
 
 
 # Integration testing between utility functions

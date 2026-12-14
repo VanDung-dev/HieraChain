@@ -1,10 +1,14 @@
 """Focused regressions for channel ledger acceptance and registry rollback."""
 
+import threading
+from pathlib import Path
+
+import pytest
 from cryptography.hazmat.primitives import serialization
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PublicKey
 
 from hierachain.hierarchical.channel import Channel, Organization
-from hierachain.hierarchical.channel.types import ChannelStatus
+from hierachain.hierarchical.channel.types import ChannelEventResult, ChannelStatus
 from hierachain.hierarchical.private_data import PrivateCollection
 from hierachain.security.identity_loader import NodeIdentity
 from hierachain.security.security_utils import KeyPair
@@ -153,3 +157,161 @@ def test_private_collection_rejects_outsider_even_with_valid_quorum() -> None:
     assert collection._verify_endorsements(["org-a", "org-b"])
     assert not collection._verify_endorsements(["org-a", "org-a"])
     assert not collection._verify_endorsements(["org-a", "org-b", "outsider"])
+
+
+def test_channels_have_independent_locks() -> None:
+    identity, keys = _identity_and_keys()
+    first = Channel(
+        "orders-a", [_organization("org-a", "admin-a")], {"write": "ADMIN"},
+        node_identity=identity, trusted_public_keys=keys,
+    )
+    second = Channel(
+        "orders-b", [_organization("org-a", "admin-a")], {"write": "ADMIN"},
+        node_identity=identity, trusted_public_keys=keys,
+    )
+
+    assert first._lock is not second._lock
+    assert first.ledger._lock is first._lock
+    assert second.ledger._lock is second._lock
+
+
+def test_concurrent_submits_to_different_channels_both_accepted() -> None:
+    identity, keys = _identity_and_keys()
+    channels = [
+        Channel(
+            name, [_organization("org-a", "admin-a")],
+            {"write": "ADMIN", "block_size": 500},
+            node_identity=identity, trusted_public_keys=keys,
+        )
+        for name in ("orders-a", "orders-b")
+    ]
+    failures: list[Exception] = []
+
+    def submit(channel: Channel, prefix: str) -> None:
+        try:
+            for index in range(20):
+                assert channel.submit_event(
+                    {"entity_id": f"{prefix}-{index}", "event": "created"},
+                    "org-a", submitter_user_id="admin-a",
+                )
+        except Exception as exc:
+            failures.append(exc)
+
+    threads = [
+        threading.Thread(target=submit, args=(channel, channel.channel_id))
+        for channel in channels
+    ]
+    for thread in threads:
+        thread.start()
+    for thread in threads:
+        thread.join(timeout=10)
+        assert not thread.is_alive()
+
+    assert failures == []
+    assert all(len(channel.ledger.current_block_events) == 20 for channel in channels)
+
+
+def test_registry_operation_blocks_on_channel_lock() -> None:
+    identity, keys = _identity_and_keys()
+    channel = Channel(
+        "orders",
+        [_organization("org-a", "admin-a"), _organization("org-b", "admin-b")],
+        {"endorsement": "MAJORITY"},
+        node_identity=identity, trusted_public_keys=keys,
+    )
+    entered = threading.Event()
+    finished = threading.Event()
+
+    def persist() -> bool:
+        entered.set()
+        return True
+
+    def suspend() -> None:
+        channel.suspend_channel("maintenance", ["org-a", "org-b"])
+        finished.set()
+
+    channel._persist_registry = persist
+    channel._lock.acquire()
+    try:
+        worker = threading.Thread(target=suspend)
+        worker.start()
+        assert not entered.wait(timeout=0.3)
+    finally:
+        channel._lock.release()
+    worker.join(timeout=5)
+    assert not worker.is_alive()
+    assert entered.is_set()
+    assert finished.is_set()
+    assert channel.status is ChannelStatus.SUSPENDED
+
+
+@pytest.mark.parametrize("durable", [True, False])
+def test_no_event_accepted_after_suspension_persisted(
+    durable: bool, tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from hierachain.adapters.database.sqlite_adapter import SQLiteAdapter
+    from hierachain.hierarchical.hierarchy_manager import HierarchyManager
+
+    monkeypatch.chdir(tmp_path)
+    if durable:
+        monkeypatch.setattr(
+            HierarchyManager, "_create_storage",
+            staticmethod(lambda: SQLiteAdapter(str(tmp_path / "race.db"))),
+        )
+    else:
+        monkeypatch.setattr(HierarchyManager, "_create_storage", staticmethod(lambda: None))
+
+    manager = HierarchyManager()
+    try:
+        manager.create_organization("org-a", "Organization A", ["admin-a"])
+        channel = manager.create_channel("shared", ["org-a"], {"write": "ADMIN"})
+        assert channel.submit_event(
+            {"entity_id": "before", "event": "created"}, "org-a", submitter_user_id="admin-a"
+        )
+
+        persisted = threading.Event()
+        release = threading.Event()
+        original_persist = channel._persist_registry
+
+        def gated_persist() -> bool:
+            persisted.set()
+            assert release.wait(timeout=10)
+            return original_persist() if original_persist is not None else True
+
+        channel._persist_registry = gated_persist
+        suspend_result: list[bool] = []
+        suspender = threading.Thread(
+            target=lambda: suspend_result.append(
+                channel.suspend_channel("maintenance", ["org-a"])
+            )
+        )
+        suspender.start()
+        assert persisted.wait(timeout=10)
+
+        submit_result: list[object] = []
+        submitter = threading.Thread(
+            target=lambda: submit_result.append(
+                channel.submit_event_result(
+                    {"entity_id": "after", "event": "created"}, "org-a",
+                    submitter_user_id="admin-a",
+                )
+            )
+        )
+        submitter.start()
+        release.set()
+        suspender.join(timeout=10)
+        submitter.join(timeout=10)
+
+        assert suspend_result == [True]
+        assert submit_result and submit_result[0] is not ChannelEventResult.ACCEPTED
+        accepted_ids = {
+            event.get("entity_id")
+            for block in channel.ledger.blocks
+            for event in block.to_event_list()
+        }
+        accepted_ids.update(
+            event.get("entity_id") for event in channel.ledger.current_block_events
+        )
+        assert "after" not in accepted_ids
+    finally:
+        manager.close()

@@ -10,7 +10,7 @@ import pytest
 from hierachain.adapters.database.sqlite_adapter import SQLiteAdapter
 from hierachain.cluster.cross_level_sync import CrossLevelSyncManager
 from hierachain.config.settings import settings
-from hierachain.core.proof_contract import proof_acknowledgement_id
+from hierachain.core.proof_contract import find_proof_at_index, proof_acknowledgement_id
 from hierachain.domains.chains.domain_chain import DomainChain
 from hierachain.hierarchical.hierarchy_manager import validation as validation_module
 from hierachain.hierarchical.hierarchy_manager.contracts import HierarchyHost
@@ -46,12 +46,27 @@ def test_state_verification_requires_committed_matching_merkle_anchor(
         assert result.state_root_after == subchain.get_latest_block().merkle_root
         # Proofs commit the latest block's event root, not the entity projection.
         assert result.state_root_after != subchain.world_state.get_state_root()
-        assert sync.verify_cross_level_state("orders", "mainchain")
+
+        def anchored() -> bool:
+            tip = subchain.get_latest_block()
+            proof = find_proof_at_index(mainchain, "orders", tip.index)
+            if proof is None:
+                return False
+            details = cast(dict[str, object], proof.get("details") or {})
+            metadata = cast(dict[str, object], proof.get("metadata") or {})
+            return (
+                details.get("proof_hash") == tip.hash
+                and metadata.get("latest_merkle_root") == tip.merkle_root
+            )
+
+        assert anchored()
+        anchored_block_index = mainchain.latest_proofs["orders"]["block_index"]
         mainchain.proof_index["orders"] = [999]
-        assert sync.verify_cross_level_state("orders", "mainchain")
+        assert mainchain.verify_proof(subchain.get_latest_block().hash, "orders")
+        mainchain.proof_index["orders"] = [anchored_block_index]
 
         subchain.get_latest_block().merkle_root = "f" * 64
-        assert not sync.verify_cross_level_state("orders", "mainchain")
+        assert not anchored()
     finally:
         subchain.shutdown()
 
@@ -147,7 +162,7 @@ def test_reconnect_restores_stale_proof_schedule_and_does_not_report_pending(
         is_chain_valid=lambda: True,
     )
 
-    assert _restore_proof_schedule(cast(SubChain, child), main)
+    assert _restore_proof_schedule(cast(SubChain, child), cast(MainChain, main))
     assert child.last_proof_block_index == 2
     report = validation_module._validate_cross_chain_consistency(
         cast(HierarchyHost, SimpleNamespace(main_chain=main, sub_chains={"orders": child}))
@@ -200,6 +215,6 @@ def test_invalid_restored_proof_schedule_is_conservatively_due(
         latest_proofs={"orders": {"timestamp": timestamp, "latest_block_index": block_index}}
     )
 
-    assert _restore_proof_schedule(cast(SubChain, child), main)
+    assert _restore_proof_schedule(cast(SubChain, child), cast(MainChain, main))
     assert child.last_proof_submission == 0.0
     assert child.last_proof_block_index == -1

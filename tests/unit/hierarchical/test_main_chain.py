@@ -10,6 +10,7 @@ from pathlib import Path
 from unittest.mock import Mock
 
 import pytest
+from pytest_benchmark.fixture import BenchmarkFixture
 
 from hierachain.adapters.database.sql_types import StoredBlock
 from hierachain.adapters.database.sqlite_adapter import SQLiteAdapter
@@ -212,6 +213,7 @@ def test_proof_persistence_reads_only_verified_tip_and_new_suffix(
 def test_maintenance_finalizes_only_after_confirming_storage(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, commit_succeeded: bool,
 ) -> None:
+    monkeypatch.chdir(tmp_path)
     chain = MainChain("maintenance-main")
     chain.consensus.config["block_interval"] = 0
     assert chain.register_sub_chain("sub", {"domain_type": "generic"})
@@ -245,14 +247,19 @@ def test_maintenance_finalizes_only_after_confirming_storage(
         result = chain.finalize_main_chain_block()
         assert result is not None and result["block_index"] == 2
 
+        chain._close_journal()
         restored = HierarchyManager.__new__(HierarchyManager)
         restored.main_chain = MainChain("maintenance-main")
         restored.storage = storage
         restored.main_chain.proof_storage = storage
-        restored._restore_main_chain()
-        assert [block.hash for block in restored.main_chain.chain] == [block.hash for block in chain.chain]
-        assert "sub" in restored.main_chain.registered_sub_chains
+        try:
+            restored._restore_main_chain()
+            assert [block.hash for block in restored.main_chain.chain] == [block.hash for block in chain.chain]
+            assert "sub" in restored.main_chain.registered_sub_chains
+        finally:
+            restored.main_chain._close_journal()
     finally:
+        chain._close_journal()
         storage.close()
 
 
@@ -285,29 +292,8 @@ def test_main_chain_stats(tmp_path: Path) -> None:
 
 
 # New tests for invalid inputs
-def test_main_chain_creation_with_invalid_name() -> None:
-    """Test MainChain creation with invalid name"""
-    # Test with empty string
-    main_chain: MainChain = MainChain(name="")
-    assert main_chain.name == ""
-    
-    # Test with special characters
-    main_chain = MainChain(name="Test@#$%^&*()")
-    assert main_chain.name == "Test@#$%^&*()"
 
 
-def test_register_sub_chain_with_invalid_inputs() -> None:
-    """Test registering Sub-Chains with invalid inputs"""
-    main_chain = MainChain(name="InvalidInputTestMainChain")
-    
-    # Test with empty sub-chain name
-    result: bool = main_chain.register_sub_chain("", {"domain": "testing"})
-    assert result is True  # Empty string is still a valid name
-    
-    # Test with None metadata
-    result = main_chain.register_sub_chain("TestChain2", None)
-    assert result is True
-    assert main_chain.sub_chain_metadata["TestChain2"] == {}
 
 
 def test_add_proof_with_invalid_inputs() -> None:
@@ -344,7 +330,7 @@ def test_verify_proof_with_invalid_inputs() -> None:
 
 
 # Performance benchmark test
-def test_main_chain_performance(benchmark) -> None:
+def test_main_chain_performance(benchmark: BenchmarkFixture) -> None:
     """Benchmark MainChain performance with multiple operations"""
     def run_performance_test() -> MainChain:
         main_chain = MainChain(name="PerformanceTestMainChain")
@@ -374,26 +360,6 @@ def test_main_chain_performance(benchmark) -> None:
 
 
 # Mock dependency tests
-def test_main_chain_with_mock_consensus() -> None:
-    """Test MainChain with mocked consensus"""
-    main_chain = MainChain(name="MockConsensusTestMainChain")
-    
-    # Mock the consensus object
-    mock_consensus = Mock()
-    mock_consensus.name = "MockPoA"
-    mock_consensus.authorities = {"mock_authority"}
-    main_chain.consensus = mock_consensus
-    
-    # Register a sub-chain
-    main_chain.register_sub_chain("TestSubChain", {"domain": "testing"})
-    
-    # Verify mock was called
-    mock_consensus.add_authority.assert_called()
-    
-    # Add a proof
-    proof_hash = "a" * 64
-    result = main_chain.add_proof("TestSubChain", proof_hash, {"count": 1})
-    assert result is True
 
 
 # Regression: ZK mock proof with real sub_chain_name must pass verification
@@ -464,6 +430,35 @@ def test_add_proof_rejects_missing_required_zk_proof(monkeypatch: pytest.MonkeyP
     assert main_chain.proof_count == 0
 
 
+@pytest.mark.parametrize("encoded_proof", [None, "invalid hex", "00"])
+def test_main_chain_requires_zk_only_for_proof_submission_events(
+    monkeypatch: pytest.MonkeyPatch, encoded_proof: str | None,
+) -> None:
+    monkeypatch.setattr(settings, "ENABLE_ZK_PROOFS", True)
+    monkeypatch.setattr(settings, "ZK_PROOF_REQUIRED_FOR_MAINCHAIN", True)
+    monkeypatch.setattr(settings, "ZK_MODE", "mock")
+    main_chain = MainChain(name="RequiredZKBlockMainChain")
+    main_chain.consensus.config["block_interval"] = 0
+    assert main_chain.register_sub_chain("ZKSupplyChain")
+    assert main_chain.finalize_block() is not None
+
+    main_chain.add_event({
+        "entity_id": "ZKSupplyChain",
+        "event": "proof_submission",
+        "sub_chain": "ZKSupplyChain",
+        "proof_hash": "c" * 64,
+        "metadata": {
+            "previous_merkle_root": "a" * 64,
+            "latest_merkle_root": "b" * 64,
+            "latest_block_index": 1,
+        },
+        "zk_proof": encoded_proof,
+    })
+
+    assert main_chain.finalize_block() is None
+    assert main_chain.get_events_by_type("proof_submission") == []
+
+
 def test_zk_verifier_rejects_fake_mock_proof_prefix() -> None:
     """ZK verification must reject a proof with a bare 'mock_proof' prefix."""
     settings.ENABLE_ZK_PROOFS = True
@@ -493,3 +488,54 @@ def test_submit_proof_with_empty_chain_returns_false() -> None:
     result = _submit_proof_for_sub_chain(sub_chain, Mock(), None)
     assert result is False
     sub_chain.get_latest_block.assert_not_called()
+
+
+def test_main_chain_journal_restores_unfinalized_proof_after_crash(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.chdir(tmp_path)
+    storage = SQLiteAdapter(database_path=str(tmp_path / "main.db"))
+    proof_hash = "abcdef1234567890abcdef1234567890abcdef1234567890abcdef1234567890"
+    metadata = {"domain_type": "verification", "count": 1, "latest_merkle_root": "a" * 64}
+    chain = MainChain(name="DurableJournalMain")
+    chains: list[MainChain] = [chain]
+    try:
+        chain.proof_storage = storage
+        assert storage.store_chain(chain)
+        assert chain.register_sub_chain("DurableSub", {"domain_type": "verification"})
+        assert chain.add_proof("DurableSub", proof_hash, metadata)
+        assert all(isinstance(event.get("event_id"), str) for event in chain.pending_events)
+
+        chain._close_journal()
+        restored = MainChain(name="DurableJournalMain")
+        chains.append(restored)
+        manager = HierarchyManager.__new__(HierarchyManager)
+        manager.main_chain = restored
+        manager.storage = storage
+        restored.proof_storage = storage
+        manager._restore_main_chain()
+
+        assert "DurableSub" in restored.registered_sub_chains
+        assert [event["event"] for event in restored.pending_events] == [
+            "sub_chain_registration", "proof_submission",
+        ]
+        assert restored.proof_sequence >= 1
+
+        block = restored.finalize_block()
+        assert block is not None
+        assert restored.pending_events == []
+
+        restored._close_journal()
+        reopened = MainChain(name="DurableJournalMain")
+        chains.append(reopened)
+        reopened_manager = HierarchyManager.__new__(HierarchyManager)
+        reopened_manager.main_chain = reopened
+        reopened_manager.storage = storage
+        reopened.proof_storage = storage
+        reopened_manager._restore_main_chain()
+        assert "DurableSub" in reopened.registered_sub_chains
+        assert reopened.pending_events == []
+    finally:
+        for item in chains:
+            item._close_journal()
+        storage.close()

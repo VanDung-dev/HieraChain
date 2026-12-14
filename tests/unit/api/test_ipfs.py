@@ -12,10 +12,13 @@ import hashlib
 import json
 import os
 
+from typing import cast
+
+import httpx
 import pytest
 
 from hierachain.api.storage.encryption import AESEncryption, EncryptionError
-from hierachain.api.storage.ipfs_client import IPFSClient, IPFSError
+from hierachain.api.storage.ipfs_client import IPFSClient, IPFSError, IPFSUploadResult
 
 
 def test_encryption() -> None:
@@ -82,7 +85,7 @@ def test_encryption() -> None:
     try:
         wrong_metadata = json.dumps({"wrong": "metadata"}).encode('utf-8')
         enc.decrypt(ciphertext, nonce, associated_data=wrong_metadata)
-        print("  ❌ Should have failed with wrong AAD!")
+        raise AssertionError("decrypt with wrong AAD should have failed")
     except EncryptionError:
         print("  ✅ Correctly rejected wrong AAD")
 
@@ -105,7 +108,7 @@ def test_encryption() -> None:
     print("=" * 60)
 
 
-def _fake_kubo(store: dict[str, bytes], pins: set[str], counter: list[int]):
+def _fake_kubo(store: dict[str, bytes], pins: set[str], counter: list[int]) -> object:
     class Response:
         def __init__(self, content: bytes = b"", ok: bool = True) -> None:
             self.content: bytes = content
@@ -116,7 +119,7 @@ def _fake_kubo(store: dict[str, bytes], pins: set[str], counter: list[int]):
                 raise RuntimeError("request failed")
 
     class FakeClient:
-        def _arg(self, path: str, params: dict | None) -> str | None:
+        def _arg(self, path: str, params: dict[str, str] | None) -> str | None:
             params = params or {}
             if "arg" in params:
                 return params["arg"]
@@ -127,7 +130,7 @@ def _fake_kubo(store: dict[str, bytes], pins: set[str], counter: list[int]):
         def _route(self, path: str) -> str:
             return path.split("?", 1)[0]
 
-        def post(self, path: str, params=None, files=None, **kwargs):
+        def post(self, path: str, params: dict[str, str] | None = None, files: dict[str, tuple[str | None, bytes]] | None = None, **kwargs: object) -> Response:
             params = params or {}
             route = self._route(path)
             if route == "/api/v0/version":
@@ -184,7 +187,7 @@ def test_ipfs_client() -> None:
         store: dict[str, bytes] = {}
         pins: set[str] = set()
         counter = [0]
-        client._client = _fake_kubo(store, pins, counter)
+        client._client = cast(httpx.Client, _fake_kubo(store, pins, counter))
 
         print("\n[Test 2] Checking IPFS daemon version")
         try:
@@ -216,7 +219,7 @@ def test_ipfs_client() -> None:
                 "nested": {"array": [1, 2, 3]},
             },
         }
-        result = client.upload_json(json_data, encrypt=True)
+        result: IPFSUploadResult = client.upload_json(json_data, encrypt=True)
         print(f"  Uploaded CID: {result['cid']}")
         downloaded_json = client.download_json(
             cid=result["cid"], encrypted=True, nonce=result["nonce"]
@@ -241,7 +244,7 @@ def test_ipfs_client() -> None:
         assert client.is_available(cid)
 
         with IPFSClient(auto_pin=False) as no_pin_client:
-            no_pin_client._client = _fake_kubo(store, pins, counter)
+            no_pin_client._client = cast(httpx.Client, _fake_kubo(store, pins, counter))
             unpinned = no_pin_client.upload_bytes(os.urandom(32), encrypt=False)
             assert unpinned["cid"] not in no_pin_client.list_pins()
 

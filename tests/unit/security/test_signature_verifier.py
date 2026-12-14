@@ -2,6 +2,8 @@
 Tests for storage logging security.
 """
 
+from typing import cast
+
 import pytest
 
 from hierachain.security.security_utils import KeyPair
@@ -51,7 +53,7 @@ class TestSignatureVerifier:
         signed_event['signature'] = signature
         
         # Tamper with data
-        signed_event['timestamp'] += 1.0
+        signed_event['timestamp'] = cast(float, signed_event['timestamp']) + 1.0
         
         assert verifier.verify_event_signature(signed_event, keypair.public_key) is False
 

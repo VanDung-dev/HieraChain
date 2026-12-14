@@ -12,6 +12,7 @@ from collections.abc import Iterator
 os.environ.setdefault("HRC_ENV", "test")
 if os.getenv("HRC_ENV", "").lower() in ("test", "testing"):
     os.environ.setdefault("HRC_AUTH_ENABLED", "false")
+    os.environ.setdefault("HRC_API_HOST", "127.0.0.1")
 import atexit
 import shutil
 import sys
@@ -22,7 +23,7 @@ from typing import TypedDict
 
 import pytest
 
-from hierachain.config.settings import settings
+from hierachain.config.settings import Settings, get_settings, settings
 from hierachain.security.security_utils import KeyPair
 
 _TESTS_DIR = os.path.dirname(__file__)
@@ -33,7 +34,7 @@ _PROJECT_ROOT = os.path.abspath(os.path.join(_TESTS_DIR, os.pardir))
 if _PROJECT_ROOT not in sys.path:
     sys.path.insert(0, _PROJECT_ROOT)
 
-from tests.test_infra import (  # noqa: E402
+from tests.support.infra import (  # noqa: E402
     cleanup_container,
     create_temp_postgres_db,
     drop_postgres_db,
@@ -89,8 +90,68 @@ def _cleanup_test_infrastructure() -> None:
             _infra_state.pop(key, None)
 
 
-_provision_test_infrastructure()
 atexit.register(_cleanup_test_infrastructure)
+
+_BACKEND_HINTS = (
+    "tests/integration",
+    "test_live_backends",
+    "test_registry_multiworker",
+    "test_bulk_storage",
+    "test_redis_ledger",
+    "test_redis_adapter_integration",
+    "test_cli_postgres",
+    "test_shared_redis_state",
+    "test_block_event_ownership",
+)
+
+_CRITICAL_HINTS = (
+    "test_ordering_lifecycle",
+    "test_ordering_recovery",
+    "test_cross_chain_transaction_recovery",
+    "test_block_verifier",
+    "test_mandatory_block_signatures",
+    "test_audit_traceability",
+    "test_pof_leader_linking",
+)
+
+_RECOVERY_HINTS = (
+    "test_ordering_recovery",
+    "hierarchy_manager_recovery",
+    "subchain_recovery",
+    "genesis_recovery",
+    "test_recovery.py",
+    "test_reliability",
+)
+
+_SLOW_HINTS = (
+    "test_ordering_service",
+    "test_live_backends",
+    "test_registry_multiworker",
+    "test_fuzzing",
+)
+
+
+def _item_path(item: pytest.Item) -> str:
+    path = getattr(item, "path", None)
+    return str(path) if path is not None else str(getattr(item, "fspath", ""))
+
+
+def pytest_collection_modifyitems(items: list[pytest.Item]) -> None:
+    paths = " ".join(_item_path(item) for item in items)
+    if any(hint in paths for hint in _BACKEND_HINTS):
+        _provision_test_infrastructure()
+    for item in items:
+        path = _item_path(item)
+        if "tests/integration" in path:
+            item.add_marker(pytest.mark.integration)
+        if any(hint in path for hint in _CRITICAL_HINTS):
+            item.add_marker(pytest.mark.critical)
+        if "tests/unit/security" in path or "zk_mock" in path or "test_zk" in path:
+            item.add_marker(pytest.mark.security)
+        if any(hint in path for hint in _RECOVERY_HINTS):
+            item.add_marker(pytest.mark.recovery)
+        if any(hint in path for hint in _SLOW_HINTS):
+            item.add_marker(pytest.mark.slow)
 
 
 def _needs_isolated_postgres_db(node: pytest.Item) -> bool:
@@ -212,10 +273,44 @@ def configured_block_identity(tmp_path_factory: pytest.TempPathFactory) -> Itera
     }))
     identity_file.chmod(0o600)
     trust_file.write_text(json.dumps({"test-node": keypair.public_key}))
-    previous_identity = settings.VALIDATOR_IDENTITY_PATH
-    previous_trust = settings.BLOCK_TRUSTED_KEYS_FILE
-    settings.VALIDATOR_IDENTITY_PATH = str(identity_file)
-    settings.BLOCK_TRUSTED_KEYS_FILE = str(trust_file)
-    yield
-    settings.VALIDATOR_IDENTITY_PATH = previous_identity
-    settings.BLOCK_TRUSTED_KEYS_FILE = previous_trust
+    previous: dict[str, tuple[str, str]] = {}
+    saved_env = {name: os.environ.get(name) for name in ("HRC_ENV", "HRC_AUTH_ENABLED")}
+    env_values = (("test", "test"), ("development", "dev"), ("production", "production"))
+
+    def _restore_env() -> None:
+        for name, value in saved_env.items():
+            if value is None:
+                os.environ.pop(name, None)
+            else:
+                os.environ[name] = value
+
+    try:
+        for env_name, env_value in env_values:
+            os.environ["HRC_ENV"] = env_value
+            os.environ["HRC_AUTH_ENABLED"] = "true"
+            instance: Settings = get_settings()
+            _restore_env()
+            previous[env_name] = (
+                instance.VALIDATOR_IDENTITY_PATH,
+                instance.BLOCK_TRUSTED_KEYS_FILE,
+            )
+            instance.VALIDATOR_IDENTITY_PATH = str(identity_file)
+            instance.BLOCK_TRUSTED_KEYS_FILE = str(trust_file)
+            if env_name != "production":
+                instance.AUTH_ENABLED = (
+                    (saved_env["HRC_AUTH_ENABLED"] or "").strip().lower() == "true"
+                )
+        yield
+    finally:
+        for env_name, env_value in env_values:
+            os.environ["HRC_ENV"] = env_value
+            os.environ["HRC_AUTH_ENABLED"] = "true"
+            instance = get_settings()
+            _restore_env()
+            previous_identity, previous_trust = previous[env_name]
+            instance.VALIDATOR_IDENTITY_PATH = previous_identity
+            instance.BLOCK_TRUSTED_KEYS_FILE = previous_trust
+            if env_name != "production":
+                instance.AUTH_ENABLED = (
+                    (saved_env["HRC_AUTH_ENABLED"] or "").strip().lower() == "true"
+                )

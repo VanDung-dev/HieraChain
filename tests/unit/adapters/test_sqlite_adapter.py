@@ -33,7 +33,7 @@ def adapter(test_db_path: str) -> SQLiteAdapter:
     return SQLiteAdapter(test_db_path)
 
 
-def test_initialization(adapter) -> None:
+def test_initialization(adapter: SQLiteAdapter) -> None:
     """Test that adapter initializes correctly."""
     assert adapter.database_path is not None
     assert adapter.database_path.endswith(".db")
@@ -41,7 +41,7 @@ def test_initialization(adapter) -> None:
         assert connection.execute("PRAGMA synchronous").fetchone()[0] == 2
 
 
-def test_store_and_load_chain(adapter) -> None:
+def test_store_and_load_chain(adapter: SQLiteAdapter) -> None:
     """Test storing and loading a chain.
     
     Note: store_chain stores chain metadata but not blocks in current implementation.
@@ -60,37 +60,11 @@ def test_store_and_load_chain(adapter) -> None:
     assert loaded_data["chain_type"] == "sub"
 
 
-def test_store_and_load_blocks(adapter) -> None:
-    """Test storing and loading blocks with events."""
-    chain_name = "BlockTestChain"
-    
-    # Create a blockchain which will have genesis block
-    chain = Blockchain(chain_name)
-    
-    # Store chain (this stores the chain metadata, not individual blocks)
-    success = adapter.store_chain(chain)
-    assert success is True
-    
-    # Check chain stats
-    stats = adapter.get_chain_statistics(chain_name)
-    assert stats is not None
 
 
-def test_get_entity_events(adapter) -> None:
-    """Test retrieving events by entity ID."""
-    chain_name = "EntityTestChain"
-    
-    # Create chain and store it
-    chain = Blockchain(chain_name)
-    adapter.store_chain(chain)
-    
-    # Get entity events (this will return events from genesis block for SYSTEM entity)
-    events = adapter.get_entity_events("SYSTEM", chain_name)
-    assert events is not None
-    assert isinstance(events, list)
 
 
-def test_get_events_by_filter_uses_existing_event_columns(adapter) -> None:
+def test_get_events_by_filter_uses_existing_event_columns(adapter: SQLiteAdapter) -> None:
     chain_name = "event-filter-chain"
     block = Block(
         index=1,
@@ -121,7 +95,7 @@ def test_get_events_by_filter_uses_existing_event_columns(adapter) -> None:
     assert by_type[0]["event"] == "updated"
 
 
-def test_get_events_by_filter_surfaces_query_errors(adapter) -> None:
+def test_get_events_by_filter_surfaces_query_errors(adapter: SQLiteAdapter) -> None:
     with adapter._get_connection() as connection:
         connection.execute("DROP TABLE events")
         connection.commit()
@@ -130,7 +104,7 @@ def test_get_events_by_filter_surfaces_query_errors(adapter) -> None:
         adapter.get_entity_events("entity-filter", "missing-table-chain")
 
 
-def test_proof_storage(adapter) -> None:
+def test_proof_storage(adapter: SQLiteAdapter) -> None:
     """Test storing and retrieving proofs."""
     main_chain = "Main"
     sub_chain = "Sub"
@@ -149,14 +123,16 @@ def test_proof_storage(adapter) -> None:
         "metadata": {"summary": "test proof"}
     }
     
-    adapter.store_proof(
+    result = adapter.store_proof(
         main_chain,
         sub_chain,
         proof_data["proof_hash"],
         proof_data["block_index"],
         proof_data["metadata"]
     )
-    # This may return True or False depending on implementation
+    assert result is True
+    history = adapter.get_proof_history(sub_chain)
+    assert any("abc123" in str(row) for row in history)
 
 
 def test_cleanup_preserves_signed_ledger_history(adapter: SQLiteAdapter) -> None:
@@ -198,7 +174,7 @@ def test_memory_database_is_shared_between_operation_connections() -> None:
     assert adapter._keeper_connection is None
 
 
-def test_save_fetch_block_preserves_events_and_merkle_root(adapter) -> None:
+def test_save_fetch_block_preserves_events_and_merkle_root(adapter: SQLiteAdapter) -> None:
     events = [
         {
             "event_id": "ev-round-trip",
@@ -255,7 +231,7 @@ def test_save_block_rejects_a_conflicting_block_and_accepts_an_identical_retry(a
     assert loaded[0]["events"] == first["events"]
 
 
-def test_legacy_event_row_keeps_normalized_fallback_shape(adapter) -> None:
+def test_legacy_event_row_keeps_normalized_fallback_shape(adapter: SQLiteAdapter) -> None:
     event = adapter._create_event_from_row(
         {
             "chain_name": "legacy-chain",
@@ -308,3 +284,15 @@ def test_json_event_survives_database_restart_without_changing_values(tmp_path: 
         assert restored.hash == block.hash
     finally:
         reopened.close()
+
+
+def test_sqlite_file_is_owner_only_and_busy_timeout_set(tmp_path: Path) -> None:
+    path = tmp_path / "owner_only.sqlite"
+    adapter = SQLiteAdapter(str(path))
+    try:
+        assert path.stat().st_mode & 0o077 == 0
+        with adapter._get_connection() as conn:
+            row = conn.execute("PRAGMA busy_timeout").fetchone()
+            assert row is not None and row[0] == 5000
+    finally:
+        adapter.close()

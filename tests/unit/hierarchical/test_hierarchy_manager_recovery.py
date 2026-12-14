@@ -165,7 +165,7 @@ def test_manager_restores_persisted_subchains(monkeypatch: pytest.MonkeyPatch) -
             node_identity = kwargs.get("node_identity")
             self.name: str = name
             self.domain_type: str = domain_type
-            self.node_identity = node_identity
+            self.node_identity: object = node_identity
 
         def connect_to_main_chain(self, _main_chain: object) -> bool:
             return True
@@ -174,7 +174,7 @@ def test_manager_restores_persisted_subchains(monkeypatch: pytest.MonkeyPatch) -
             pass
 
     monkeypatch.setattr(
-        "hierachain.hierarchical.sub_chain.SubChain", RestoredSubChain
+        "hierachain.hierarchical.chain_factory.SubChain", RestoredSubChain
     )
     identity = load_node_identity()
     assert identity is not None
@@ -229,16 +229,23 @@ def test_restored_signed_registration_rebuilds_mainchain_registry(
         registered_sub_chains=set(),
         sub_chain_metadata={},
         _rebuild_event_indexes=lambda: None,
+        _restore_pending_from_journal=lambda: None,
         proof_count=0,
     )
     manager = HierarchyManager.__new__(HierarchyManager)
     setattr(manager, "main_chain", main)
     setattr(manager, "storage", SimpleNamespace(load_chain=lambda _name: {"chain": [event_block]}))
 
-    monkeypatch.setattr(ordering_storage, "_block_from_dict", lambda row, _keys: row)
-    monkeypatch.setattr(ordering_storage, "_verify_chain_links", lambda _blocks: None)
     monkeypatch.setattr(
-        "hierachain.hierarchical.main_chain.proofs._refresh_durable_proofs",
+        "hierachain.hierarchical.hierarchy_manager.recovery._block_from_dict",
+        lambda row, _keys: row,
+    )
+    monkeypatch.setattr(
+        "hierachain.hierarchical.hierarchy_manager.recovery._verify_chain_links",
+        lambda _blocks: None,
+    )
+    monkeypatch.setattr(
+        "hierachain.hierarchical.hierarchy_manager.recovery._refresh_durable_proofs",
         lambda chain: setattr(chain, "latest_proofs", {}),
     )
 
@@ -280,12 +287,12 @@ def test_subchain_reconnect_preserves_registration_and_connection_event() -> Non
         chain=blocks,
         pending_events=pending,
         ordering_service=SimpleNamespace(pending_events={}, journal=None),
-        add_event=lambda event: pending.append(dict(event)),
+        add_event=lambda event, **_kwargs: pending.append(dict(event)),
         get_latest_block=lambda: tip,
     )
 
-    assert _connect_sub_chain_to_main(cast(sub_chain_base.SubChain, child), main)
-    assert _connect_sub_chain_to_main(cast(sub_chain_base.SubChain, child), main)
+    assert _connect_sub_chain_to_main(cast(sub_chain_base.SubChain, child), cast(MainChain, main))
+    assert _connect_sub_chain_to_main(cast(sub_chain_base.SubChain, child), cast(MainChain, main))
 
     assert child.main_chain_connection is main
     assert len(pending) == 1
@@ -304,7 +311,7 @@ def test_subchain_reconnect_preserves_registration_and_connection_event() -> Non
         chain=[],
         pending_events=legacy_events,
         ordering_service=SimpleNamespace(pending_events={}, journal=None),
-        add_event=lambda event: legacy_events.append(dict(event)),
+        add_event=lambda event, **_kwargs: legacy_events.append(dict(event)),
     )
     assert _connect_sub_chain_to_main(cast(sub_chain_base.SubChain, legacy), main)
 
@@ -322,7 +329,7 @@ def test_subchain_reconnect_rejects_registered_domain_mismatch() -> None:
         name="payments", domain_type="finance", main_chain_connection=None
     )
 
-    assert not _connect_sub_chain_to_main(cast(sub_chain_base.SubChain, child), main)
+    assert not _connect_sub_chain_to_main(cast(sub_chain_base.SubChain, child), cast(MainChain, main))
     assert child.main_chain_connection is None
 
 
@@ -359,6 +366,7 @@ def test_organization_channel_registry_survives_manager_restart(
     )
     first.create_channel("shared", ["org-a"], {"write": "ADMIN"})
 
+    first.main_chain._close_journal()
     first.transaction_manager.journal.close()
     if first.storage is not None:
         first.storage.close()
@@ -380,6 +388,7 @@ def test_organization_channel_registry_survives_manager_restart(
     ) is True
 
     assert channel.update_channel_policy({"write": "MEMBER"}, ["org-a"])
+    restored.main_chain._close_journal()
     restored.transaction_manager.journal.close()
     if restored.storage is not None:
         restored.storage.close()
@@ -598,8 +607,8 @@ def test_manager_restores_persisted_domain_chains_without_downgrade(
         ) -> None:
             self.name: str = name
             self.domain_type: str = domain_type
-            self.node_identity = kwargs.get("node_identity")
-            self.config = kwargs.get("config")
+            self.node_identity: NodeIdentity | None = cast(NodeIdentity | None, kwargs.get("node_identity"))
+            self.config: dict[str, object] = cast(dict[str, object], kwargs.get("config") or {})
 
         def connect_to_main_chain(self, _main_chain: object) -> bool:
             return True
@@ -717,3 +726,42 @@ def test_subchain_recovery_failure_is_propagated_and_stops_ordering(
         sub_chain_base.SubChain("payments", domain_type="finance")
 
     assert service.stopped
+
+
+@pytest.mark.slow
+def test_restart_recovers_chain_with_many_persisted_blocks(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import time as _time
+
+    from hierachain.adapters.database.sqlite_adapter import SQLiteAdapter
+
+    monkeypatch.setattr(
+        HierarchyManager, "_create_storage",
+        staticmethod(lambda: SQLiteAdapter(str(tmp_path / "large.db"))),
+    )
+    block_count = 1000
+    manager = HierarchyManager()
+    try:
+        assert manager.create_sub_chain("orders", "generic")
+        chain = manager.get_sub_chain("orders")
+        assert chain is not None
+        for index in range(block_count):
+            assert chain.add_event(
+                {"entity_id": f"entity-{index}", "event": "created"}
+            )
+            assert chain.flush_pending_and_finalize(timeout=15.0) is not None
+        assert chain.get_latest_block().index >= block_count
+    finally:
+        manager.close()
+
+    started = _time.monotonic()
+    restored = HierarchyManager()
+    try:
+        elapsed = _time.monotonic() - started
+        restored_chain = restored.get_sub_chain("orders")
+        assert restored_chain is not None
+        assert restored_chain.get_latest_block().index >= block_count
+        assert elapsed < 30
+    finally:
+        restored.close()
