@@ -39,16 +39,49 @@ def loads_json(value: str | bytes | bytearray) -> JSONValue:
     return cast(JSONValue, json.loads(value, parse_constant=_reject_constant, parse_float=_parse_float))
 
 
-def require_json_object(value: JSONValue) -> JSONObject:
+def require_json_object(value: object) -> JSONObject:
     if not isinstance(value, dict):
         raise TypeError("Expected a JSON object")
-    return value
+    return cast(JSONObject, value)
 
 
 def require_json_string(value: object) -> str:
     if not isinstance(value, str):
         raise TypeError("Expected a JSON string")
     return value
+
+
+def require_json_int(value: object) -> int:
+    if type(value) is not int:
+        raise TypeError("Expected a JSON integer")
+    return value
+
+
+def require_json_float(value: object) -> float:
+    if type(value) is bool or not isinstance(value, (int, float)):
+        raise TypeError("Expected a JSON number")
+    result = float(value)
+    if not math.isfinite(result):
+        raise TypeError("Expected a finite JSON number")
+    return result
+
+
+def require_json_bool(value: object) -> bool:
+    if type(value) is not bool:
+        raise TypeError("Expected a JSON boolean")
+    return value
+
+
+def require_json_list(value: object) -> list[JSONValue]:
+    if not isinstance(value, list):
+        raise TypeError("Expected a JSON array")
+    return cast(list[JSONValue], value)
+
+
+def require_optional_json_string(value: object) -> str | None:
+    if value is None:
+        return None
+    return require_json_string(value)
 
 
 def dumps_canonical_json(value: object, *, default: Callable[[object], object] | None = None) -> bytes:
