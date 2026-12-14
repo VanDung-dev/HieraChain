@@ -12,7 +12,6 @@ from typing import NotRequired, TypedDict
 
 class CrossLevelSyncStatus(Enum):
     IDLE = "idle"
-    SYNCING_DOWN = "syncing_down"
     SYNCING_UP = "syncing_up"
     VERIFYING = "verifying"
     RESOLVING_CONFLICT = "resolving_conflict"
@@ -21,9 +20,7 @@ class CrossLevelSyncStatus(Enum):
 
 
 class SyncDirection(Enum):
-    MAINCHAIN_TO_SUBCHAIN = "mainchain_to_subchain"
     SUBCHAIN_TO_MAINCHAIN = "subchain_to_mainchain"
-    BIDIRECTIONAL = "bidirectional"
 
 
 class ConflictResolutionStrategy(Enum):
