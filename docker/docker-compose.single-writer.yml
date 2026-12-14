@@ -12,7 +12,6 @@ services:
       HRC_API_PORT: "2661"
       HRC_AUTH_ENABLED: "true"
       HRC_MAINCHAIN_CONSENSUS: proof_of_authority
-      HRC_P2P_ENABLED: "false"
       HRC_ENABLE_ZK_PROOFS: "false"
       HRC_ZK_REQUIRED_MAINCHAIN: "false"
       HRC_STORAGE_BACKEND: postgres

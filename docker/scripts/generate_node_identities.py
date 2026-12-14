@@ -12,7 +12,7 @@ import secrets
 from pathlib import Path
 from typing import Dict, List, TypedDict, cast
 
-import zmq
+from nacl.public import PrivateKey
 from cryptography.hazmat.primitives import serialization
 from cryptography.hazmat.primitives.asymmetric import ed25519
 from cryptography.hazmat.primitives.asymmetric.x25519 import X25519PrivateKey
@@ -91,7 +91,9 @@ def generate_node_identity(node_id: str, msp_id: str) -> GeneratedNodeIdentity:
         format=serialization.PublicFormat.Raw,
     ).hex()
 
-    transport_public, transport_secret = zmq.curve_keypair()
+    _transport_keypair = PrivateKey.generate()
+    transport_public = _transport_keypair.public_key.encode().hex()
+    transport_secret = _transport_keypair.encode().hex()
 
     wg_private, wg_public = generate_wireguard_keypair()
 
@@ -100,8 +102,8 @@ def generate_node_identity(node_id: str, msp_id: str) -> GeneratedNodeIdentity:
         "msp_id": msp_id,
         "signing_key": signing_secret_hex,
         "signing_public_key": signing_public_hex,
-        "transport_secret_key": transport_secret.decode("utf-8"),
-        "transport_public_key": transport_public.decode("utf-8"),
+        "transport_secret_key": transport_secret,
+        "transport_public_key": transport_public,
         "wireguard_private_key": wg_private,
         "wireguard_public_key": wg_public,
         "wireguard_ip": NODE_WG_IPS.get(node_id, ""),
