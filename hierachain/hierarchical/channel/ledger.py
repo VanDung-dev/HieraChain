@@ -81,11 +81,9 @@ class ChannelLedger:
 
     def bind_storage(self, storage: object, registry_revision: Callable[[], str | None]) -> None:
         """Use an initialized durable channel stream instead of registry snapshots."""
-        if not callable(getattr(storage, "append_channel_record", None)) or not callable(
-            getattr(storage, "load_channel_records", None)
-        ):
+        if not isinstance(storage, ChannelLedgerStorage):
             raise RuntimeError("Storage does not support durable channel ledgers")
-        self._storage = cast(ChannelLedgerStorage, storage)
+        self._storage = storage
         self._registry_revision = registry_revision
 
     def refresh(self) -> list[dict[str, object]]:

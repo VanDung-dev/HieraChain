@@ -3,6 +3,7 @@
 from collections.abc import Mapping
 from copy import deepcopy
 
+from hierachain.config.settings import settings
 from hierachain.hierarchical.channel import Channel
 from hierachain.hierarchical.hierarchy_manager.contracts import HierarchyHost
 from hierachain.hierarchical.hierarchy_manager.organization import (
@@ -88,7 +89,6 @@ class OrganizationOperationsMixin(HierarchyHost):
             channel._persist_registry = self._persist_hierarchy_registry
             channel._registry_lock = self._registry_lock
             channel._refresh_registry = self._restore_hierarchy_registry
-            channel.ledger._lock = self._registry_lock
             return channel
         return self._mutate_registry(change, "Failed to persist channel registry")
 
@@ -97,10 +97,10 @@ class OrganizationOperationsMixin(HierarchyHost):
             if not self._registry_mutating:
                 self._restore_hierarchy_registry()
             channel = self.channels.get(channel_id)
-            if channel is not None:
-                channel._refresh_ledger()
-                channel._schedule_finalization()
-            return channel
+        if channel is not None:
+            channel._refresh_ledger()
+            channel._schedule_finalization()
+        return channel
 
     def can_access_channel(self, channel_id: str, user_id: str | None) -> bool | None:
         with self._registry_lock:
@@ -180,10 +180,10 @@ class OrganizationOperationsMixin(HierarchyHost):
             if not self._registry_mutating:
                 self._restore_hierarchy_registry()
             grants = self.chain_access.get(chain_name)
-            if grants is None:
-                return True
             if not isinstance(user_id, str) or not user_id:
                 return False
+            if grants is None:
+                return settings.env != "production"
             for org_id, permissions in grants.items():
                 if permission not in permissions:
                     continue

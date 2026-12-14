@@ -13,7 +13,9 @@ from collections.abc import Callable, Mapping
 from copy import deepcopy
 from typing import TYPE_CHECKING, cast
 
+from hierachain.adapters.database.contract import ChannelLedgerStorage
 from hierachain.hierarchical.channel import Channel
+from hierachain.hierarchical.channel.ledger import ChannelLedger
 from hierachain.hierarchical.channel.channel import _load_private_collections
 from hierachain.hierarchical.channel.policy import ChannelPolicy
 from hierachain.hierarchical.channel.types import ChannelStatus
@@ -58,8 +60,6 @@ def _hierarchy_registry_snapshot(self: HierarchyHost) -> HierarchyRegistrySnapsh
                     "read": channel.policy.read_policy,
                     "write": channel.policy.write_policy,
                     "endorsement": channel.policy.endorsement_policy,
-                    "admin": channel.policy.admin_policy,
-                    "lifecycle_endorsement": channel.policy.lifecycle_endorsement,
                     "custom_policies": channel.policy.custom_policies,
                 },
                 "status": channel.status.value,
@@ -94,10 +94,7 @@ def _persist_hierarchy_registry(self: HierarchyHost) -> bool:
                 for channel_id, channel in self.channels.items()
                 if legacy or channel_id not in previous.get("channels", {})
             }
-            if seeds and (
-                not callable(getattr(self.storage, "append_channel_record", None))
-                or not callable(getattr(self.storage, "load_channel_records", None))
-            ):
+            if seeds and not isinstance(self.storage, ChannelLedgerStorage):
                 raise RuntimeError("Storage does not support durable channel ledgers")
             if save(state, expected_revision=revision, channel_ledgers=seeds) is not True:
                 return False
@@ -185,8 +182,6 @@ def _apply_hierarchy_registry(self: HierarchyHost, state: Mapping[str, object]) 
             ):
                 raise RuntimeError("Invalid organization chain permissions")
 
-    from hierachain.hierarchical.channel.ledger import ChannelLedger
-
     legacy = state.get("_channel_ledger_version") != 1
     prepared: dict[str, tuple[list[ChannelOrganization], ChannelPolicy, ChannelStatus, ChannelLedger | None]] = {}
     private_collections: dict[str, dict[str, PrivateCollection]] = {}
@@ -230,38 +225,49 @@ def _apply_hierarchy_registry(self: HierarchyHost, state: Mapping[str, object]) 
         for org in channel_orgs:
             org.member_registry = organizations[org.org_id].members
         channel: Channel | None = self.channels.get(channel_id)
-        if channel is None:
+        is_new_channel = channel is None
+        if is_new_channel:
             channel = Channel(
                 channel_id, channel_orgs, snapshot["channels"][channel_id]["policy"],
                 node_identity=self.main_chain.node_identity,
                 trusted_public_keys=self.main_chain.trusted_public_keys,
             )
-        else:
-            channel.organizations = {org.org_id: org for org in channel_orgs}
-            channel.policy = policy
-            saved_policy = snapshot["channels"][channel_id]["policy"]
-            for key in channel.configuration.keys() & saved_policy.keys():
-                channel.configuration[key] = saved_policy[key]
-            counts = channel.event_statistics["events_by_org"]
-            channel.event_statistics["events_by_org"] = {
-                org.org_id: counts.get(org.org_id, 0) for org in channel_orgs
-            }
-        channel.status = channel_status
-        channel._set_private_collections(private_collections[channel_id])
+        lock_context = channel._lock if not is_new_channel else None
+        if lock_context is not None:
+            lock_context.acquire()
+        try:
+            if not is_new_channel:
+                channel.organizations = {org.org_id: org for org in channel_orgs}
+                channel.policy = policy
+                saved_policy = snapshot["channels"][channel_id]["policy"]
+                for key in channel.configuration.keys() & saved_policy.keys():
+                    channel.configuration[key] = saved_policy[key]
+                counts = channel.event_statistics["events_by_org"]
+                channel.event_statistics["events_by_org"] = {
+                    org.org_id: counts.get(org.org_id, 0) for org in channel_orgs
+                }
+            channel.status = channel_status
+            channel._set_private_collections(private_collections[channel_id])
+            if ledger is not None:
+                ledger._lock = channel._lock
+                channel.ledger = ledger
+            channel._persist_registry = self._persist_hierarchy_registry
+            channel._registry_lock = self._registry_lock
+            channel._refresh_registry = self._restore_hierarchy_registry
+            if not legacy:
+                self._bind_channel_ledger(channel)
+        finally:
+            if lock_context is not None:
+                lock_context.release()
         if ledger is not None:
-            channel.ledger = ledger
             channel.restore_statistics()
-        channel._persist_registry = self._persist_hierarchy_registry
-        channel._registry_lock = self._registry_lock
-        channel._refresh_registry = self._restore_hierarchy_registry
-        if not legacy:
-            self._bind_channel_ledger(channel)
         channels[channel_id] = channel
     for channel_id, channel in self.channels.items():
         if channel_id not in channels:
-            channel._stop_finalization()
-            channel.organizations.clear()
-            channel.status = ChannelStatus.CLOSED
+            with channel._lock:
+                channel._stop_finalization()
+                channel.organizations.clear()
+                channel.status = ChannelStatus.CLOSED
     self.organizations = organizations
     self.network = network
     self.channels = channels

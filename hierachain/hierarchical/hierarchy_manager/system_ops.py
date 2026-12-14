@@ -8,7 +8,6 @@ from concurrent.futures import ThreadPoolExecutor, as_completed
 from contextlib import contextmanager
 from typing import Literal, TypedDict
 
-from hierachain.cluster.cross_level_sync_types import SyncResultSnapshot
 from hierachain.core.block import Block
 from hierachain.hierarchical.hierarchy_manager.contracts import HierarchyHost
 from hierachain.hierarchical.hierarchy_manager.organization import _trace_entity_history
@@ -119,35 +118,7 @@ class SystemOperationsMixin(HierarchyHost):
 
         return results
 
-    def sync_all_subchains_from_mainchain(self) -> dict[str, SyncResultSnapshot]:
-        names = list(self.sub_chains.keys())
-        results: dict[str, SyncResultSnapshot] = {}
 
-        with _shared_pool(max_workers=min(len(names), 8)) as pool:
-            futures = {
-                pool.submit(self.cross_level_sync_subchain, name): name
-                for name in names
-            }
-            for future in as_completed(futures):
-                name = futures[future]
-                try:
-                    results[name] = future.result()
-                except Exception as e:
-                    logger.error("Sync failed for %s: %s", name, e)
-                    results[name] = {"success": False, "error_message": str(e)}
-
-        return results
-
-    def cross_level_sync_subchain(
-        self, sub_chain_name: str, from_block: int = 0, to_block: int = -1
-    ) -> SyncResultSnapshot:
-        if not self.cross_level_sync:
-            return {"success": False, "error_message": "Cross-level sync not enabled"}
-
-        result = self.cross_level_sync.sync_from_mainchain(
-            sub_chain_name, from_block, to_block
-        )
-        return result.to_dict()
 
     def finalize_main_chain_block(self) -> Block | None:
         if hasattr(self.main_chain, "finalize_block"):
@@ -156,11 +127,13 @@ class SystemOperationsMixin(HierarchyHost):
 
     def get_cross_chain_statistics(self) -> CrossChainStatistics:
         total_entities: int = 0
-        domain_dist = {}
+        domain_dist: dict[str, int] = {}
         for chain in self.sub_chains.values():
             if hasattr(chain, "entity_registry"):
                 total_entities += len(chain.entity_registry)
-                domain_dist[chain.domain_type] = len(chain.entity_registry)
+                domain_dist[chain.domain_type] = (
+                    domain_dist.get(chain.domain_type, 0) + len(chain.entity_registry)
+                )
 
         return {
             "total_unique_entities": total_entities,

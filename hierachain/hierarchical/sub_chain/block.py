@@ -27,7 +27,8 @@ def _process_and_finalize_single_block(sub_chain: "SubChain", block: "Block") ->
     """Apply an already finalized, signed and persisted ordering block unchanged."""
     with sub_chain.block_processing_lock:
         if sub_chain.add_block(block):
-            sub_chain.world_state.apply_block(block)
+            sub_chain._apply_committed_block(block)
+            sub_chain._maybe_write_snapshot(block)
             committed_ids = {
                 event.get("event_id")
                 for event in block.to_event_list()
@@ -86,10 +87,12 @@ def _flush_pending_and_finalize_for_sub_chain(
     with sub_chain.block_processing_lock:
         result = _finalize_sub_chain_block_for_chain(sub_chain)
         if result is not None:
+            sub_chain._write_snapshot_now()
             return result
         if len(sub_chain.chain) <= initial_len:
             return None
         last_block = sub_chain.chain[-1]
+        sub_chain._write_snapshot_now()
         return {
             "block_index": last_block.index,
             "block_hash": last_block.hash,

@@ -163,24 +163,25 @@ class Federation:
                 raise FederationUnavailable("Federation channel must have exactly one issuer organization")
             issuer_org = next(iter(channel.organizations))
             ledger = channel.ledger
-            if ledger._storage is not manager.storage:
-                raise FederationUnavailable("Federation issuer channel has no durable ledger")
-            cache = self._cache
-            if cache is not None and cache.ledger is ledger and cache.issuer_org == issuer_org:
-                if cache.sequence == ledger._sequence:
-                    return channel, issuer_org, cache.state
-                if cache.sequence > ledger._sequence:
-                    raise FederationUnavailable("Federation ledger sequence moved backwards")
-                state, start, skip = cache.state, cache.blocks, cache.pending
-            else:
-                state, start, skip = _FederationState(), 0, 0
-            self._cache = None
-            for block in ledger.blocks[start:]:
-                self._replay(state, channel, issuer_org, block.to_event_list()[skip:])
-                skip = 0
-            self._replay(state, channel, issuer_org, ledger.current_block_events[skip:])
-            self._remember(ledger, issuer_org, state)
-            return channel, issuer_org, state
+            with channel._lock:
+                if ledger._storage is not manager.storage:
+                    raise FederationUnavailable("Federation issuer channel has no durable ledger")
+                cache = self._cache
+                if cache is not None and cache.ledger is ledger and cache.issuer_org == issuer_org:
+                    if cache.sequence == ledger._sequence:
+                        return channel, issuer_org, cache.state
+                    if cache.sequence > ledger._sequence:
+                        raise FederationUnavailable("Federation ledger sequence moved backwards")
+                    state, start, skip = cache.state, cache.blocks, cache.pending
+                else:
+                    state, start, skip = _FederationState(), 0, 0
+                self._cache = None
+                for block in ledger.blocks[start:]:
+                    self._replay(state, channel, issuer_org, block.to_event_list()[skip:])
+                    skip = 0
+                self._replay(state, channel, issuer_org, ledger.current_block_events[skip:])
+                self._remember(ledger, issuer_org, state)
+                return channel, issuer_org, state
         except FederationUnavailable:
             raise
         except Exception as exc:

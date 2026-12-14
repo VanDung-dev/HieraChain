@@ -43,3 +43,20 @@ class Organization:
 
     def has_role(self, role: str) -> bool:
         return role in self.roles
+
+def member_role(members: Mapping[str, object], org_id: str, user_id: str) -> str | None:
+    """Resolve a member's role from a members registry, or None if not a valid member."""
+    member = members.get(user_id)
+    if not isinstance(member, dict):
+        return None
+    identity = member.get("identity")
+    role = member.get("role")
+    if (
+        isinstance(identity, dict)
+        and identity.get("user_id") == user_id
+        and identity.get("org_id") == org_id
+        and isinstance(role, str) and role
+        and identity.get("role") == role
+    ):
+        return role
+    return None

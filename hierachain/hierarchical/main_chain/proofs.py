@@ -9,12 +9,13 @@ import time
 from collections.abc import Iterable, Mapping
 from typing import TYPE_CHECKING, TypedDict, cast
 
+from hierachain.adapters.database.contract import LedgerStorage
 from hierachain.cluster.cross_level_sync_types import ProofAnchorConflict
 from hierachain.config.settings import settings
 from hierachain.consensus.ordering.storage import _block_from_dict
 from hierachain.core.block import Block
 from hierachain.core.event_contract import event_timestamp
-from hierachain.core.proof_contract import find_proof_at_index, iter_proof_events
+from hierachain.core.proof_contract import ProofMetadata, find_proof_at_index, iter_proof_events
 from hierachain.security.verify.zk_verifier import ZKVerificationError, ZKVerifier
 
 if TYPE_CHECKING:
@@ -93,7 +94,7 @@ def _record_proof_on_main_chain(
     chain: MainChain,
     sub_chain_name: str,
     proof_hash: str,
-    sanitized_metadata: dict[str, object],
+    sanitized_metadata: ProofMetadata,
     zk_verified: bool,
     zk_proof: bytes | None,
     *,
@@ -136,7 +137,11 @@ def _record_proof_on_main_chain(
             },
         }
 
-        chain.add_event(event)
+        try:
+            chain.add_event(event)
+        except Exception:
+            logger.exception("Could not durably record proof for %s", sub_chain_name)
+            return False
         chain.proof_sequence += 1
         return True
 
@@ -287,7 +292,7 @@ def _durable_block_events(
 ) -> list[dict[str, object]]:
     """Read only signed block events confirmed in durable storage."""
     storage = chain.proof_storage
-    if storage is None or not callable(getattr(storage, "get_block_by_index", None)):
+    if storage is None or not isinstance(storage, LedgerStorage):
         if strict:
             raise RuntimeError("Durable MainChain storage is unavailable")
         return []
@@ -304,6 +309,30 @@ def _durable_block_events(
             raise
         logger.exception("Could not read durable MainChain block %s", block.index)
         return []
+
+
+def _verify_required_zk_submissions(zk_verifier: ZKVerifier | None, block: Block) -> bool:
+    for event in block.to_event_list():
+        if event.get("event") != "proof_submission":
+            continue
+        sub_chain_name = event.get("sub_chain")
+        proof_hash = event.get("proof_hash", "")
+        metadata = event.get("metadata")
+        encoded = event.get("zk_proof")
+        if (
+            not isinstance(sub_chain_name, str)
+            or not isinstance(proof_hash, str)
+            or not isinstance(metadata, Mapping)
+            or not isinstance(encoded, str)
+        ):
+            return False
+        try:
+            proof = bytes.fromhex(encoded)
+        except ValueError:
+            return False
+        if not _verify_zk_proof_helper(zk_verifier, sub_chain_name, proof_hash, metadata, proof):
+            return False
+    return True
 
 
 def _verify_zk_proof_helper(

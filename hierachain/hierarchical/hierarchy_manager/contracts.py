@@ -93,6 +93,14 @@ class HierarchyHost(Protocol):
 
     def _bind_channel_ledger(self, channel: Channel) -> None: ...
 
+    _domain_chain_factory: Callable[..., DomainChain]
+    _sub_chain_factory: Callable[..., SubChain]
+
+    def register_chain(
+        self, name: str, kind: str, domain_type: str = "generic", *,
+        persist: bool = True, metadata: Mapping[str, object] | None = None,
+    ) -> bool: ...
+
     def add_sub_chain(self, chain_name: str, sub_chain: SubChain, *, persist: bool = True) -> None: ...
 
     def get_sub_chain(self, name: str) -> DomainChain | None: ...

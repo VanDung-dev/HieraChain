@@ -14,10 +14,12 @@ from __future__ import annotations
 import threading
 import time
 from _thread import RLock
+from collections.abc import Callable
 from contextlib import ExitStack
 from typing import TYPE_CHECKING
 
 from hierachain.config.settings import settings
+from hierachain.hierarchical.chain_factory import make_domain_chain, make_sub_chain
 from hierachain.hierarchical.federation import Federation
 from hierachain.hierarchical.hierarchy_manager import bootstrap, storage_factory
 from hierachain.hierarchical.hierarchy_manager.chain_ops import ChainOperationsMixin
@@ -39,6 +41,7 @@ if TYPE_CHECKING:
     from hierachain.hierarchical.hierarchy_manager.storage_factory import StorageBackend
     from hierachain.hierarchical.multi_org import Organization
     from hierachain.hierarchical.private_data import PrivateCollection
+    from hierachain.hierarchical.sub_chain import SubChain
     from hierachain.hierarchical.transaction_manager import CrossChainTransactionManager
     from hierachain.security.identity_loader import NodeIdentity
 
@@ -90,6 +93,8 @@ class HierarchyManager(
         self._transaction_manager: CrossChainTransactionManager | None = None
         self._recovery_ready: bool = False
         self._closed: bool = False
+        self._domain_chain_factory: Callable[..., DomainChain] = make_domain_chain
+        self._sub_chain_factory: Callable[..., SubChain] = make_sub_chain
 
         bootstrap.initialize(self, node_identity)
         self._recovery_ready = True
@@ -106,6 +111,7 @@ class HierarchyManager(
                 channel._stop_finalization()
             sub_chains = tuple(self.sub_chains.values())
         with ExitStack() as cleanup:
+            cleanup.callback(self.main_chain._close_journal)
             if self.storage is not None:
                 cleanup.callback(self.storage.close)
             for chain in sub_chains:

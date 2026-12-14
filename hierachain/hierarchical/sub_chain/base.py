@@ -10,19 +10,25 @@ import threading
 import time
 from _thread import LockType, RLock
 from collections.abc import Callable, Mapping
-from typing import cast
+from typing import TYPE_CHECKING, cast
+
+if TYPE_CHECKING:
+    from hierachain.hierarchical.main_chain.base import MainChain
+    from hierachain.network.remote_anchor import RemoteMainChainClient
 
 from hierachain.cluster.cross_level_sync_types import ProofAnchorConflict
 from hierachain.config.settings import settings, validate_ledger_runtime
 from hierachain.consensus import OrderingNode, OrderingService, OrderingStatus
 from hierachain.consensus.ordering.types import EventAdmission
+from hierachain.consensus.pof_client import finalize_with_quorum
 from hierachain.consensus.proof_of_authority import ProofOfAuthority
-from hierachain.consensus.proof_of_federation import ProofOfFederation
+from hierachain.consensus.proof_of_federation import ProofOfFederation, build_configured_pof
 from hierachain.core.block import Block
 from hierachain.core.blockchain import Blockchain
 from hierachain.core.event_contract import event_timestamp
 from hierachain.core.proof_contract import has_unanchored_events
-from hierachain.core.utils import create_event, validate_event_structure
+from hierachain.core.utils import validate_event_structure
+from hierachain.hierarchical.sub_chain import operations as _operations
 from hierachain.hierarchical.sub_chain.block import (
     FinalizedSubChainBlock,
     _consumer_loop,
@@ -38,8 +44,10 @@ from hierachain.hierarchical.sub_chain.proof import (
     _connect_sub_chain_to_main,
     _reconcile_proof_acknowledgements,
     _submit_proof_for_sub_chain,
+    _submit_proof_to_remote_main,
     _update_local_state_after_proof,
 )
+from hierachain.hierarchical.sub_chain.snapshot import sign_snapshot, write_snapshot
 from hierachain.hierarchical.sub_chain.stats import (
     DomainStatistics,
     _get_domain_stats_summary,
@@ -111,7 +119,7 @@ class SubChain(Blockchain):
 
         # Consensus Loading: SubChain defaults to PoA for intra-organization domain events
         if consensus_type == "proof_of_federation":
-            new_consensus: ProofOfAuthority | ProofOfFederation = ProofOfFederation(
+            new_consensus: ProofOfAuthority | ProofOfFederation = build_configured_pof(
                 f"{name}_PoF",
                 signing_key_hex=self.node_identity.signing_keypair.private_key,
             )
@@ -149,7 +157,9 @@ class SubChain(Blockchain):
     def _start_ordering(self) -> None:
         previous_consumer = getattr(self, "consumer_thread", None)
         if previous_consumer is not None:
-            previous_consumer.join()
+            previous_consumer.join(timeout=10)
+            if previous_consumer.is_alive():
+                logger.warning("Previous sub-chain consumer thread did not stop within 10s")
         with self.lock:
             previous_pending = list(self.pending_events)
 
@@ -197,6 +207,28 @@ class SubChain(Blockchain):
         interval = self.consensus.config.get("block_interval", 0.0)
         return max(0.0, float(interval) * timing_factor)
 
+    def _projection_snapshot_data(self) -> dict[str, object]:
+        return {"world_state": self.world_state.get_all_states()}
+
+    def _write_snapshot_now(self) -> bool:
+        if not self.chain:
+            return False
+        tip = self.chain[-1]
+        payload: dict[str, object] = {
+            "version": 1,
+            "chain_name": self.name,
+            "tip_index": tip.index,
+            "tip_hash": tip.hash,
+            **self._projection_snapshot_data(),
+        }
+        signed = sign_snapshot(payload, self.node_identity.block_signing_keypair)
+        return write_snapshot(self.name, signed)
+
+    def _maybe_write_snapshot(self, block: Block) -> None:
+        interval = settings.SNAPSHOT_INTERVAL_BLOCKS
+        if interval > 0 and block.index > 0 and block.index % interval == 0:
+            self._write_snapshot_now()
+
     def _finalize_ordered_block(self, block: Block, previous_block: Block | None) -> Block:
         """Complete consensus before the orderer signs and persists the block."""
         if previous_block is None:
@@ -212,7 +244,7 @@ class SubChain(Blockchain):
                 block, self.name, private_key=self.node_identity.signing_keypair.private_key,
             )
         else:
-            finalized_block = self.consensus.finalize_block(block, self.name)
+            finalized_block = finalize_with_quorum(self.consensus, block, self.name)
         # Authority signatures cover the original header, including its creator.
         finalized_block.creator_id = block.creator_id
         finalized_block.hash = finalized_block.calculate_hash()
@@ -237,12 +269,18 @@ class SubChain(Blockchain):
     def block_processing_lock(self) -> RLock:
         return self._block_processing_lock
 
+    def _apply_committed_block(self, block: Block) -> None:
+        """Apply projections for one committed block. Subclasses extend this."""
+        self.world_state.apply_block(block)
+
     def shutdown(self) -> None:
         """Shutdown the sub-chain and cleanup resources."""
         self._shutdown_event.set()
         self.running = False
         if self.consumer_thread:
-            self.consumer_thread.join()
+            self.consumer_thread.join(timeout=10)
+            if self.consumer_thread.is_alive():
+                logger.warning("Sub-chain consumer thread did not stop within 10s during shutdown")
         if hasattr(self, "ordering_service"):
             self.ordering_service.shutdown()
 
@@ -303,11 +341,13 @@ class SubChain(Blockchain):
             retain_bootstrap=True,
         )
 
-    def add_event(self, event: Mapping[str, object]) -> str:
+    def add_event(self, event: Mapping[str, object], *, internal: bool = False) -> str:
         """Add event to Sub-Chain."""
-        return self.add_event_result(event).event_id
+        return self.add_event_result(event, internal=internal).event_id
 
-    def add_event_result(self, event: Mapping[str, object]) -> EventAdmission:
+    def add_event_result(
+        self, event: Mapping[str, object], *, internal: bool = False
+    ) -> EventAdmission:
         if not isinstance(event, dict):
             raise ValueError("Event must be a dictionary")
 
@@ -333,7 +373,8 @@ class SubChain(Blockchain):
         # finalize an event before it is visible in pending_events.
         with self.lock:
             result = self.ordering_service.receive_event_result(
-                event_data=event_snapshot, channel_id=self.name, submitter_org=self.name
+                event_data=event_snapshot, channel_id=self.name, submitter_org=self.name,
+                internal=internal,
             )
             event_id = result.event_id
             event_snapshot["event_id"] = event_id
@@ -350,120 +391,30 @@ class SubChain(Blockchain):
 
         return result
 
-    def connect_to_main_chain(self, main_chain: object) -> bool:
+    def connect_to_main_chain(self, main_chain: "MainChain") -> bool:
         return _connect_sub_chain_to_main(self, main_chain)
 
-    def start_operation(
-        self,
-        entity_id: str,
-        operation_type: str,
-        details: Mapping[str, object] | None = None,
-        transaction_id: str | None = None,
-    ) -> bool:
-        event = create_event(
-            entity_id=entity_id,
-            event_type="operation_start",
-            details={
-                "operation_type": operation_type,
-                "domain_type": self.domain_type,
-                "started_by": self.name,
-                "operation_details": details or {},
-                "started_at": time.time()
-            }
-        )
-        if transaction_id is not None:
-            event["transaction_id"] = transaction_id
-            event["transaction_step"] = "start"
+    def start_operation(self, entity_id: str, operation_type: str, details: Mapping[str, object] | None = None, transaction_id: str | None = None) -> bool:
+        return _operations.start_operation(self, entity_id, operation_type, details, transaction_id)
 
-        self.add_event(event)
-        return True
+    def complete_operation(self, entity_id: str, operation_type: str, result: Mapping[str, object] | None = None, transaction_id: str | None = None) -> bool:
+        return _operations.complete_operation(self, entity_id, operation_type, result, transaction_id)
 
-    def complete_operation(
-        self,
-        entity_id: str,
-        operation_type: str,
-        result: Mapping[str, object] | None = None,
-        transaction_id: str | None = None,
-    ) -> bool:
-        event = create_event(
-            entity_id=entity_id,
-            event_type="operation_complete",
-            details={
-                "operation_type": operation_type,
-                "domain_type": self.domain_type,
-                "completed_by": self.name,
-                "result": result or {},
-                "completed_at": time.time()
-            }
-        )
-        if transaction_id is not None:
-            event["transaction_id"] = transaction_id
-            event["transaction_step"] = "complete"
+    def start_domain_operation(self, entity_id: str, operation_type: str, details: Mapping[str, object] | None = None, transaction_id: str | None = None) -> bool:
+        return _operations.start_domain_operation(self, entity_id, operation_type, details, transaction_id)
 
-        self.add_event(event)
-        self.completed_operations += 1
-        return True
+    def complete_domain_operation(self, entity_id: str, operation_type: str, result: Mapping[str, object] | None = None, transaction_id: str | None = None) -> bool:
+        return _operations.complete_domain_operation(self, entity_id, operation_type, result, transaction_id)
 
-    def start_domain_operation(
-        self,
-        entity_id: str,
-        operation_type: str,
-        details: Mapping[str, object] | None = None,
-        transaction_id: str | None = None,
-    ) -> bool:
-        return self.start_operation(
-            entity_id, operation_type, details, transaction_id=transaction_id
-        )
+    def _status_update_details(self, old_status: str, new_status: str, reason: str | None, details: Mapping[str, object] | None) -> dict[str, object]:
+        return _operations._status_update_details(self, old_status, new_status, reason, details)
 
-    def complete_domain_operation(
-        self,
-        entity_id: str,
-        operation_type: str,
-        result: Mapping[str, object] | None = None,
-        transaction_id: str | None = None,
-    ) -> bool:
-        return self.complete_operation(
-            entity_id, operation_type, result, transaction_id=transaction_id
-        )
-
-    def _status_update_details(
-        self,
-        old_status: str,
-        new_status: str,
-        reason: str | None,
-        details: Mapping[str, object] | None,
-    ) -> dict[str, object]:
-        return {
-            "old_status": old_status,
-            "new_status": new_status,
-            "reason": reason,
-            "status_changed_at": time.time(),
-            "domain_type": self.domain_type,
-            "updated_by": self.name,
-            "status_details": details or {},
-        }
-
-    def update_entity_status(
-        self,
-        entity_id: str,
-        status: str,
-        details: Mapping[str, object] | None = None,
-        reason: str | None = None,
-    ) -> bool:
-        event = create_event(
-            entity_id=entity_id,
-            event_type="status_update",
-            details=self._status_update_details(
-                "unknown", status, reason, details
-            ),
-        )
-
-        self.add_event(event)
-        return True
+    def update_entity_status(self, entity_id: str, status: str, details: Mapping[str, object] | None = None, reason: str | None = None) -> bool:
+        return _operations.update_entity_status(self, entity_id, status, details, reason)
 
     def submit_proof_to_main(
         self,
-        main_chain: object,
+        main_chain: "MainChain",
         metadata_filter: Callable[["SubChain"], Mapping[str, object]] | None = None,
         zk_proof: bytes | None = None,
         *,
@@ -477,7 +428,17 @@ class SubChain(Blockchain):
                 self, main_chain, metadata_filter, zk_proof, allow_replacement=allow_replacement,
             )
 
-    def acknowledge_durable_proof(self, main_chain: object, block: Block) -> None:
+    def submit_proof_to_remote_mainchain(
+        self,
+        client: "RemoteMainChainClient",
+        metadata_filter: Callable[["SubChain"], Mapping[str, object]] | None = None,
+        zk_proof: bytes | None = None,
+    ) -> bool:
+        """Anchor the latest block proof on a remote Main Chain over HTTP."""
+        with self.lock:
+            return _submit_proof_to_remote_main(self, client, metadata_filter, zk_proof)
+
+    def acknowledge_durable_proof(self, main_chain: "MainChain", block: Block) -> None:
         with self.lock:
             _update_local_state_after_proof(self, main_chain, block, None)
 
@@ -507,7 +468,7 @@ class SubChain(Blockchain):
                 return False
             submitted: bool = False
             try:
-                submitted = self.submit_proof_to_main(self.main_chain_connection)
+                submitted = self.submit_proof_to_main(cast("MainChain", self.main_chain_connection))
                 return submitted
             except ProofAnchorConflict as exc:
                 logger.warning("Could not automatically anchor %s: %s", self.name, exc)

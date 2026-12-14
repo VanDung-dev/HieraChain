@@ -10,6 +10,7 @@ import hashlib
 import json
 import logging
 import os
+import threading
 import time
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
@@ -20,6 +21,8 @@ from cryptography.exceptions import InvalidTag
 from cryptography.fernet import Fernet, InvalidToken
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 
+from hierachain.config.settings import settings
+from hierachain.hierarchical.endorsement import endorsement_satisfied
 from hierachain.serialization import JSONValue, dumps_canonical_json, loads_json
 
 logger = logging.getLogger(__name__)
@@ -27,7 +30,7 @@ logger = logging.getLogger(__name__)
 
 def _collection_key_cipher() -> AESGCM:
     try:
-        raw_key = os.getenv("HRC_PRIVATE_COLLECTION_KEY", "").strip()
+        raw_key = settings.PRIVATE_COLLECTION_KEY
         key = bytes.fromhex(raw_key)
         if len(raw_key) == 64 and len(key) == 32:
             return AESGCM(key)
@@ -208,6 +211,7 @@ class PrivateCollection:
             organizations: Organizations participating in this collection
             config: Collection configuration including block-to-purge and endorsements
         """
+        self._lock: threading.RLock = threading.RLock()
         self.name: str = name
         self.organizations: dict[str, object] = (
             organizations if isinstance(organizations, dict) else dict(organizations)
@@ -256,261 +260,270 @@ class PrivateCollection:
         event_metadata: Mapping[str, object],
         submitter_org_id: str,
     ) -> bool:
-        """
-        Add private data with proper endorsement verification.
+        with self._lock:
+            """
+            Add private data with proper endorsement verification.
 
-        Args:
-            key: Data key identifier
-            value: Data value to store privately
-            event_metadata: Event metadata including endorsements
-            submitter_org_id: Organization submitting the data
+            Args:
+                key: Data key identifier
+                value: Data value to store privately
+                event_metadata: Event metadata including endorsements
+                submitter_org_id: Organization submitting the data
 
-        Returns:
-            True if data was successfully added
-        """
-        try:
-            # Verify submitter is a collection member
-            if submitter_org_id not in self.organizations:
+            Returns:
+                True if data was successfully added
+            """
+            try:
+                # Verify submitter is a collection member
+                if submitter_org_id not in self.organizations:
+                    return False
+
+                # Verify endorsements
+                endorsements = cast(list[str], event_metadata.get("endorsements", []))
+                if not self._verify_endorsements(endorsements):
+                    self.statistics["failed_endorsements"] += 1
+                    return False
+
+                # Encrypt the data
+                value_bytes = dumps_canonical_json(value)
+                encrypted_value = self.cipher_suite.encrypt(value_bytes)
+
+                # Calculate hash for integrity
+                hash_value = hashlib.sha256(value_bytes).hexdigest()
+
+                # Create private data entry
+                entry = PrivateDataEntry(
+                    key=key,
+                    encrypted_value=encrypted_value,
+                    metadata={
+                        **event_metadata,
+                        "submitter_org": submitter_org_id,
+                        "collection_name": self.name
+                    },
+                    timestamp=time.time(),
+                    block_height=self.current_block_height,
+                    endorsements=endorsements,
+                    hash_value=hash_value
+                )
+
+                # Store the data
+                previous = self.data_store.get(key)
+                previous_activity = self.last_activity
+                self.data_store[key] = entry
+
+                # Update statistics
+                self.statistics["total_entries"] += 1
+                self.statistics["entries_by_org"][submitter_org_id] += 1
+                self.last_activity = time.time()
+
+                if callable(self._persist) and not self._persist():
+                    if previous is None:
+                        self.data_store.pop(key, None)
+                    else:
+                        self.data_store[key] = previous
+                    self.statistics["total_entries"] -= 1
+                    self.statistics["entries_by_org"][submitter_org_id] -= 1
+                    self.last_activity = previous_activity
+                    return False
+
+                return True
+
+            except Exception as e:
+                # Log error but don't expose details
+                logger.error("Failed to add private data: %s", e)
                 return False
-
-            # Verify endorsements
-            endorsements = cast(list[str], event_metadata.get("endorsements", []))
-            if not self._verify_endorsements(endorsements):
-                self.statistics["failed_endorsements"] += 1
-                return False
-
-            # Encrypt the data
-            value_bytes = dumps_canonical_json(value)
-            encrypted_value = self.cipher_suite.encrypt(value_bytes)
-
-            # Calculate hash for integrity
-            hash_value = hashlib.sha256(value_bytes).hexdigest()
-
-            # Create private data entry
-            entry = PrivateDataEntry(
-                key=key,
-                encrypted_value=encrypted_value,
-                metadata={
-                    **event_metadata,
-                    "submitter_org": submitter_org_id,
-                    "collection_name": self.name
-                },
-                timestamp=time.time(),
-                block_height=self.current_block_height,
-                endorsements=endorsements,
-                hash_value=hash_value
-            )
-
-            # Store the data
-            previous = self.data_store.get(key)
-            previous_activity = self.last_activity
-            self.data_store[key] = entry
-
-            # Update statistics
-            self.statistics["total_entries"] += 1
-            self.statistics["entries_by_org"][submitter_org_id] += 1
-            self.last_activity = time.time()
-
-            if callable(self._persist) and not self._persist():
-                if previous is None:
-                    self.data_store.pop(key, None)
-                else:
-                    self.data_store[key] = previous
-                self.statistics["total_entries"] -= 1
-                self.statistics["entries_by_org"][submitter_org_id] -= 1
-                self.last_activity = previous_activity
-                return False
-
-            return True
-
-        except Exception as e:
-            # Log error but don't expose details
-            logger.error("Failed to add private data: %s", e)
-            return False
 
     def get_data(self, key: str, requester_org_id: str) -> JSONValue:
-        """
-        Retrieve private data if requester has access.
+        with self._lock:
+            """
+            Retrieve private data if requester has access.
 
-        Args:
-            key: Data key to retrieve
-            requester_org_id: Organization requesting the data
+            Args:
+                key: Data key to retrieve
+                requester_org_id: Organization requesting the data
 
-        Returns:
-            Decrypted data if authorized, None otherwise
-        """
-        # Verify requester is a collection member
-        if requester_org_id not in self.organizations:
-            return None
+            Returns:
+                Decrypted data if authorized, None otherwise
+            """
+            # Verify requester is a collection member
+            if requester_org_id not in self.organizations:
+                return None
 
-        # Check if data exists
-        if key not in self.data_store:
-            return None
+            # Check if data exists
+            if key not in self.data_store:
+                return None
 
-        entry = self.data_store[key]
+            entry = self.data_store[key]
 
-        # Check if data should be purged
-        if self._should_purge_entry(entry):
-            self._purge_entry(key)
-            return None
+            # Check if data should be purged
+            if self._should_purge_entry(entry):
+                self._purge_entry(key)
+                return None
 
-        try:
-            # Decrypt and return data
-            decrypted_bytes = self.cipher_suite.decrypt(entry.encrypted_value)
-            return loads_json(decrypted_bytes)
+            try:
+                # Decrypt and return data
+                decrypted_bytes = self.cipher_suite.decrypt(entry.encrypted_value)
+                return loads_json(decrypted_bytes)
 
-        except (InvalidToken, UnicodeDecodeError, json.JSONDecodeError):
-            return None
+            except (InvalidToken, UnicodeDecodeError, json.JSONDecodeError):
+                return None
 
     def get_data_hash(self, key: str, _requester_org_id: str) -> str | None:
-        """
-        Get hash of private data without revealing the data itself.
+        with self._lock:
+            """
+            Get hash of private data without revealing the data itself.
 
-        Args:
-            key: Data key
-            _requester_org_id: Organization requesting the hash
+            Args:
+                key: Data key
+                _requester_org_id: Organization requesting the hash
 
-        Returns:
-            Hash value if authorized, None otherwise
-        """
-        # Even non-members can get hashes for verification purposes
-        if key not in self.data_store:
-            return None
+            Returns:
+                Hash value if authorized, None otherwise
+            """
+            # Even non-members can get hashes for verification purposes
+            if key not in self.data_store:
+                return None
 
-        entry = self.data_store[key]
+            entry = self.data_store[key]
 
-        # Check if data should be purged
-        if self._should_purge_entry(entry):
-            return None
+            # Check if data should be purged
+            if self._should_purge_entry(entry):
+                return None
 
-        return entry.hash_value
+            return entry.hash_value
 
     def get_metadata(self, key: str, requester_org_id: str) -> dict[str, object] | None:
-        """
-        Get metadata for private data entry.
+        with self._lock:
+            """
+            Get metadata for private data entry.
 
-        Args:
-            key: Data key
-            requester_org_id: Organization requesting metadata
+            Args:
+                key: Data key
+                requester_org_id: Organization requesting metadata
 
-        Returns:
-            Metadata if authorized, None otherwise
-        """
-        if key not in self.data_store:
-            return None
+            Returns:
+                Metadata if authorized, None otherwise
+            """
+            if key not in self.data_store:
+                return None
 
-        entry = self.data_store[key]
+            entry = self.data_store[key]
 
-        # Check if data should be purged
-        if self._should_purge_entry(entry):
-            return None
+            # Check if data should be purged
+            if self._should_purge_entry(entry):
+                return None
 
-        # Return filtered metadata (remove sensitive fields)
-        filtered_metadata: dict[str, object] = {
-            "timestamp": entry.timestamp,
-            "block_height": entry.block_height,
-            "hash_value": entry.hash_value,
-            "endorsement_count": len(entry.endorsements)
-        }
+            # Return filtered metadata (remove sensitive fields)
+            filtered_metadata: dict[str, object] = {
+                "timestamp": entry.timestamp,
+                "block_height": entry.block_height,
+                "hash_value": entry.hash_value,
+                "endorsement_count": len(entry.endorsements)
+            }
 
-        # Members get additional metadata
-        if requester_org_id in self.organizations:
-            filtered_metadata.update({
-                "submitter_org": entry.metadata.get("submitter_org"),
-                "collection_name": entry.metadata.get("collection_name"),
-                "endorsements": entry.endorsements
-            })
+            # Members get additional metadata
+            if requester_org_id in self.organizations:
+                filtered_metadata.update({
+                    "submitter_org": entry.metadata.get("submitter_org"),
+                    "collection_name": entry.metadata.get("collection_name"),
+                    "endorsements": entry.endorsements
+                })
 
-        return filtered_metadata
+            return filtered_metadata
 
     def query_keys(
         self, query_params: Mapping[str, object], requester_org_id: str
     ) -> list[str]:
-        """
-        Query private data keys based on criteria.
+        with self._lock:
+            """
+            Query private data keys based on criteria.
 
-        Args:
-            query_params: Query parameters for filtering
-            requester_org_id: Organization making the request
+            Args:
+                query_params: Query parameters for filtering
+                requester_org_id: Organization making the request
 
-        Returns:
-            List of matching keys if authorized
-        """
-        # Only collection members can query keys
-        if requester_org_id not in self.organizations:
-            return []
+            Returns:
+                List of matching keys if authorized
+            """
+            # Only collection members can query keys
+            if requester_org_id not in self.organizations:
+                return []
 
-        matching_keys = [
-            key
-            for key, entry in self.data_store.items()
-            if not self._should_purge_entry(entry)
-            and _entry_matches_query(entry, query_params)
-        ]
+            matching_keys = [
+                key
+                for key, entry in self.data_store.items()
+                if not self._should_purge_entry(entry)
+                and _entry_matches_query(entry, query_params)
+            ]
 
-        # Apply limit if specified
-        limit = cast(int, query_params.get("limit", len(matching_keys)))
-        return matching_keys[:limit]
+            # Apply limit if specified
+            limit = cast(int, query_params.get("limit", len(matching_keys)))
+            return matching_keys[:limit]
 
     def update_block_height(self, new_height: int) -> None:
-        """Update current block height for purging calculations"""
-        self.current_block_height = new_height
+        with self._lock:
+            """Update current block height for purging calculations"""
+            self.current_block_height = new_height
 
-        # Trigger purging if needed
-        self._purge_expired_data()
+            # Trigger purging if needed
+            self._purge_expired_data()
 
     def add_organization(self, org_id: str, organization: object) -> bool:
-        """
-        Add organization to the private collection.
+        with self._lock:
+            """
+            Add organization to the private collection.
 
-        Args:
-            org_id: Organization ID
-            organization: Organization object
+            Args:
+                org_id: Organization ID
+                organization: Organization object
 
-        Returns:
-            True if successfully added
-        """
-        if org_id in self.organizations:
-            return False
+            Returns:
+                True if successfully added
+            """
+            if org_id in self.organizations:
+                return False
 
-        self.organizations[org_id] = organization
-        self.statistics["entries_by_org"][org_id] = 0
+            self.organizations[org_id] = organization
+            self.statistics["entries_by_org"][org_id] = 0
 
-        return True
+            return True
 
     def remove_organization(self, org_id: str) -> bool:
-        """
-        Remove organization from the private collection.
+        with self._lock:
+            """
+            Remove organization from the private collection.
 
-        Args:
-            org_id: Organization ID to remove
+            Args:
+                org_id: Organization ID to remove
 
-        Returns:
-            True if successfully removed
-        """
-        if org_id not in self.organizations:
-            return False
+            Returns:
+                True if successfully removed
+            """
+            if org_id not in self.organizations:
+                return False
 
-        # Remove organization
-        self.organizations.pop(org_id)
+            # Remove organization
+            self.organizations.pop(org_id)
 
-        # Clean up statistics
-        if org_id in self.statistics["entries_by_org"]:
-            del self.statistics["entries_by_org"][org_id]
+            # Clean up statistics
+            if org_id in self.statistics["entries_by_org"]:
+                del self.statistics["entries_by_org"][org_id]
 
-        return True
+            return True
 
     def get_collection_info(self) -> dict[str, object]:
-        """Get comprehensive collection information"""
-        return {
-            "name": self.name,
-            "status": self.status.value,
-            "members": list(self.organizations.keys()),
-            "created_at": self.created_at,
-            "last_activity": self.last_activity,
-            "current_block_height": self.current_block_height,
-            "configuration": self.metadata,
-            "statistics": self.statistics
-        }
+        with self._lock:
+            """Get comprehensive collection information"""
+            return {
+                "name": self.name,
+                "status": self.status.value,
+                "members": list(self.organizations.keys()),
+                "created_at": self.created_at,
+                "last_activity": self.last_activity,
+                "current_block_height": self.current_block_height,
+                "configuration": self.metadata,
+                "statistics": self.statistics
+            }
 
     def _verify_endorsements(self, endorsements: list[str]) -> bool:
         """
@@ -530,19 +543,12 @@ class PrivateCollection:
         valid_endorsements = set(endorsements)
 
         policy = self.metadata["endorsement_policy"]
-        total_members = len(self.organizations)
-
-        if policy == EndorsementPolicy.MAJORITY:
-            return len(valid_endorsements) > total_members // 2
-        elif policy == EndorsementPolicy.UNANIMOUS:
-            return len(valid_endorsements) == total_members
-        elif policy == EndorsementPolicy.ANY:
-            return len(valid_endorsements) > 0
-        elif policy == EndorsementPolicy.SPECIFIC_COUNT:
-            min_endorsements = self.metadata.get("min_endorsements", 2)
-            return len(valid_endorsements) >= min_endorsements
-        else:
-            return len(valid_endorsements) >= 1
+        return endorsement_satisfied(
+            policy.value,
+            valid_endorsements,
+            len(self.organizations),
+            min_count=self.metadata["min_endorsements"],
+        )
 
     def _should_purge_entry(self, entry: PrivateDataEntry) -> bool:
         """
@@ -600,24 +606,25 @@ class PrivateCollection:
         return len(keys_to_purge)
 
     def snapshot(self, *, channel_id: str | None = None) -> PrivateCollectionSnapshot:
-        """Serialize collection state, wrapping the key for persistent channels."""
-        state: PrivateCollectionSnapshot = {
-            "config": dict(self.config),
-            "status": self.status.value,
-            "created_at": self.created_at,
-            "last_activity": self.last_activity,
-            "current_block_height": self.current_block_height,
-            "data_store": {
-                key: entry.to_dict() for key, entry in self.data_store.items()
-            },
-            "statistics": self.statistics.copy(),
-            "organizations": list(self.organizations),
-        }
-        if channel_id is None:
-            state["encryption_key"] = self.encryption_key.decode("ascii")
-        else:
-            state["wrapped_key"] = _wrap_collection_key(self.encryption_key, channel_id, self.name)
-        return state
+        with self._lock:
+            """Serialize collection state, wrapping the key for persistent channels."""
+            state: PrivateCollectionSnapshot = {
+                "config": dict(self.config),
+                "status": self.status.value,
+                "created_at": self.created_at,
+                "last_activity": self.last_activity,
+                "current_block_height": self.current_block_height,
+                "data_store": {
+                    key: entry.to_dict() for key, entry in self.data_store.items()
+                },
+                "statistics": self.statistics.copy(),
+                "organizations": list(self.organizations),
+            }
+            if channel_id is None:
+                state["encryption_key"] = self.encryption_key.decode("ascii")
+            else:
+                state["wrapped_key"] = _wrap_collection_key(self.encryption_key, channel_id, self.name)
+            return state
 
     @classmethod
     def restore(

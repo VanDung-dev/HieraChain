@@ -5,7 +5,6 @@ Channel — secure data channel providing complete isolation between organizatio
 from __future__ import annotations
 
 import logging
-import math
 import threading
 import time
 from _thread import RLock
@@ -15,6 +14,7 @@ from typing import TYPE_CHECKING, Callable, Concatenate, ParamSpec, TypedDict, T
 
 from hierachain.core.block import Block
 from hierachain.core.event_contract import new_event_id
+from hierachain.hierarchical.channel import finalization as _finalization
 from hierachain.hierarchical.channel.ledger import ChannelLedger
 from hierachain.hierarchical.channel.policy import ChannelPolicy
 from hierachain.hierarchical.channel.query import (
@@ -27,6 +27,7 @@ from hierachain.hierarchical.channel.types import (
     ChannelEventStatus,
     ChannelStatus,
     Organization,
+    member_role,
 )
 from hierachain.hierarchical.federation_records import FEDERATION_EVENT
 
@@ -43,30 +44,37 @@ _Result = TypeVar("_Result")
 def _registry_operation(
     method: Callable[Concatenate[Channel, _Params], _Result],
 ) -> Callable[Concatenate[Channel, _Params], _Result]:
-    """Read current access state and serialize local registry operations."""
+    """Admin operation: registry lock outermost, then the per-channel lock.
+
+    Lock ordering everywhere in the hierarchy is registry -> channel;
+    persist callbacks re-acquire the registry lock reentrantly on this thread.
+    """
     @wraps(method)
     def wrapped(self: Channel, *args: _Params.args, **kwargs: _Params.kwargs) -> _Result:
         with self._registry_lock:
             if self._refresh_registry is not None:
                 self._refresh_registry()
+            with self._lock:
+                self._refresh_ledger()
+                return method(self, *args, **kwargs)
+    return wrapped
+
+
+def _channel_operation(
+    method: Callable[Concatenate[Channel, _Params], _Result],
+) -> Callable[Concatenate[Channel, _Params], _Result]:
+    """Hot/read operation: refresh registry briefly, then hold only the channel lock."""
+    @wraps(method)
+    def wrapped(self: Channel, *args: _Params.args, **kwargs: _Params.kwargs) -> _Result:
+        self._refresh_registry_short()
+        with self._lock:
             self._refresh_ledger()
             return method(self, *args, **kwargs)
     return wrapped
 
 
 def _member_role(organization: Organization, user_id: str) -> str | None:
-    member = organization.member_registry.get(user_id)
-    if not isinstance(member, dict):
-        return None
-    identity = member.get("identity")
-    role = member.get("role")
-    if (
-        isinstance(identity, dict) and identity.get("user_id") == user_id
-        and identity.get("org_id") == organization.org_id
-        and isinstance(role, str) and role and identity.get("role") == role
-    ):
-        return role
-    return None
+    return member_role(organization.member_registry, organization.org_id, user_id)
 
 
 def _load_private_collections(
@@ -126,13 +134,13 @@ class Channel:
         self.organizations: dict[str, Organization] = {org.org_id: org for org in organizations}
         self.policy: ChannelPolicy = ChannelPolicy(policy_config)
         self.private_collections: dict[str, PrivateCollection] = {}
-        self.ordering_service: None = None
+        self._lock: RLock = threading.RLock()
         self.ledger: ChannelLedger = ChannelLedger(node_identity, trusted_public_keys, channel_id)
         self.status: ChannelStatus = ChannelStatus.ACTIVE
         self._persist_registry: Callable[[], bool] | None = None
         self._refresh_registry: Callable[[], None] | None = None
         self._registry_lock: RLock = threading.RLock()
-        self.ledger._lock = self._registry_lock
+        self.ledger._lock = self._lock
         self._finalization_timer: threading.Timer | None = None
         self._finalization_stopped: bool = False
 
@@ -292,12 +300,33 @@ class Channel:
             and self.policy.evaluate_write_access(org, _member_role(org, user_id))
         )
 
-    @_registry_operation
     def submit_event_result(
         self, event: Mapping[str, object], submitter_org_id: str, *, submitter_user_id: str | None = None,
     ) -> ChannelEventResult:
+        self._refresh_registry_short()
+        with self._lock:
+            self._refresh_ledger()
+            result, enriched_event, error = self._submit_event_locked(
+                event, submitter_org_id, submitter_user_id
+            )
+            if result is not None:
+                return result
+        assert error is not None
+        self._refresh_registry_short()
+        with self._lock:
+            self._refresh_ledger()
+            if not self._can_submit_event(submitter_org_id, submitter_user_id):
+                return ChannelEventResult.DENIED
+            if self.ledger.is_event_retry(enriched_event):
+                self._schedule_finalization()
+                return ChannelEventResult.DUPLICATE
+        raise error
+
+    def _submit_event_locked(
+        self, event: Mapping[str, object], submitter_org_id: str, submitter_user_id: str | None,
+    ) -> tuple[ChannelEventResult | None, dict[str, object], RuntimeError | None]:
         if event.get("event") == FEDERATION_EVENT or not self._can_submit_event(submitter_org_id, submitter_user_id):
-            return ChannelEventResult.DENIED
+            return ChannelEventResult.DENIED, {}, None
 
         enriched_event = {
             **event,
@@ -311,92 +340,37 @@ class Channel:
 
         if self.ledger.is_event_retry(enriched_event):
             self._schedule_finalization()
-            return ChannelEventResult.DUPLICATE
+            return ChannelEventResult.DUPLICATE, enriched_event, None
         try:
             if not self.ledger.add_event(enriched_event):
-                return ChannelEventResult.DENIED
-        except RuntimeError:
+                return ChannelEventResult.DENIED, enriched_event, None
+        except RuntimeError as exc:
             if enriched_event.get("event_id") is None:
                 raise
-            if self._refresh_registry is not None:
-                self._refresh_registry()
-            self._refresh_ledger()
-            if not self._can_submit_event(submitter_org_id, submitter_user_id):
-                return ChannelEventResult.DENIED
-            if self.ledger.is_event_retry(enriched_event):
-                self._schedule_finalization()
-                return ChannelEventResult.DUPLICATE
-            raise
+            return None, enriched_event, exc
 
         self._record_event_statistics(enriched_event)
         self.last_activity = time.time()
         self._on_event_appended()
-        return ChannelEventResult.ACCEPTED
+        return ChannelEventResult.ACCEPTED, enriched_event, None
 
     def _on_event_appended(self) -> None:
-        block_size = self.configuration.get("block_size", 500)
-        if isinstance(block_size, int) and 0 < block_size <= len(self.ledger.current_block_events):
-            try:
-                self.ledger.finalize_block()
-            except Exception:
-                logger.exception("Could not finalize accepted channel events for %s", self.channel_id)
-        if self.ledger.current_block_events:
-            self._schedule_finalization()
-        else:
-            self._cancel_finalization()
+        _finalization._on_event_appended(self)
 
     def _finalization_delay(self) -> float:
-        configured = self.configuration.get("batch_timeout", 2.0)
-        timeout: float = 2.0
-        if (
-            isinstance(configured, (int, float)) and not isinstance(configured, bool)
-            and 0 < configured <= threading.TIMEOUT_MAX
-        ):
-            timeout = float(configured)
-        timestamp = self.ledger.current_block_events[0].get("timestamp")
-        if not isinstance(timestamp, (int, float)) or (isinstance(timestamp, float) and not math.isfinite(timestamp)):
-            return 0.0
-        now = time.time()
-        if timestamp <= now - timeout:
-            return 0.0
-        return max(0.0, timeout - (now - min(now, timestamp)))
+        return _finalization._finalization_delay(self)
 
     def _schedule_finalization(self, minimum_delay: float = 0.0) -> None:
-        if self._finalization_stopped or self._finalization_timer is not None or not self.ledger.current_block_events:
-            return
-        delay = max(minimum_delay, self._finalization_delay())
-        timer = threading.Timer(delay, lambda: self._finalize_on_timeout(timer))
-        timer.daemon = True
-        self._finalization_timer = timer
-        timer.start()
+        _finalization._schedule_finalization(self, minimum_delay)
 
     def _finalize_on_timeout(self, timer: threading.Timer) -> None:
-        with self._registry_lock:
-            if self._finalization_timer is not timer:
-                return
-            self._finalization_timer = None
-            try:
-                if self._refresh_registry is not None:
-                    self._refresh_registry()
-                if self._finalization_stopped:
-                    return
-                self._refresh_ledger()
-                if self.ledger.current_block_events and self._finalization_delay() == 0.0:
-                    self.ledger.finalize_block()
-            except Exception:
-                logger.exception("Could not finalize channel batch for %s", self.channel_id)
-                self._schedule_finalization(minimum_delay=1.0)
-                return
-            self._schedule_finalization()
+        _finalization._finalize_on_timeout(self, timer)
 
     def _cancel_finalization(self) -> None:
-        if self._finalization_timer is not None:
-            self._finalization_timer.cancel()
-            self._finalization_timer = None
+        _finalization._cancel_finalization(self)
 
     def _stop_finalization(self) -> None:
-        self._finalization_stopped = True
-        self._cancel_finalization()
+        _finalization._stop_finalization(self)
 
     def can_read(self, user_id: str | None) -> bool:
         if not user_id:
@@ -407,15 +381,21 @@ class Channel:
                 return True
         return False
 
-    @_registry_operation
+    @_channel_operation
     def get_event_status(self, event_id: str, user_id: str | None) -> ChannelEventStatus | None:
         if not self.can_read(user_id):
             raise PermissionError("Access to this channel is not permitted")
         return self.ledger.get_event_status(event_id)
 
+    def _refresh_registry_short(self) -> None:
+        if self._refresh_registry is not None:
+            with self._registry_lock:
+                self._refresh_registry()
+
     def _refresh_ledger(self) -> None:
-        for event in self.ledger.refresh():
-            self._record_event_statistics(event)
+        with self._lock:
+            for event in self.ledger.refresh():
+                self._record_event_statistics(event)
 
     def _record_event_statistics(self, event: Mapping[str, object]) -> None:
         org_id = event.get("submitter_org")
@@ -430,7 +410,7 @@ class Channel:
         by_type = self.event_statistics["events_by_type"]
         by_type[event_type] = by_type.get(event_type, 0) + 1
 
-    @_registry_operation
+    @_channel_operation
     def query_events(
         self, query_params: Mapping[str, object], requester_org_id: str
     ) -> list[dict[str, object]] | None:
@@ -447,7 +427,7 @@ class Channel:
         limit = cast(int, query_params.get("limit", len(events)))
         return events[:limit]
 
-    @_registry_operation
+    @_channel_operation
     def finalize_block(self) -> Block | None:
         block = self.ledger.finalize_block()
         self._cancel_finalization()
@@ -475,7 +455,7 @@ class Channel:
                 statistics["events_by_org"][org_id] += 1
         self.event_statistics = statistics
 
-    @_registry_operation
+    @_channel_operation
     def get_channel_info(self) -> ChannelInfo:
         return {
             "channel_id": self.channel_id,
@@ -489,7 +469,7 @@ class Channel:
             "statistics": self.event_statistics,
         }
 
-    @_registry_operation
+    @_channel_operation
     def get_organization_info(self, org_id: str) -> ChannelOrganizationInfo | None:
         if org_id not in self.organizations:
             return None
@@ -518,8 +498,6 @@ class Channel:
             "read": self.policy.read_policy,
             "write": self.policy.write_policy,
             "endorsement": self.policy.endorsement_policy,
-            "admin": self.policy.admin_policy,
-            "lifecycle_endorsement": self.policy.lifecycle_endorsement,
             "custom_policies": self.policy.custom_policies,
         }
 

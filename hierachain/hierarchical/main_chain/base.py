@@ -5,27 +5,34 @@ Main Chain class implementation for HieraChain Ledger.
 from __future__ import annotations
 
 import logging
+import threading
 import time
 from collections.abc import Mapping
-from typing import TYPE_CHECKING, TypedDict
+from pathlib import Path
+from typing import TYPE_CHECKING, TypedDict, cast
 
 from hierachain.config.settings import settings, validate_ledger_runtime
+from hierachain.consensus.pof_client import finalize_with_quorum
 from hierachain.consensus.proof_of_authority import ProofOfAuthority
-from hierachain.consensus.proof_of_federation import ProofOfFederation
+from hierachain.consensus.proof_of_federation import ProofOfFederation, build_configured_pof
 from hierachain.core.block import Block
 from hierachain.core.blockchain import Blockchain
+from hierachain.core.proof_contract import ProofMetadata
 from hierachain.core.utils import (
     sanitize_metadata_for_main_chain,
     validate_proof_metadata,
 )
+from hierachain.core.proof_contract import find_proof_at_index
 from hierachain.hierarchical.main_chain.proofs import (
     ProofReceipt,
     RecentProof,
     _get_proofs_by_sub_chain_from_main_chain,
     _is_valid_hash_format,
     _persist_main_chain_blocks,
+    _proof_already_recorded,
     _record_proof_on_main_chain,
     _verify_proof_in_main_chain,
+    _verify_required_zk_submissions,
     _verify_zk_proof_helper,
 )
 from hierachain.hierarchical.main_chain.registry import (
@@ -35,14 +42,20 @@ from hierachain.hierarchical.main_chain.registry import (
     _get_hierarchical_integrity_report_for_chain,
     _get_main_chain_stats_for_chain,
     _get_sub_chain_summary_from_main_chain,
+    authority_metadata_for,
 )
 from hierachain.security.identity_loader import NodeIdentity
 from hierachain.security.verify.zk_verifier import ZKVerifier
 
 if TYPE_CHECKING:
     from hierachain.cluster.cross_level_sync import SyncStorage
+    from hierachain.journal.journal import EventJournal
 
 logger = logging.getLogger(__name__)
+
+_JOURNAL_INSTANCES: dict[str, "EventJournal"] = {}
+_JOURNAL_REFCOUNTS: dict[str, int] = {}
+_JOURNAL_REGISTRY_LOCK = threading.Lock()
 
 
 class FinalizedMainChainBlock(TypedDict):
@@ -77,6 +90,8 @@ class MainChain(Blockchain):
         'zk_verifier',
         '_verified_proof_tip',
         '_pending_finalization',
+        '_journal',
+        '_journal_key',
     )
 
     def __init__(
@@ -99,7 +114,7 @@ class MainChain(Blockchain):
 
         # Dynamic Consensus Loading
         if target_consensus == "proof_of_federation":
-            self.consensus: ProofOfAuthority | ProofOfFederation = ProofOfFederation(
+            self.consensus: ProofOfAuthority | ProofOfFederation = build_configured_pof(
                 "MainChain_PoF",
                 signing_key_hex=self.node_identity.signing_keypair.private_key,
             )
@@ -116,6 +131,8 @@ class MainChain(Blockchain):
         self.proof_storage: SyncStorage | None = None
         self._verified_proof_tip: tuple[SyncStorage | None, int, str] | None = None
         self._pending_finalization: tuple[Block, list[dict[str, object]]] | None = None
+        self._journal: EventJournal | None = None
+        self._journal_key: str | None = None
 
         # ZK Proof Verifier (initialized if ZK proofs are enabled)
         self.zk_verifier: ZKVerifier | None = None
@@ -161,7 +178,153 @@ class MainChain(Blockchain):
         if not self.consensus.validate_block(block, previous_block):
             return False
 
+        if not settings.ZK_PROOF_REQUIRED_FOR_MAINCHAIN:
+            return True
+        return _verify_required_zk_submissions(self.zk_verifier, block)
+
+    def _journal_storage_dir(self) -> str:
+        import re
+
+        sanitized = re.sub(r"[^A-Za-z0-9_-]", "_", self.name)
+        return f"mainchain_{sanitized}/journal"
+
+    def _ensure_journal(self) -> EventJournal:
+        if self._journal is not None:
+            return self._journal
+        from hierachain.journal.journal import EventJournal
+
+        storage_dir = self._journal_storage_dir()
+        key = f"{Path.cwd()}/{storage_dir}/main_chain_journal.arrow"
+        with _JOURNAL_REGISTRY_LOCK:
+            shared: EventJournal | None = _JOURNAL_INSTANCES.get(key)
+            if shared is None:
+                shared = EventJournal(
+                    storage_dir=storage_dir,
+                    active_log_name="main_chain_journal.arrow",
+                )
+                _JOURNAL_INSTANCES[key] = shared
+                _JOURNAL_REFCOUNTS[key] = 1
+            else:
+                _JOURNAL_REFCOUNTS[key] = _JOURNAL_REFCOUNTS.get(key, 0) + 1
+        self._journal = shared
+        self._journal_key = key
+        return shared
+
+    def _close_journal(self) -> None:
+        if self._journal is None:
+            return
+        journal = self._journal
+        key = getattr(self, "_journal_key", None)
+        self._journal = None
+        self._journal_key = None
+        if key is None:
+            journal.close()
+            return
+        with _JOURNAL_REGISTRY_LOCK:
+            if _JOURNAL_INSTANCES.get(key) is not journal:
+                journal.close()
+                return
+            remaining = _JOURNAL_REFCOUNTS.get(key, 1) - 1
+            if remaining > 0:
+                _JOURNAL_REFCOUNTS[key] = remaining
+                return
+            del _JOURNAL_INSTANCES[key]
+            _JOURNAL_REFCOUNTS.pop(key, None)
+        journal.close()
+
+    def _persist_pending_event(self, event: dict[str, object]) -> bool:
+        if self.proof_storage is None:
+            return True
+        try:
+            return self._ensure_journal().log_event(event)
+        except Exception:
+            logger.exception("Could not journal MainChain pending event %s", event.get("event"))
+            return False
+
+    def _restore_pending_from_journal(self) -> None:
+        """Rebuild unfinalized pending events and registrations from the journal."""
+        if self.proof_storage is None:
+            return
+        with self.lock:
+            journal = self._ensure_journal()
+            finalized_ids: set[str] = set()
+            for block in self.chain:
+                for finalized in block.to_event_list():
+                    finalized_id = finalized.get("event_id")
+                    if isinstance(finalized_id, str) and finalized_id:
+                        finalized_ids.add(finalized_id)
+            pending_ids: set[str] = set()
+            for pending in self.pending_events:
+                pending_id = pending.get("event_id")
+                if isinstance(pending_id, str) and pending_id:
+                    pending_ids.add(pending_id)
+            for record in journal.replay():
+                event_type = record.get("event")
+                record_id = record.get("event_id")
+                if isinstance(record_id, str) and record_id in finalized_ids:
+                    continue
+                if event_type == "sub_chain_registration":
+                    if not self._restore_registration_record(record):
+                        continue
+                elif event_type == "proof_submission":
+                    if self._proof_record_finalized(record):
+                        continue
+                    self._note_restored_proof_sequence(record)
+                if isinstance(record_id, str) and record_id in pending_ids:
+                    continue
+                self.pending_events.append(record)
+                if isinstance(record_id, str) and record_id:
+                    pending_ids.add(record_id)
+
+    def _restore_registration_record(self, record: dict[str, object]) -> bool:
+        name = record.get("entity_id")
+        details = record.get("details")
+        metadata = details.get("metadata") if isinstance(details, dict) else None
+        if (
+            not isinstance(name, str)
+            or not name
+            or not isinstance(details, dict)
+            or details.get("sub_chain_name") != name
+            or not isinstance(metadata, dict)
+        ):
+            raise RuntimeError("Invalid MainChain journal registration record")
+        if name in self.registered_sub_chains:
+            return False
+        safe_metadata = sanitize_metadata_for_main_chain(metadata)
+        self.registered_sub_chains.add(name)
+        self.sub_chain_metadata[name] = safe_metadata
+        timestamp = record.get("timestamp")
+        self.consensus.add_authority(
+            name,
+            authority_metadata_for(
+                safe_metadata, timestamp if isinstance(timestamp, (int, float)) else time.time()
+            ),
+        )
         return True
+
+    def _proof_record_finalized(self, record: dict[str, object]) -> bool:
+        details = record.get("details")
+        metadata = record.get("metadata")
+        sub_chain_name = details.get("sub_chain_name") if isinstance(details, dict) else None
+        proof_hash = details.get("proof_hash") if isinstance(details, dict) else None
+        if not isinstance(sub_chain_name, str) or not isinstance(proof_hash, str):
+            raise RuntimeError("Invalid MainChain journal proof record")
+        anchored_index = metadata.get("latest_block_index") if isinstance(metadata, dict) else None
+        if type(anchored_index) is int:
+            existing = find_proof_at_index(self, sub_chain_name, anchored_index)
+            if existing is not None:
+                existing_details = existing.get("details")
+                return isinstance(existing_details, dict) and existing_details.get("proof_hash") == proof_hash
+        return _proof_already_recorded(self, sub_chain_name, proof_hash)
+
+    def _note_restored_proof_sequence(self, record: dict[str, object]) -> None:
+        details = record.get("details")
+        proof_id = details.get("proof_id") if isinstance(details, dict) else None
+        if isinstance(proof_id, str) and proof_id.startswith("PROOF-"):
+            try:
+                self.proof_sequence = max(self.proof_sequence, int(proof_id.removeprefix("PROOF-")))
+            except ValueError:
+                pass
 
     def register_sub_chain(
         self, sub_chain_name: str, metadata: Mapping[str, object] | None = None
@@ -185,12 +348,9 @@ class MainChain(Blockchain):
             self.sub_chain_metadata[sub_chain_name] = safe_metadata
 
             # Add Sub-Chain as an authority for proof submission
-            authority_added = self.consensus.add_authority(sub_chain_name, {
-                "role": "sub_chain",
-                "permissions": ["proof_submission"],
-                "registered_at": time.time(),
-                "metadata": safe_metadata
-            })
+            authority_added = self.consensus.add_authority(
+                sub_chain_name, authority_metadata_for(safe_metadata, time.time())
+            )
 
             # Create registration event
             registration_event = {
@@ -210,11 +370,7 @@ class MainChain(Blockchain):
                 self.registered_sub_chains.discard(sub_chain_name)
                 self.sub_chain_metadata.pop(sub_chain_name, None)
                 if authority_added:
-                    remover: object = getattr(self.consensus, "remove_authority", None)
-                    if remover is None:
-                        remover = getattr(self.consensus, "remove_validator", None)
-                    if callable(remover):
-                        remover(sub_chain_name)
+                    self.consensus.remove_authority(sub_chain_name)
                 logger.exception(
                     "Rolled back Sub-Chain registration for %s after event append failed",
                     sub_chain_name,
@@ -287,7 +443,9 @@ class MainChain(Blockchain):
             return False
 
         # Sanitize metadata to ensure only summary data
-        sanitized_metadata = sanitize_metadata_for_main_chain(metadata)
+        sanitized_metadata = cast(
+            ProofMetadata, sanitize_metadata_for_main_chain(metadata)
+        )
 
         # Record proof and update state
         return _record_proof_on_main_chain(
@@ -409,36 +567,10 @@ class MainChain(Blockchain):
                 private_key=self.node_identity.signing_keypair.private_key,
             )
         else:
-            finalized = self.consensus.finalize_block(block, "main_chain")
+            finalized = finalize_with_quorum(self.consensus, block, self.name)
         self._sign_block(finalized)
         return finalized
 
-    def validate_sub_chain_proof_format(self, proof_data: Mapping[str, object]) -> bool:
-        """
-        Validate the format of a Sub-Chain proof submission.
-
-        Args:
-            proof_data: Proof data to validate
-
-        Returns:
-            True if proof format is valid, False otherwise
-        """
-        required_fields = ["sub_chain_name", "proof_hash", "metadata"]
-
-        for field in required_fields:
-            if field not in proof_data:
-                return False
-
-        # Validate Sub-Chain is registered
-        sub_chain_name = proof_data["sub_chain_name"]
-        if not isinstance(sub_chain_name, str) or sub_chain_name not in self.registered_sub_chains:
-            return False
-
-        # Validate metadata doesn't contain detailed domain data
-        if not validate_proof_metadata(proof_data["metadata"]):
-            return False
-
-        return True
 
     def get_hierarchical_integrity_report(self) -> HierarchicalIntegrityReport:
         """

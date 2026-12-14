@@ -22,17 +22,34 @@ def _build_cross_level_sync(
     sync = CrossLevelSyncManager(
         node_id=getattr(node_identity, "node_id", "main-node"),
         hierarchy_level="mainchain",
-        batch_size=settings.CROSS_LEVEL_SYNC_BATCH_SIZE,
-        sync_timeout=settings.CROSS_LEVEL_SYNC_TIMEOUT,
         conflict_strategy=ConflictResolutionStrategy.MAINCHAIN_WINS,
-        block_verifier=None,
         proof_verifier=None,
     )
     sync.connect_mainchain(main_chain)
     return sync
 
 
+def _preflight_data_directory() -> None:
+    """Fail fast when the data directory cannot be created or written."""
+    data_dir = os.path.join("data")
+    try:
+        os.makedirs(data_dir, exist_ok=True)
+        probe_path = os.path.join(data_dir, ".startup_probe")
+        descriptor = os.open(probe_path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+        try:
+            os.write(descriptor, b"ok")
+            os.fsync(descriptor)
+        finally:
+            os.close(descriptor)
+        os.unlink(probe_path)
+    except OSError as exc:
+        raise RuntimeError(
+            f"Data directory {data_dir!r} is not writable: {exc.strerror or exc}"
+        ) from exc
+
+
 def initialize(manager: HierarchyManager, node_identity: NodeIdentity | None) -> None:
+    _preflight_data_directory()
     with ExitStack() as cleanup:
         cleanup.callback(manager._close_transaction_manager)
         if os.path.lexists(os.path.join("data", "transactions")):

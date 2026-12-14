@@ -24,7 +24,6 @@ class StateOperationsMixin(HierarchyHost):
         return (self._registry_state or {}).get("_revision")
 
     def _bind_channel_ledger(self, channel: Channel) -> None:
-        channel.ledger._lock = self._registry_lock
         if self.storage is not None:
             channel.ledger.bind_storage(self.storage, self._channel_registry_revision)
 

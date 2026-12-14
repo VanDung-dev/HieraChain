@@ -4,11 +4,13 @@ Ordering service rehydration and sync functions for Sub-Chain.
 
 import logging
 from queue import Empty
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, cast
 
 from hierachain.consensus.ordering.storage import _verify_chain_links
 from hierachain.core.block import Block
 from hierachain.core.blockchain import Blockchain
+from hierachain.hierarchical.sub_chain.snapshot import read_snapshot, verify_snapshot
+from hierachain.state.world_state import EntityState
 
 if TYPE_CHECKING:
     from hierachain.hierarchical.sub_chain.base import SubChain
@@ -60,6 +62,32 @@ def _check_divergence_and_rehydrate(
     return True
 
 
+def _snapshot_tip(
+    chain_name: str, blocks: list[Block], public_key_hex: str
+) -> tuple[str, int, dict[str, EntityState]] | None:
+    snapshot = read_snapshot(chain_name)
+    if snapshot is None or snapshot.get("version") != 1:
+        return None
+    if snapshot.get("chain_name") != chain_name or not verify_snapshot(snapshot, public_key_hex):
+        logger.warning("Discarding unsigned or invalid snapshot for chain %s", chain_name)
+        return None
+    tip_index = snapshot.get("tip_index")
+    tip_hash = snapshot.get("tip_hash")
+    states = snapshot.get("world_state")
+    if (
+        type(tip_index) is not int
+        or not isinstance(tip_hash, str)
+        or not isinstance(states, dict)
+        or any(not isinstance(state, dict) for state in states.values())
+        or not 0 <= tip_index < len(blocks)
+    ):
+        return None
+    block = blocks[tip_index]
+    if block.index != tip_index or block.hash != tip_hash:
+        return None
+    return tip_hash, tip_index, cast(dict[str, EntityState], states)
+
+
 def _apply_rehydrated_blocks(sub_chain: "SubChain", all_blocks: list[Block]) -> None:
     """Refresh local state from blocks verified by the ordering storage handler."""
     if all_blocks and (
@@ -68,13 +96,25 @@ def _apply_rehydrated_blocks(sub_chain: "SubChain", all_blocks: list[Block]) -> 
     ):
         raise ValueError(f"Chain {sub_chain.name} has an invalid block sequence during rehydration")
     _verify_chain_links(all_blocks)
+    snapshot_tip = _snapshot_tip(
+        sub_chain.name, all_blocks,
+        sub_chain.node_identity.block_signing_keypair.public_key,
+    )
     with sub_chain.lock:
         sub_chain.chain.clear()
         sub_chain.world_state.clear()
         for block in all_blocks:
             sub_chain.chain.append(block)
-            sub_chain.world_state.apply_block(block)
+        if snapshot_tip is not None:
+            tip_hash, tip_index, states = snapshot_tip
+            sub_chain.world_state.restore(states, tip_index, tip_hash)
+            for block in all_blocks[tip_index + 1:]:
+                sub_chain.world_state.apply_block(block)
+        else:
+            for block in all_blocks:
+                sub_chain.world_state.apply_block(block)
         Blockchain._rebuild_event_indexes(sub_chain)
+
 
 def _rehydrate_chain_from_ordering_service(
     sub_chain: "SubChain", _latest_block_os: Block | None

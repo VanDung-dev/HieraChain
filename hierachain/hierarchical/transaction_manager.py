@@ -12,10 +12,10 @@ import time
 import uuid
 from _thread import LockType, RLock
 from collections.abc import Callable, Iterable, Mapping
-from typing import Protocol, TypeGuard, cast
+from typing import Protocol, TypeGuard, cast, runtime_checkable
 
 from hierachain.config.settings import settings
-from hierachain.error_mitigation.journal import EventJournal
+from hierachain.journal.journal import EventJournal
 from hierachain.hierarchical.types import CrossChainState, CrossChainTransaction
 
 # Backward-compat re-exports
@@ -29,6 +29,7 @@ _UNRESOLVED_PHASES = {"begin", "prepared", "abort_pending", "commit", "commit_un
 _COMMIT_PHASES = {"commit", "commit_unknown"}
 
 
+@runtime_checkable
 class TransactionParticipant(Protocol):
     def prepare_transaction(self, tx_id: str, payload: dict[str, object], /, *, is_source: bool) -> bool: ...
 
@@ -55,10 +56,7 @@ class _RecoverParticipant(Protocol):
 
 def _supports_2pc(chain: object) -> TypeGuard[TransactionParticipant]:
     """Return whether a chain can participate in the transaction protocol."""
-    return all(
-        callable(getattr(chain, method, None))
-        for method in ("prepare_transaction", "commit_transaction", "rollback_transaction")
-    )
+    return isinstance(chain, TransactionParticipant)
 
 
 class CrossChainTransactionManager:
@@ -122,7 +120,9 @@ class CrossChainTransactionManager:
             self._recovery_ready.set()
             recovery_thread = self._recovery_thread
         if recovery_thread is not None:
-            recovery_thread.join()
+            recovery_thread.join(timeout=10)
+            if recovery_thread.is_alive():
+                logger.warning("2PC recovery thread did not stop within 10s during close")
         self.journal.close()
 
     def _journal_record(self, transaction: CrossChainTransaction, phase: str) -> bool:
