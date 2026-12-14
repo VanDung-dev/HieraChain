@@ -7,7 +7,9 @@ bidirectional communication with HieraChain clients.
 
 import json
 import logging
+import time
 import uuid
+from collections import deque
 from collections.abc import Mapping
 from typing import cast
 
@@ -29,6 +31,11 @@ from hierachain.security.verify.api_key_verifier import ResourcePermissionChecke
 from hierachain.serialization import JSONObject, JSONValue, dumps_json, loads_json, require_json_object
 
 logger = logging.getLogger(__name__)
+
+_WS_MESSAGE_LIMIT = 60
+_WS_MESSAGE_WINDOW_SECONDS = 10.0
+_WS_MESSAGE_MAX_BYTES = 65536
+_WS_MESSAGE_TIMES: dict[str, deque[float]] = {}
 
 # Create router
 router = APIRouter()
@@ -154,6 +161,7 @@ async def _message_loop(
         try:
             await _process_single_message(websocket, connection_id, auth_context)
         except WebSocketDisconnect:
+            _WS_MESSAGE_TIMES.pop(connection_id, None)
             break
         except Exception as e:
             logger.error("Error handling message: %s", e)
@@ -171,6 +179,17 @@ async def _process_single_message(
     """Process a single incoming message."""
     # Receive message from client
     data = await websocket.receive_text()
+    if len(data) > _WS_MESSAGE_MAX_BYTES:
+        await _send_json_error(connection_id, "Message too large")
+        return
+    now = time.monotonic()
+    times = _WS_MESSAGE_TIMES.setdefault(connection_id, deque())
+    while times and times[0] <= now - _WS_MESSAGE_WINDOW_SECONDS:
+        times.popleft()
+    times.append(now)
+    if len(times) > _WS_MESSAGE_LIMIT:
+        await _send_json_error(connection_id, "Rate limit exceeded")
+        raise WebSocketDisconnect(code=4429)
     
     # Parse JSON
     message = _parse_message(data)

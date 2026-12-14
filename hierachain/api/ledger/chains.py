@@ -56,7 +56,9 @@ async def list_chains(
         chains = []
 
         main_chain = manager.get_main_chain()
-        if main_chain:
+        if main_chain and manager.can_access_chain(
+            main_chain.name, authenticated_user_id(auth_context), "read"
+        ):
             chains.append(ChainInfoResponse(
                 name="main_chain",
                 type="main",
@@ -148,31 +150,19 @@ async def get_chain_stats(
         ) from e
 
 
-def _ensure_main_chain(manager: HierarchyManager) -> None:
-    """Ensures the main chain is initialized in the manager."""
-    main_chain: MainChain = manager.get_main_chain()
-    if not main_chain:
-        main_chain = MainChain()
-        manager.set_main_chain(main_chain)
-
-
 def _register_new_sub_chain(
     manager: HierarchyManager, safe_chain_name: str, safe_chain_type: str
 ) -> JSONResponse | None:
-    """Attempts to add a new sub-chain to the manager. Returns conflict response if it exists."""
-    sub_chain = SubChain(
-        name=safe_chain_name,
-        domain_type=safe_chain_type,
-        node_identity=manager.node_identity,
-    )
+    """Register a new domain sub-chain. Returns conflict response if it exists."""
+    registered: bool
     try:
-        manager.add_sub_chain(safe_chain_name, sub_chain)
-        return None
+        registered = manager.register_chain(safe_chain_name, "domain", safe_chain_type)
     except ValueError as ve:
-        sub_chain.shutdown()
         api_logger.info(
             "Sub-chain already exists", chain_name=safe_chain_name, error=str(ve)
         )
+        registered = False
+    if not registered:
         return JSONResponse(
             status_code=status.HTTP_409_CONFLICT,
             content={
@@ -181,9 +171,7 @@ def _register_new_sub_chain(
                 "chain_name": safe_chain_name,
             },
         )
-    except Exception:
-        sub_chain.shutdown()
-        raise
+    return None
 
 
 @router.post(
@@ -206,8 +194,6 @@ async def create_sub_chain(
     safe_chain_name = os.path.basename(chain_name)
 
     try:
-        _ensure_main_chain(manager)
-
         if manager.get_sub_chain(safe_chain_name):
             api_logger.audit(
                 action="create",

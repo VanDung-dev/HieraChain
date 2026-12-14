@@ -23,6 +23,19 @@ router = APIRouter(tags=["HieraChain-business"])
 api_logger = SecureLogger("hierachain.api.business")
 
 
+def _caller_belongs_to_channel(channel: object, auth_context: dict[str, object]) -> bool:
+    user_id = auth_context.get("user_id")
+    if not isinstance(user_id, str) or not user_id.strip():
+        return True
+    organizations = getattr(channel, "organizations", {})
+    if not isinstance(organizations, dict):
+        return False
+    return any(
+        isinstance(org.member_registry, dict) and user_id in org.member_registry
+        for org in organizations.values()
+    )
+
+
 @router.post(
     "/channels",
     response_model=ChannelResponse,
@@ -99,9 +112,11 @@ async def create_channel(
 )
 async def get_channel(
     channel_id: str,
+    auth_context: dict[str, object] = Depends(require_chain_access),
     manager: HierarchyManager = Depends(get_hierarchy_manager),
 ) -> ChannelResponse:
-    if manager.get_channel(channel_id) is None:
+    channel = manager.get_channel(channel_id)
+    if channel is None or not _caller_belongs_to_channel(channel, auth_context):
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
             detail=f"Channel '{channel_id}' not found"
@@ -131,7 +146,7 @@ async def create_private_collection(
             detail="Private collection provisioning requires 'channels:manage' permission.",
         )
     channel = manager.get_channel(channel_id)
-    if channel is None:
+    if channel is None or not _caller_belongs_to_channel(channel, auth_context):
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
             detail=f"Channel '{channel_id}' not found"

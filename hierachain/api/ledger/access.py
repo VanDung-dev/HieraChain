@@ -1,6 +1,7 @@
 from fastapi import Depends, HTTPException
 
 from hierachain.api.ledger.depds import get_hierarchy_manager
+from hierachain.config.settings import settings
 from hierachain.hierarchical.hierarchy_manager import HierarchyManager
 from hierachain.security.verify.api_key_verifier import (
     require_chain_access,
@@ -11,7 +12,9 @@ from hierachain.security.verify.api_key_verifier import (
 
 def authenticated_user_id(context: object) -> str | None:
     user_id = context.get("user_id") if isinstance(context, dict) else None
-    return user_id if isinstance(user_id, str) and user_id else None
+    if isinstance(user_id, str) and user_id:
+        return user_id
+    return None if settings.AUTH_ENABLED else "anonymous"
 
 
 def enforce_chain_access(

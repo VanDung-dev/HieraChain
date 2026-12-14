@@ -28,7 +28,7 @@ from hierachain.core.event_contract import EventConflictError, secure_event_id, 
 from hierachain.hierarchical.hierarchy_manager import HierarchyManager
 from hierachain.security.key_provider import CryptoError, LocalKeyProvider
 from hierachain.security.secure_logging import SecureLogger
-from hierachain.security.verify.api_key_verifier import require_chain_access
+from hierachain.security.verify.api_key_verifier import require_admin_access, require_chain_access
 from hierachain.security.verify.signature_verifier import SignatureVerifier
 from hierachain.serialization import loads_json
 
@@ -180,7 +180,13 @@ def _load_trusted_sender_keys() -> frozenset[str] | None:
 
 
 def _enforce_verify_identity_rate_limit(request: Request) -> None:
-    client = request.client.host if request.client is not None else "unknown"
+    from hierachain.security.security_utils import trusted_client_ip
+
+    client = trusted_client_ip(
+        request.client.host if request.client is not None else None,
+        request.headers.get("x-forwarded-for"),
+        get_settings().TRUSTED_PROXIES,
+    )
     store = _get_api_state_store()
     if store is not None:
         try:
@@ -249,7 +255,10 @@ def get_current_key_provider() -> LocalKeyProvider:
 @router.post(
     "/verify-identity",
     response_model=VerifyIdentityResponse,
-    dependencies=[Depends(require_chain_access), Depends(_enforce_verify_identity_rate_limit)],
+    dependencies=[
+        Depends(require_chain_access), Depends(require_admin_access),
+        Depends(_enforce_verify_identity_rate_limit),
+    ],
 )
 async def verify_identity(
     request: VerifyIdentityRequest,
@@ -280,6 +289,7 @@ async def verify_identity(
 @router.get(
     "/status",
     response_model=NodeStatusResponse,
+    dependencies=[Depends(require_admin_access)],
 )
 async def get_status(manager: HierarchyManager = Depends(get_hierarchy_manager)) -> NodeStatusResponse:
     """

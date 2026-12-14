@@ -4,6 +4,7 @@ Add business events to a sub-chain with optional off-chain
 (IPFS) storage for large payloads.
 """
 
+import os
 import re
 import time
 from typing import Annotated, cast
@@ -25,10 +26,45 @@ from hierachain.hierarchical.hierarchy_manager import HierarchyManager
 from hierachain.security.secure_logging import SecureLogger
 from hierachain.security.verify.api_key_verifier import require_chain_access, require_event_access
 from hierachain.security.verify.signature_verifier import SignatureVerifier, normalize_ledger_event_fields
+from hierachain.serialization import loads_json
 
 router = APIRouter(tags=["HieraChain"])
 api_logger = SecureLogger("hierachain.api.ledger")
 signature_verifier = SignatureVerifier()
+
+
+_trusted_sender_keys: tuple[str, float, frozenset[str]] | None = None
+
+
+def _trusted_sender_key_set() -> frozenset[str] | None:
+    global _trusted_sender_keys
+    path = get_settings().BLOCK_TRUSTED_KEYS_FILE
+    if not path:
+        return None
+    try:
+        modified_at = os.path.getmtime(path)
+    except OSError:
+        return None
+    if (
+        _trusted_sender_keys is not None
+        and _trusted_sender_keys[0] == path
+        and _trusted_sender_keys[1] == modified_at
+    ):
+        return _trusted_sender_keys[2]
+    try:
+        with open(path, "rb") as trusted_file:
+            raw_keys = loads_json(trusted_file.read())
+    except (OSError, ValueError):
+        return None
+    if not isinstance(raw_keys, dict) or not raw_keys:
+        return None
+    keys = frozenset(
+        value.removeprefix("0x").lower()
+        for value in raw_keys.values()
+        if isinstance(value, str) and value
+    )
+    _trusted_sender_keys = (path, modified_at, keys)
+    return keys
 
 
 def _verify_request_signature(event_request: EventRequest) -> None:
@@ -43,6 +79,17 @@ def _verify_request_signature(event_request: EventRequest) -> None:
         raise HTTPException(
             status_code=422,
             detail="A sender is required for a signed event.",
+        )
+    trusted_senders = _trusted_sender_key_set()
+    if trusted_senders is None and get_settings().env == "production":
+        raise HTTPException(
+            status_code=422,
+            detail="Trusted identity registry is not configured for signed events.",
+        )
+    if trusted_senders is not None and event_request.sender.removeprefix("0x").lower() not in trusted_senders:
+        raise HTTPException(
+            status_code=422,
+            detail="Sender is not a registered trusted identity.",
         )
     signed_payload = event_request.model_dump(exclude_none=True)
     assert isinstance(event_request.sender, str)

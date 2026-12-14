@@ -14,7 +14,7 @@ from typing import TypedDict
 
 from hierachain.serialization import dumps_json
 
-from .builders import WebSocketMessageType, build_block_added, build_event_message
+from .builders import WebSocketMessageType, build_event_message
 from .handlers import ConnectionHealthHandler, PingLoopRunner
 from .registry import (
     ConnectionRegistry,
@@ -286,22 +286,7 @@ class WebSocketManager:
                 except Exception as e:
                     logger.error(f"Broadcast error to {connection_id}: {e}")
 
-    async def broadcast_to_event_type(
-        self, 
-        chain_name: str, 
-        event_type: str, 
-        message: Mapping[str, object]
-    ) -> None:
-        """Broadcast to subscribers of a specific event type within a chain"""
-        subscribers = self._subscriptions.get_event_type_subscribers(chain_name, event_type)
-        if not subscribers:
-            return
-        await self._send_to_subscribers(subscribers, message, chain_name)
 
-    async def broadcast_new_block(self, chain_name: str, block_data: Mapping[str, object]) -> None:
-        """Broadcast a new block to chain subscribers."""
-        message = build_block_added(chain_name, block_data)
-        await self.broadcast_to_chain(chain_name, message)
         
     async def broadcast_event(self, chain_name: str, event_data: Mapping[str, object]) -> None:
         """Broadcast a new event to chain subscribers."""
@@ -314,22 +299,7 @@ class WebSocketManager:
             message = build_event_message(channel_id, event_data)
             await self._send_to_subscribers(subscribers, message, channel_id, is_channel=True)
         
-    async def broadcast_event_type(
-        self, 
-        chain_name: str, 
-        event_type: str, 
-        event_data: Mapping[str, object]
-    ) -> None:
-        """Broadcast event to specific event type subscribers"""
-        message = build_event_message(chain_name, event_data, event_type)
-        await self.broadcast_to_event_type(chain_name, event_type, message)
         
-    async def broadcast_to_all(self, message: Mapping[str, object]) -> None:
-        """Broadcast message to all connected clients"""
-        if not self._subscriptions.has_all_subscribers():
-            return
-        subscribers = self._subscriptions.get_all_subscribers()
-        await self._send_to_subscribers(subscribers, message)
 
     async def send_to_connection(self, connection_id: str, message: Mapping[str, object]) -> bool:
         """Send a message to a specific connection"""

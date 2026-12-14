@@ -10,6 +10,7 @@ error handling, CORS support, and comprehensive logging.
 """
 
 import asyncio
+import ipaddress
 import json
 import logging
 import os
@@ -19,6 +20,10 @@ import warnings
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from pathlib import Path
+from typing import TYPE_CHECKING
+
+if TYPE_CHECKING:
+    from prometheus_client import Gauge
 
 from fastapi import APIRouter, Depends, FastAPI, HTTPException, Request
 from fastapi.middleware.cors import CORSMiddleware
@@ -31,7 +36,7 @@ from hierachain.adapters.database.auth_state import (
 )
 from hierachain.api.admin.endpoints import router as admin_router
 from hierachain.api.business.router import business_router
-from hierachain.api.context import get_p2p_client, set_p2p_client
+from hierachain.api.internal import anchor_router, router as internal_router
 from hierachain.api.ledger.depds import close_hierarchy_manager
 from hierachain.api.ledger.router import ledger_router
 from hierachain.api.middleware import (
@@ -49,23 +54,19 @@ from hierachain.config.settings import (
     get_settings,
     validate_ledger_runtime,
 )
-from hierachain.network.network_client import NetworkClient, NetworkClientConfig
 from hierachain.security.key_manager import KeyManager
-from hierachain.security.verify.api_key_verifier import APIKeyVerifier
+from hierachain.security.verify.api_key_verifier import APIKeyVerifier, require_admin_access
 from hierachain.serialization import loads_json
 
 logger = logging.getLogger(__name__)
-
-p2p_client: NetworkClient | None = None
 
 EXEMPT_PATHS = {
     "/",
     "/api/ledger/health",
     "/api/ledger/ready",
     "/api/business/health",
-    "/api/admin/status",
     "/api/admin/verify-identity",
-    "/metrics",
+    "/internal/pof/endorse",
     "/docs",
     "/redoc",
     "/openapi.json",
@@ -104,6 +105,8 @@ def _load_production_key_manager() -> KeyManager:
         expirations.append(expires_at)
     if not any(expires_at is None or expires_at > time.time() for expires_at in expirations):
         raise RuntimeError("HRC_API_KEYS_FILE contains no active API key")
+    if os.stat(path).st_mode & 0o077:
+        raise RuntimeError("HRC_API_KEYS_FILE must be owner-only (0600)")
     settings = get_settings()
     revocation_store = (
         RedisRevocationStore(settings.AUTH_STATE_REDIS_URL)
@@ -113,50 +116,38 @@ def _load_production_key_manager() -> KeyManager:
     return KeyManager(storage_backend=records, revocation_store=revocation_store)
 
 
+def _is_loopback_host(host: str) -> bool:
+    if host.strip().lower() in {"localhost", ".localhost"} or host.strip().lower().endswith(".localhost"):
+        return True
+    try:
+        return ipaddress.ip_address(host.strip()).is_loopback
+    except ValueError:
+        return False
+
+
 def _validate_api_runtime(configuration: Settings) -> None:
     validate_ledger_runtime(configuration, configuration.MAINCHAIN_CONSENSUS)
-    if configuration.env == "production" and configuration.P2P_ENABLED:
-        raise RuntimeError("Production API requires HRC_P2P_ENABLED=false. Peer identity verification is unavailable.")
-
-
-async def _start_p2p_network_layer(settings: Settings) -> None:
-    """Helper to initialize and start the P2P network layer if enabled."""
-    global p2p_client
-    p2p_config = settings.get_p2p_config()
-
-    if not p2p_config["enabled"]:
-        logger.info("P2P network layer is DISABLED")
-        return
-
-    from hierachain.security.identity_loader import load_node_identity
-    node_identity = load_node_identity()
-
-    transport_secret: bytes | None = None
-    transport_public: bytes | None = None
-    if node_identity:
-        transport_secret = node_identity.transport_secret_key
-        transport_public = node_identity.transport_public_key
-        logger.info("Loaded transport keys for node identity: %s", node_identity.node_id)
-    else:
-        logger.warning("No fixed node identity found, will use ephemeral transport keys")
-
-    config = NetworkClientConfig(
-        enabled=True,
-        node_id=settings.NODE_ID,
-        host=p2p_config["host"],
-        port=p2p_config["port"],
-        seed_nodes=p2p_config["seed_nodes"],
-        transport_secret_key=transport_secret,
-        transport_public_key=transport_public
-    )
-    client_instance = NetworkClient(config)
-    success = await client_instance.start()
-    p2p_client = client_instance
-    set_p2p_client(client_instance)
-    if success:
-        logger.info("P2P network layer STARTED for node %s", settings.NODE_ID)
-    else:
-        logger.error("Failed to start P2P network layer")
+    if not _is_loopback_host(configuration.API_HOST) and not configuration.AUTH_ENABLED:
+        raise RuntimeError(
+            "Refusing to bind a non-loopback API host with authentication disabled; "
+            "set HRC_AUTH_ENABLED=true or bind HRC_API_HOST to a loopback address"
+        )
+    if configuration.env == "production" and configuration.CORS_ALLOW_ALL:
+        raise RuntimeError(
+            "Production API requires HRC_CORS_ALLOW_ALL=false with explicit HRC_CORS_ORIGINS"
+        )
+    if configuration.env == "production" and configuration.API_KEY_LOCATION == "query":
+        raise RuntimeError(
+            "Production API forbids API keys via query string; use HRC_API_KEY_LOCATION=header"
+        )
+    if configuration.env == "production" and "*" in configuration.CORS_ORIGINS:
+        raise RuntimeError(
+            "Production API forbids wildcard CORS origins; set explicit HRC_CORS_ORIGINS"
+        )
+    if configuration.env == "production":
+        env_file = Path(os.getenv("HRC_ENV_FILE", ".env"))
+        if env_file.exists() and env_file.stat().st_mode & 0o077:
+            raise RuntimeError("Production .env file must be owner-only (0600)")
 
 
 @asynccontextmanager
@@ -182,7 +173,6 @@ async def lifespan(_app: FastAPI) -> AsyncIterator[None]:
     logger.info("WebSocket manager started")
 
     try:
-        await _start_p2p_network_layer(settings)
 
         if settings.AUTH_ENABLED:
             logger.info("Global API Authentication ENFORCED")
@@ -197,29 +187,12 @@ async def lifespan(_app: FastAPI) -> AsyncIterator[None]:
             await ws_manager.stop()
             logger.info("WebSocket manager stopped")
         finally:
-            try:
-                current_p2p = get_p2p_client()
-                if current_p2p:
-                    try:
-                        await current_p2p.stop()
-                    finally:
-                        set_p2p_client(None)
-                    logger.info("P2P network layer stopped")
-            finally:
-                await asyncio.to_thread(close_hierarchy_manager)
+            await asyncio.to_thread(close_hierarchy_manager)
 
 
 def _check_cors_config(settings: Settings) -> None:
     if settings.env != "production":
         return
-
-    if settings.CORS_ALLOW_ALL:
-        logger.warning(
-            "SECURITY: CORS_ALLOW_ALL is True in production. "
-            "This allows any origin to access the API. "
-            "Set HRC_CORS_ALLOW_ALL=false and configure "
-            "HRC_CORS_ORIGINS for production."
-        )
 
     if not settings.CORS_ALLOW_ALL and not settings.CORS_ORIGINS:
         logger.warning(
@@ -299,30 +272,154 @@ def _register_root_endpoint(fast_app: FastAPI) -> None:
         }
 
 
-def _register_metrics_endpoint(fast_app: FastAPI) -> None:
-    try:
-        from fastapi import Response
-        from prometheus_client import CONTENT_TYPE_LATEST, generate_latest
+_PROMETHEUS_GAUGES: dict[str, "Gauge"] | None = None
 
-        @fast_app.get("/metrics", include_in_schema=False)
-        async def metrics_endpoint() -> Response:
+
+def _collect_business_metrics(manager: object) -> list[tuple[str, dict[str, str], float]]:
+    import shutil
+    from pathlib import Path as _Path
+
+    from hierachain.consensus.ordering.types import OrderingStatus
+    from hierachain.security.verify.api_key_verifier import get_security_counters
+
+    series: list[tuple[str, dict[str, str], float]] = []
+    counters = get_security_counters()
+    series.append(("hierachain_auth_failures_total", {}, float(counters["auth_failures"])))
+    series.append(("hierachain_rate_rejections_total", {}, float(counters["rate_rejections"])))
+    try:
+        series.append(("hierachain_disk_free_bytes", {}, float(shutil.disk_usage(".").free)))
+    except OSError:
+        pass
+    registry = getattr(ws_manager, "_registry", None)
+    ws_count = getattr(registry, "count", None)
+    if isinstance(ws_count, int):
+        series.append(("hierachain_ws_connections", {}, float(ws_count)))
+
+    get_all = getattr(manager, "get_all_sub_chains", None)
+    sub_chains = get_all() if callable(get_all) else {}
+    if isinstance(sub_chains, dict):
+        for chain_name, chain in sub_chains.items():
+            ordering = getattr(chain, "ordering_service", None)
+            active = 1.0 if getattr(ordering, "status", None) == OrderingStatus.ACTIVE else 0.0
+            series.append(("hierachain_ordering_active", {"chain": str(chain_name)}, active))
+            pool = getattr(ordering, "event_pool", None)
+            pending = pool.qsize() if pool is not None and hasattr(pool, "qsize") else 0
+            series.append(
+                ("hierachain_event_pool_pending", {"chain": str(chain_name)}, float(pending))
+            )
+            blocks_created = getattr(ordering, "blocks_created", None)
+            if isinstance(blocks_created, int):
+                series.append(
+                    ("hierachain_blocks_created", {"chain": str(chain_name)}, float(blocks_created))
+                )
+            journal = getattr(ordering, "journal", None)
+            series.append(
+                (
+                    "hierachain_journal_poisoned", {"chain": str(chain_name)},
+                    1.0 if getattr(journal, "_write_poisoned", False) else 0.0,
+                )
+            )
+            storage_path = getattr(journal, "storage_path", None)
+            if storage_path is not None:
+                journal_bytes: int = 0
+                for journal_file in _Path(storage_path).glob("*"):
+                    try:
+                        if journal_file.is_file():
+                            journal_bytes += journal_file.stat().st_size
+                    except OSError:
+                        continue
+                series.append(
+                    ("hierachain_journal_bytes", {"chain": str(chain_name)}, float(journal_bytes))
+                )
+    return series
+
+
+def _register_metrics_endpoint(fast_app: FastAPI) -> None:
+    from fastapi import Response
+
+    from hierachain.api.ledger.depds import get_hierarchy_manager
+
+    @fast_app.get(
+        "/metrics", include_in_schema=False,
+        dependencies=[Depends(require_admin_access)],
+    )
+    async def metrics_endpoint(
+        manager: object = Depends(get_hierarchy_manager),
+    ) -> Response:
+        series = _collect_business_metrics(manager)
+        try:
+            from prometheus_client import CONTENT_TYPE_LATEST, Gauge, generate_latest
+
+            global _PROMETHEUS_GAUGES
+            if _PROMETHEUS_GAUGES is None:
+                _PROMETHEUS_GAUGES = {
+                    "hierachain_ordering_active": Gauge(
+                        "hierachain_ordering_active", "Ordering ACTIVE per chain",
+                        ["chain"],
+                    ),
+                    "hierachain_event_pool_pending": Gauge(
+                        "hierachain_event_pool_pending", "Pending events per chain", ["chain"],
+                    ),
+                    "hierachain_blocks_created": Gauge(
+                        "hierachain_blocks_created", "Blocks created per chain", ["chain"],
+                    ),
+                    "hierachain_journal_bytes": Gauge(
+                        "hierachain_journal_bytes", "Journal bytes per chain", ["chain"],
+                    ),
+                    "hierachain_journal_poisoned": Gauge(
+                        "hierachain_journal_poisoned", "Journal poisoned per chain", ["chain"],
+                    ),
+                    "hierachain_disk_free_bytes": Gauge(
+                        "hierachain_disk_free_bytes", "Free disk bytes"
+                    ),
+                    "hierachain_ws_connections": Gauge(
+                        "hierachain_ws_connections", "Active WebSocket connections"
+                    ),
+                    "hierachain_auth_failures_total": Gauge(
+                        "hierachain_auth_failures_total", "Authentication failures"
+                    ),
+                    "hierachain_rate_rejections_total": Gauge(
+                        "hierachain_rate_rejections_total", "Rate-limit rejections"
+                    ),
+                }
+            for name, labels, value in series:
+                gauge = _PROMETHEUS_GAUGES[name]
+                if labels:
+                    gauge.labels(**labels).set(value)
+                else:
+                    gauge.set(value)
             return Response(
                 content=generate_latest(),
                 media_type=CONTENT_TYPE_LATEST,
             )
+        except ImportError:
+            quote = chr(34)
+            lines = []
+            for name, labels, value in series:
+                if labels:
+                    rendered = ",".join(
+                        f"{key}={quote}{label}{quote}" for key, label in labels.items()
+                    )
+                    lines.append(f"{name}{{{rendered}}} {value:g}")
+                else:
+                    lines.append(f"{name} {value:g}")
+            return Response(
+                content="\n".join(lines) + "\n",
+                media_type="text/plain; version=0.0.4",
+            )
 
-        logger.info("Prometheus /metrics endpoint registered")
-    except ImportError:
-        logger.warning(
-            "prometheus-client not installed. "
-            "Install it with: pip install prometheus-client==0.21.1"
-        )
+    logger.info("Prometheus /metrics endpoint registered")
 
 
 def register_routers(fast_app: FastAPI) -> None:
     _register_api_router(fast_app, ledger_router, "ledger")
     _register_api_router(fast_app, business_router, "business")
     _register_api_router(fast_app, admin_router, "admin")
+    if get_settings().env == "production":
+        logger.warning("PoF internal endorsement router is not registered in production")
+    else:
+        _register_api_router(fast_app, internal_router, "internal")
+    _register_api_router(fast_app, anchor_router, "remote-mainchain")
     _register_websocket_router(fast_app)
     _register_root_endpoint(fast_app)
 
@@ -373,8 +470,9 @@ def create_app() -> FastAPI:
             "for enterprise applications"
         ),
         version=api_config["version"],
-        docs_url="/docs",
-        redoc_url="/redoc",
+        docs_url=None if settings.env == "production" else "/docs",
+        redoc_url=None if settings.env == "production" else "/redoc",
+        openapi_url=None if settings.env == "production" else "/openapi.json",
         lifespan=lifespan,
         dependencies=dependencies,
     )
@@ -385,13 +483,12 @@ def create_app() -> FastAPI:
 
     add_security_headers(fast_app, settings.env in ("dev", "development"))
     add_request_logging(fast_app)
-    add_rate_limit(fast_app, settings, EXEMPT_PATHS)
+    add_rate_limit(fast_app, settings, EXEMPT_PATHS - {"/internal/pof/endorse"})
     add_payload_limit(fast_app)
 
     register_routers(fast_app)
 
-    if getattr(settings, "METRICS_ENABLED", False):
-        _register_metrics_endpoint(fast_app)
+    _register_metrics_endpoint(fast_app)
 
     register_exception_handlers(fast_app, settings)
 
@@ -416,6 +513,19 @@ def __getattr__(name: str) -> FastAPI:
     raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
 
 
+def _logging_config_for(configuration: Settings) -> dict[str, object]:
+    import copy
+
+    config = copy.deepcopy(LOGGING_CONFIG)
+    loggers = config.get("loggers")
+    if isinstance(loggers, dict):
+        for name in ("hierachain", "uvicorn", "uvicorn.access"):
+            logger_config = loggers.get(name)
+            if isinstance(logger_config, dict):
+                logger_config["level"] = configuration.LOG_LEVEL
+    return config
+
+
 def run_server() -> None:
     import uvloop
     uvloop.install()
@@ -431,9 +541,10 @@ def run_server() -> None:
         port=api_config["port"],
         reload=is_debug,
         workers=1,
-        log_level="info" if not is_debug else "debug",
-        log_config=LOGGING_CONFIG,
+        log_level=settings.LOG_LEVEL.lower(),
+        log_config=_logging_config_for(settings),
         server_header=False,
+        timeout_graceful_shutdown=30,
         timeout_keep_alive=int(os.getenv("HRC_API_TIMEOUT_KEEP_ALIVE", "15")),
         limit_concurrency=int(os.getenv("HRC_API_LIMIT_CONCURRENCY", "500")),
         headers=[("Server", "HieraChain")],

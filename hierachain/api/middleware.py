@@ -24,6 +24,8 @@ from hierachain.adapters.database.redis_rate_limiter import (
     RateLimiterBackendError,
     RedisRateLimiter,
 )
+from hierachain.security.security_utils import trusted_client_ip
+from hierachain.security.verify.api_key_verifier import record_rate_rejection
 
 if TYPE_CHECKING:
     from hierachain.config.settings import Settings
@@ -184,11 +186,11 @@ def add_rate_limit(fast_app: FastAPI, settings: Settings, exempt_paths: set[str]
             return await call_next(request)
 
         client = request.client
-        client_ip: str = client.host if client is not None else "unknown"
-        trusted_proxies = {ip.strip() for ip in getattr(settings, "TRUSTED_PROXIES", "127.0.0.1").split(",")}
-        forwarded = request.headers.get("x-forwarded-for")
-        if forwarded and client_ip in trusted_proxies:
-            client_ip = forwarded.split(",")[0].strip()
+        client_ip = trusted_client_ip(
+            client.host if client is not None else None,
+            request.headers.get("x-forwarded-for"),
+            getattr(settings, "TRUSTED_PROXIES", "127.0.0.1"),
+        )
 
         if isinstance(limiter, RedisRateLimiter):
             try:
@@ -207,6 +209,7 @@ def add_rate_limit(fast_app: FastAPI, settings: Settings, exempt_paths: set[str]
             remaining = limiter.remaining(client_ip)
 
         if not allowed:
+            record_rate_rejection()
             return JSONResponse(
                 status_code=429,
                 headers={

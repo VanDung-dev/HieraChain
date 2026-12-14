@@ -6,12 +6,14 @@ from pydantic import BaseModel, ConfigDict, Field
 from hierachain.api.ledger.access import authenticated_user_id
 from hierachain.api.ledger.depds import get_hierarchy_manager
 from hierachain.hierarchical.hierarchy_manager import HierarchyManager
+from hierachain.security.secure_logging import SecureLogger
 from hierachain.security.verify.api_key_verifier import (
     ResourcePermissionChecker,
     require_chain_access,
 )
 
 router = APIRouter(tags=["HieraChain"])
+api_logger = SecureLogger("hierachain.api.ledger")
 
 
 ChainPermission = Literal["read", "write", "proofs"]
@@ -76,10 +78,16 @@ def get_chain_organizations(
 )
 def assign_chain_organization(
     chain_name: str, org_id: str, request: ChainAccessRequest,
+    auth_context: dict[str, object] = Depends(require_chain_management),
     manager: HierarchyManager = Depends(get_hierarchy_manager),
 ) -> ChainOrganizationAssignment:
     if not manager.assign_organization_to_chain(org_id, chain_name, permissions=list(request.permissions)):
         raise HTTPException(status_code=404, detail="Organization or sub-chain not found")
+    api_logger.audit(
+        action="assign_chain_organization", resource="chain_access", success=True,
+        actor=authenticated_user_id(auth_context), chain_name=chain_name, org_id=org_id,
+        permissions=list(request.permissions),
+    )
     return {"success": True, "chain_name": chain_name, "org_id": org_id, "permissions": request.permissions}
 
 
@@ -87,8 +95,14 @@ def assign_chain_organization(
     "/chains/{chain_name}/organizations/{org_id}", dependencies=[Depends(require_chain_management)], response_model=None
 )
 def revoke_chain_organization(
-    chain_name: str, org_id: str, manager: HierarchyManager = Depends(get_hierarchy_manager),
+    chain_name: str, org_id: str,
+    auth_context: dict[str, object] = Depends(require_chain_management),
+    manager: HierarchyManager = Depends(get_hierarchy_manager),
 ) -> ChainOrganizationUpdate:
     if not manager.revoke_organization_from_chain(org_id, chain_name):
         raise HTTPException(status_code=404, detail="Chain assignment not found")
+    api_logger.audit(
+        action="revoke_chain_organization", resource="chain_access", success=True,
+        actor=authenticated_user_id(auth_context), chain_name=chain_name, org_id=org_id,
+    )
     return {"success": True, "chain_name": chain_name, "org_id": org_id}

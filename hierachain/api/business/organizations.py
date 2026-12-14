@@ -194,9 +194,17 @@ async def register_organization_member(
 )
 async def get_organization(
     org_id: str,
+    auth_context: dict[str, object] = Depends(require_chain_access),
     manager: HierarchyManager = Depends(get_hierarchy_manager),
 ) -> OrganizationResponse:
-    if manager.get_organization(org_id) is None:
+    organization = manager.get_organization(org_id)
+    user_id = auth_context.get("user_id")
+    caller_is_member = (
+        not isinstance(user_id, str)
+        or not user_id.strip()
+        or (organization is not None and user_id in organization.members)
+    )
+    if organization is None or not caller_is_member:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
             detail=f"Organization '{org_id}' not found"

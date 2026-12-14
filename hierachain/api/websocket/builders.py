@@ -23,7 +23,6 @@ class WebSocketMessageType(str, Enum):
     SUBSCRIBE = "subscribe"
     UNSUBSCRIBE = "unsubscribe"
     EVENT = "event"
-    BLOCK_ADDED = "block_added"
     CHAIN_STATUS = "chain_status"
     ERROR = "error"
     PING = "ping"
@@ -57,41 +56,7 @@ class WebSocketMessageBuilder:
 
         return optimized
 
-    @staticmethod
-    def _optimize_block_events(block_data: Mapping[str, object]) -> dict[str, object]:
-        """Optimize all events in a block for WebSocket transmission."""
-        optimized_block = dict(block_data)
 
-        if 'events' in optimized_block and isinstance(optimized_block['events'], list):
-            optimized_block['events'] = [
-                WebSocketMessageBuilder._optimize_event_payload(event)
-                for event in optimized_block['events']
-            ]
-
-        return optimized_block
-
-    @staticmethod
-    def build_block_added(chain_name: str, block_data: Mapping[str, object], optimize: bool = True) -> dict[str, object]:
-        """
-        Build block added message.
-
-        Args:
-            chain_name: Name of the chain
-            block_data: Block data
-            optimize: If True, optimize events with CID references (default: True)
-
-        Returns:
-            WebSocket message dict
-        """
-        data = WebSocketMessageBuilder._optimize_block_events(block_data) if optimize else block_data
-
-        return {
-            "type": WebSocketMessageType.BLOCK_ADDED,
-            "chain_name": chain_name,
-            "data": data,
-            "optimized": optimize,
-            "timestamp": datetime.now().isoformat()
-        }
 
     @staticmethod
     def build_event(
@@ -126,9 +91,6 @@ class WebSocketMessageBuilder:
         return message
     
 # Module-level builder functions for backward compatibility
-def build_block_added(chain_name: str, block_data: Mapping[str, object]) -> dict[str, object]:
-    """Build block added message."""
-    return WebSocketMessageBuilder.build_block_added(chain_name, block_data)
 
 
 def build_event_message(chain_name: str, event_data: Mapping[str, object], event_type: str | None = None) -> dict[str, object]:
