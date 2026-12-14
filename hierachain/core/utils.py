@@ -113,16 +113,20 @@ def _check_forbidden_fields(metadata: Mapping[str, object]) -> bool:
     return any(field in metadata for field in forbidden_detailed_fields)
 
 
+_MAX_SUMMARY_KEYS = 5
+_MAX_SUMMARY_ITEMS = 10
+
+
 def _check_nested_structures(value: object) -> bool:
     """Check if nested structures (dict/list) exceed summary size limits."""
     if isinstance(value, dict):
-        if len(value) > 5:  # More than 5 keys is considered detailed
+        if len(value) > _MAX_SUMMARY_KEYS:
             return False
         # Recursively check nested dictionaries
         return validate_proof_metadata(value)
     
     if isinstance(value, list):
-        return len(value) <= 10 and all(_check_nested_structures(item) for item in value)
+        return len(value) <= _MAX_SUMMARY_ITEMS and all(_check_nested_structures(item) for item in value)
         
     return True
 
@@ -185,9 +189,9 @@ def _is_summary_value(value: object) -> bool:
     """Check if a value is brief enough to be considered summary-level."""
     if isinstance(value, (str, int, float, bool)):
         return True
-    if isinstance(value, dict) and len(value) <= 5:  # Small summary objects
+    if isinstance(value, dict) and len(value) <= _MAX_SUMMARY_KEYS:
         return True
-    if isinstance(value, list) and len(value) <= 10:  # Small summary lists
+    if isinstance(value, list) and len(value) <= _MAX_SUMMARY_ITEMS:
         return True
     return False
 
@@ -197,11 +201,11 @@ _OMIT_METADATA_VALUE = object()
 
 def _sanitize_summary_value(value: object) -> object:
     if isinstance(value, dict):
-        if len(value) > 5:
+        if len(value) > _MAX_SUMMARY_KEYS:
             return _OMIT_METADATA_VALUE
         return sanitize_metadata_for_main_chain(value)
     if isinstance(value, list):
-        if len(value) > 10:
+        if len(value) > _MAX_SUMMARY_ITEMS:
             return _OMIT_METADATA_VALUE
         sanitized = [_sanitize_summary_value(item) for item in value]
         return [item for item in sanitized if item is not _OMIT_METADATA_VALUE]

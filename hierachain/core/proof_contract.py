@@ -1,9 +1,10 @@
 from collections.abc import Callable, Iterator, Mapping, Sequence
-from typing import Protocol, TypeVar
+from typing import Protocol, TypedDict, TypeVar, runtime_checkable
 
 from hierachain.core.event_contract import bound_internal_event_id
 
 
+@runtime_checkable
 class ProofBlock(Protocol):
     @property
     def index(self) -> int: ...
@@ -21,6 +22,7 @@ _Block_co = TypeVar("_Block_co", bound=ProofBlock, covariant=True)
 _Block = TypeVar("_Block", bound=ProofBlock)
 
 
+@runtime_checkable
 class ProofChain(Protocol[_Block_co]):
     @property
     def chain(self) -> Sequence[_Block_co]: ...
@@ -29,6 +31,44 @@ class ProofChain(Protocol[_Block_co]):
     def name(self) -> str: ...
 
     def get_latest_block(self) -> _Block_co | None: ...
+
+
+class ProofMetadata(TypedDict, total=False):
+    """Fixed-shape summary metadata attached to a main-chain proof."""
+
+    domain_type: str
+    latest_block_index: int
+    latest_merkle_root: str
+    previous_merkle_root: str
+    count: int
+
+
+@runtime_checkable
+class ProofMainChain(Protocol):
+    """Structural contract for the main chain consulted by proof helpers."""
+
+    @property
+    def name(self) -> str: ...
+
+    @property
+    def chain(self) -> Sequence[ProofBlock]: ...
+
+    @property
+    def pending_events(self) -> Sequence[Mapping[str, object]]: ...
+
+    @property
+    def proof_index(self) -> Mapping[str, Sequence[int]]: ...
+
+    @property
+    def proof_storage(self) -> object | None: ...
+
+    def add_proof(
+        self, sub_chain_name: str, proof_hash: str,
+        metadata: Mapping[str, object] | None, zk_proof: bytes | None = None,
+        *, allow_replacement: bool = False,
+    ) -> bool: ...
+
+    def get_proofs_by_sub_chain(self, sub_chain_name: str) -> list[dict[str, object]]: ...
 
 
 def has_unanchored_events(sub_chain: ProofChain[ProofBlock], anchored_index: int) -> bool:
@@ -88,7 +128,7 @@ def is_proof_acknowledgement(event: Mapping[str, object]) -> bool:
     }
 
 
-def iter_proof_events(main_chain: object, sub_chain_name: str) -> Iterator[dict[str, object]]:
+def iter_proof_events(main_chain: ProofMainChain, sub_chain_name: str) -> Iterator[dict[str, object]]:
     pending: list[dict[str, object]] | None = getattr(main_chain, "pending_events", None)
     if isinstance(pending, list):
         yield from reversed(pending)
@@ -101,6 +141,8 @@ def iter_proof_events(main_chain: object, sub_chain_name: str) -> Iterator[dict[
             else range(len(chain))
         )
         for index in reversed(indices):
+            if not isinstance(index, int) or not 0 <= index < len(chain):
+                continue
             block = chain[index]
             read_events: Callable[[], list[dict[str, object]]] | None = getattr(block, "to_event_list", None)
             events: list[dict[str, object]] = (
@@ -110,7 +152,7 @@ def iter_proof_events(main_chain: object, sub_chain_name: str) -> Iterator[dict[
                 yield from reversed(events)
 
 
-def find_proof_at_index(main_chain: object, sub_chain_name: str, block_index: int) -> dict[str, object] | None:
+def find_proof_at_index(main_chain: ProofMainChain, sub_chain_name: str, block_index: int) -> dict[str, object] | None:
     for event in iter_proof_events(main_chain, sub_chain_name):
         details = event.get("details")
         metadata = event.get("metadata")
@@ -123,3 +165,12 @@ def find_proof_at_index(main_chain: object, sub_chain_name: str, block_index: in
         ):
             return event
     return None
+
+
+def registration_matches(registration: object, name: str, domain_type: str) -> bool:
+    """Whether stored registration metadata agrees with the connecting sub-chain."""
+    return (
+        isinstance(registration, dict)
+        and registration.get("domain_type", domain_type) == domain_type
+        and registration.get("sub_chain_name", name) == name
+    )

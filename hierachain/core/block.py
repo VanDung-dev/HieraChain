@@ -206,6 +206,47 @@ class Block:
             )
         return block
 
+    @classmethod
+    def from_verified_dict(cls, data: Mapping[str, object]) -> 'Block':
+        """Build a block through ``__init__`` and verify stored merkle/hash.
+
+        Used for persisted blocks: fields are decoded with strict JSON
+        decoders and the Merkle root is recomputed from events (never
+        trusted from storage) before comparing with the stored values.
+        """
+        from hierachain.serialization import (
+            require_json_float,
+            require_json_int,
+            require_json_list,
+            require_json_object,
+            require_optional_json_string,
+        )
+
+        raw_events = require_json_list(data["events"])
+        events = [require_json_object(event) for event in raw_events]
+        block = cls(
+            index=require_json_int(data["index"]),
+            events=events,
+            timestamp=require_json_float(data["timestamp"]),
+            previous_hash=require_json_string(data["previous_hash"]),
+            nonce=require_json_int(data.get("nonce", 0)),
+            creator_id=require_optional_json_string(data.get("creator_id")),
+            signature=require_optional_json_string(data.get("signature")),
+        )
+        stored_merkle = require_optional_json_string(data.get("merkle_root"))
+        if stored_merkle is not None and stored_merkle != block.merkle_root:
+            raise ValueError(
+                f"Block Merkle root MISMATCH! block={block.index} "
+                f"stored={stored_merkle[:16]} computed={block.merkle_root[:16]}"
+            )
+        stored_hash = require_optional_json_string(data.get("hash"))
+        if stored_hash is not None and stored_hash != block.hash:
+            raise ValueError(
+                f"Block hash MISMATCH! block={block.index} "
+                f"stored={stored_hash[:16]} computed={block.hash[:16]}"
+            )
+        return block
+
     def __str__(self) -> str:
         """String representation of the block."""
         return (

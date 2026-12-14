@@ -1,10 +1,27 @@
 from collections.abc import Mapping
 from hashlib import sha256
+from typing import TypedDict
 from uuid import uuid4
 
 from hierachain.serialization import dumps_canonical_json
 
 MAX_EVENT_ID_LENGTH = 255
+
+
+class EventPayload(TypedDict, total=False):
+    """Fixed-shape internal event payload used between core modules."""
+
+    entity_id: str
+    event: str
+    event_type: str
+    timestamp: float
+    event_id: str
+    channel_id: str
+    submitter_org: str
+    submitted_by: str | None
+    sender: str | None
+    signature: str | None
+    details: dict[str, object]
 
 
 class EventStorageError(ValueError):

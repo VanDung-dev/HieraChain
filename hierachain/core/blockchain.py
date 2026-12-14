@@ -19,6 +19,7 @@ from itertools import islice
 from typing import TypedDict, cast
 
 from hierachain.core.block import Block, BlockSnapshot
+from hierachain.core.event_contract import validate_storable_event
 from hierachain.core.event_query import EventPageRow, IndexedEvent, select_event_page
 from hierachain.core.utils import validate_event_structure
 from hierachain.security.identity_loader import NodeIdentity, block_signer, require_block_identity
@@ -203,7 +204,9 @@ class Blockchain:
 
             if not validate_event_structure(event):
                 raise ValueError("Invalid event structure")
-            
+
+            validate_storable_event(event)
+
             event_id: object = event.get("event_id")
             if event_id:
                 if not isinstance(event_id, str):
@@ -214,8 +217,15 @@ class Blockchain:
                 except (TypeError, ValueError):
                     event_bytes = str(sorted(event.items())).encode()
                 event_id = f"evt-{hashlib.sha256(event_bytes).hexdigest()[:16]}"
+            event["event_id"] = event_id
+            if not self._persist_pending_event(event):
+                raise RuntimeError("Pending event could not be made durable")
             self.pending_events.append(event)
             return event_id
+
+    def _persist_pending_event(self, event: dict[str, object]) -> bool:
+        """Hook: subclasses must make pending events durable before ack."""
+        return True
     
     def create_block(self, events: Sequence[Mapping[str, object]] | None = None) -> Block:
         """
