@@ -23,7 +23,7 @@ Phòng thủ được chia thành sáu nhóm phối hợp với nhau:
 
 * Fault tolerance và tính toàn vẹn:
 
-    * Độ bền journal và nạp lại chuỗi thuộc module error-mitigation và hierarchical. Không có `security/resource_guard.py` hay `security/integrity.py`, các đường dẫn này đã bị xóa hoặc chưa từng tồn tại.
+    * Độ bền journal và nạp lại chuỗi thuộc module journal và hierarchical. Không có `security/resource_guard.py` hay `security/integrity.py`, các đường dẫn này đã bị xóa hoặc chưa từng tồn tại.
 
 * Làm sạch input:
 

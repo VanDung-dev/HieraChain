@@ -62,7 +62,6 @@ export DATABASE_URL=sqlite:///local-ledger.db
 export HRC_VALIDATOR_IDENTITY="$PWD/identity.json"
 export HRC_BLOCK_TRUSTED_KEYS_FILE="$PWD/trusted_block_keys.json"
 export HRC_NODE_ID=local-node
-export HRC_P2P_ENABLED=false
 export HRC_AUTH_ENABLED=false
 export HRC_ENABLE_ZK_PROOFS=false
 export HRC_MAINCHAIN_CONSENSUS=proof_of_authority

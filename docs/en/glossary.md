@@ -15,7 +15,7 @@ icon: material/alphabetical
 | HieraChain | Hierarchical blockchain ledger for business use cases. |
 | Node ID | Identifier of a HieraChain node (`NODE_ID`/`HRC_NODE_ID`). |
 | World State | Current data state; `hierachain/state/world_state.py`. |
-| Journal | Transaction log; `hierachain/error_mitigation/journal.py`. |
+| Journal | Transaction log; `hierachain/journal/journal.py`. |
 | Rollback | Transaction rollback owned by `hierachain/hierarchical/transaction_manager.py`; no global state rollback manager is provided. |
 | Recovery | Runtime recovery through journal replay, validation, and deployment procedures. |
 | Ordering | Event ordering; `hierachain/consensus/ordering/*`. |

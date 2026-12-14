@@ -112,5 +112,5 @@ Mỗi đường dẫn journal cục bộ chỉ có một instance/process sở h
 
 ## Liên quan
 
-*   [Hệ thống ghi nhật ký (Journal)](../modules/error-mitigation.md)
+*   [Hệ thống ghi nhật ký (Journal)](../modules/journal.md)
 *   [Cấu trúc Khối (Block)](../modules/core.md)

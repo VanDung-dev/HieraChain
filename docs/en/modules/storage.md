@@ -36,7 +36,7 @@ HieraChain splits storage into layers to balance durability and query speed:
 
     * **SQLite/Postgres** via `SQLBase` + `init_database_schema()` (`chains`, `blocks`, `events`, `proofs`, `chain_state` tables; composite indexes).
     * **Redis**: `RedisLedgerAdapter` in `hierachain/adapters/database/redis_ledger.py` stores signed hierarchy blocks in append-only lists. `HierarchyManager` and Sub-Chain orderers select it with `HRC_STORAGE_BACKEND=redis` after checking persistence. `RedisStorageAdapter` remains available for auxiliary indexing and registry helpers.
-    * **Memory**: `HRC_STORAGE_BACKEND=memory` for tests. There is no built-in File Adapter. Parquet logs publish durable active snapshots of up to 1,024 records; sealed segments remain immutable under `<path>.segments` and read with `read_parquet_log()` (including legacy single-file logs); the event journal uses append-only Arrow IPC (`error_mitigation/journal.py`), not chain storage.
+    * **Memory**: `HRC_STORAGE_BACKEND=memory` for tests. There is no built-in File Adapter. Parquet logs publish durable active snapshots of up to 1,024 records; sealed segments remain immutable under `<path>.segments` and read with `read_parquet_log()` (including legacy single-file logs); the event journal uses append-only Arrow IPC (`journal/journal.py`), not chain storage.
 
 *   :material-cloud-sync:{ .lg .middle } __Off-chain Storage (IPFS)__
 
@@ -97,7 +97,7 @@ Use a persistent volume for `/data`; keep Redis configuration and ledger keys un
 
 Blocks retain ordered events, Merkle roots, hashes, creator IDs and signatures as one immutable JSON list entry. Appends use WATCH/MULTI to reject gaps, conflicting records at the same index and incorrect parent hashes; identical retries succeed. Recovery uses the existing trusted-signature, Merkle and chain-link checks. Ledger queries scan canonical blocks; derived query indexes and automatic retention are not implemented. This format is separate from the auxiliary adapter and does not migrate an existing SQL ledger. CLI chain/event commands still require SQLite/PostgreSQL.
 
-The opt-in regression file `tests/integration/test_redis_ledger.py` uses `HRC_REDIS_LEDGER_TEST_URL` for a disposable instance. Its crash case additionally requires `HRC_REDIS_LEDGER_TEST_CONTAINER=hrc-ledger-test-*`, a fixed published port and a persistent Docker volume; it sends SIGKILL only to that named test container and verifies acknowledged blocks and registry state after restart.
+The opt-in regression file `tests/integration/durability/test_redis_ledger.py` uses `HRC_REDIS_LEDGER_TEST_URL` for a disposable instance. Its crash case additionally requires `HRC_REDIS_LEDGER_TEST_CONTAINER=hrc-ledger-test-*`, a fixed published port and a persistent Docker volume; it sends SIGKILL only to that named test container and verifies acknowledged blocks and registry state after restart.
 
 ### Integrity and idempotency
 

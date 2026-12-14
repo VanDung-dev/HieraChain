@@ -1,25 +1,25 @@
 ---
-title: "Error Mitigation Module"
+title: "Journal Module"
 description: "Ghi nhật ký sự kiện bền vững cho ledger phân cấp."
 icon: material/bug
 ---
 
-# Error Mitigation Module (`hierachain/error_mitigation/*`)
+# Journal Module (`hierachain/journal/*`)
 
 ## 1. Tổng quan
 
-Module `error_mitigation` cung cấp ghi nhật ký sự kiện bền vững. Khôi phục vận hành thuộc về tầng deployment.
+Package `journal` cung cấp ghi nhật ký sự kiện bền vững. Khôi phục vận hành vẫn thuộc về tầng deployment.
 
 ## 2. Nhật ký sự kiện (`journal.py`)
 
 `EventJournal` cung cấp khả năng lưu trữ ghi trước:
 
-1. Ghi bền vững: Ghi tiếp record Arrow có frame và fsync xuống đĩa trước khi block hoàn tất; Parquet cũ vẫn đọc được.
+1. Ghi bền vững: Ghi tiếp record Arrow có frame kèm CRC32 và fsync xuống đĩa trước khi block hoàn tất; frame cũ không có checksum và Parquet cũ vẫn đọc được. Khi khởi động, quá trình sửa chữa cắt tại frame hỏng đầu tiên, và các archive đã xoay vòng mà mọi bản ghi đều đã được xác nhận sẽ bị dọn khi tắt.
 2. Thực thi schema: Đảm bảo mọi bản ghi nhật ký khớp với schema sự kiện bắt buộc.
 3. Khả năng phát lại: Phát lại các sự kiện đã ghi từ đĩa vào hàng đợi sắp xếp khi nút khởi động lại.
 
 ```python
-from hierachain.error_mitigation.journal import EventJournal
+from hierachain.journal.journal import EventJournal
 
 journal = EventJournal(storage_dir="data/journal")
 journal.log_event(event_dict)

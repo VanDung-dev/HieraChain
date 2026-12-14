@@ -44,4 +44,4 @@ Cấp danh tính ký đầy đủ và khóa block tin cậy trước khi tạo c
 
 * [Module phân cấp](./hierarchical.md)
 * [Mạng](./network.md)
-* [Giảm thiểu lỗi](./error-mitigation.md)
+* [Giảm thiểu lỗi](./journal.md)

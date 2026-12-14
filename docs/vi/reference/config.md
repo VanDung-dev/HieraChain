@@ -90,13 +90,9 @@ print(settings.AUTH_ENABLED)
     * `HRC_BF_WINDOW_SECONDS` (mặc định: `300` = 5 phút)
     * TTL khóa của Redis tuân theo `HRC_BF_LOCKOUT_SECONDS`; mỗi yêu cầu kiểm tra khóa đều đọc khóa dùng chung. SQLite và Redis đếm số lần thất bại một cách nguyên tử giữa các worker. Redis dùng thời gian máy chủ và cập nhật Lua nguyên tử cho cửa sổ thất bại và ngưỡng khóa. Bộ đếm lần thử của memory/file vẫn thuộc riêng từng tiến trình.
 
-### Mạng P2P
+### Định danh node
 
-* Định danh node và P2P transport: `HRC_NODE_ID` (mặc định: `default-node`; `NODE_ID` là alias dự phòng), `HRC_P2P_PORT` (mặc định: `5555`; `NODE_PORT` là alias dự phòng), và `HRC_PEERS` (mặc định: danh sách rỗng; danh sách seed node phân tách bằng dấu phẩy; `PEERS` là alias dự phòng). Dùng `peer-id@host:port` khi định danh transport từ xa khác hostname; dạng `host:port` lấy hostname làm peer ID. Tên có tiền tố HRC được ưu tiên.
-* `HRC_P2P_ENABLED` (mặc định: `true` trong môi trường phát triển và kiểm thử). Production mặc định `false` và từ chối `true` vì transport của API chưa xác minh danh tính peer.
-* `HRC_P2P_HOST` (mặc định: `0.0.0.0`)
-
-Luồng khởi động API tạo `NetworkClient` với seed peer và transport key. Xem [Network](../modules/network.md).
+* `HRC_NODE_ID` (mặc định: `default-node`; `NODE_ID` là alias dự phòng). Tên có tiền tố HRC được ưu tiên.
 
 ### CORS
 
@@ -119,7 +115,7 @@ HieraChain không thêm `Strict-Transport-Security`. Hãy cấu hình HSTS tại
 
 ### Monitoring và metrics
 
-* `HRC_METRICS_ENABLED` (mặc định: `false`). Bật `/metrics` để xuất registry Prometheus mặc định. API không đăng ký bộ đếm yêu cầu/độ trễ HTTP hay collector cho ledger.
+* `/metrics` luôn bật ở tầng ứng dụng (yêu cầu quyền admin) và xuất registry Prometheus mặc định cộng các gauge nghiệp vụ ledger.
 * `HRC_TRUSTED_PROXIES` (mặc định: `127.0.0.1`). IP của reverse proxy tin cậy (cho HTTP/2, HTTP/3).
 
 ### Zero-knowledge (ZK)

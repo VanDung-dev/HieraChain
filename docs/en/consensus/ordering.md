@@ -112,5 +112,5 @@ A local journal path has one owning instance/process at a time, enforced by a no
 
 ## Related
 
-*   [Journal System](../modules/error-mitigation.md)
+*   [Journal System](../modules/journal.md)
 *   [Block Structure](../modules/core.md)

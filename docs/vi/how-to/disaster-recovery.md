@@ -29,7 +29,7 @@ Ordering Service của mọi Sub-Chain đã đăng ký ở trạng thái `ACTIVE
 503 khi còn service đang recovery hoặc ở trạng thái maintenance.
 
 ```python
-from hierachain.error_mitigation.journal import EventJournal
+from hierachain.journal.journal import EventJournal
 
 journal = EventJournal(storage_dir="data/journal")
 journal.log_event(event_dict)
@@ -54,10 +54,10 @@ Deployment phải cung cấp và xác minh:
 - thay thế node và mở rộng hạ tầng.
 
 Các thao tác này cố ý không được expose thành các class tự động trong
-`hierachain.error_mitigation`.
+`hierachain.journal`.
 
 ## Tài liệu liên quan
 
 - [Xử lý lỗi và phục hồi](../workflows/error-recovery.md)
-- [Module Error Mitigation](../modules/error-mitigation.md)
+- [Module Error Mitigation](../modules/journal.md)
 - [Nạp lại trạng thái chuỗi](../workflows/chain-rehydration.md)

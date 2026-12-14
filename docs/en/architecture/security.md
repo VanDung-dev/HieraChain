@@ -23,7 +23,7 @@ The defense is organized into six coordinated areas:
 
 * Fault tolerance and integrity:
 
-    * Journal durability and chain rehydration are covered by the error-mitigation and hierarchical modules. There is no `security/resource_guard.py` or `security/integrity.py`; those paths were removed or never existed.
+    * Journal durability and chain rehydration are covered by the journal and hierarchical modules. There is no `security/resource_guard.py` or `security/integrity.py`; those paths were removed or never existed.
 
 * Input sanitization:
 

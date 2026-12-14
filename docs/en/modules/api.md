@@ -49,7 +49,6 @@ The default limit is 100 requests per minute, configured with `HRC_RATE_LIMIT_RP
 These endpoints interact directly with ledger state:
 
 * `GET /api/ledger/health` checks node health.
-* `GET /api/ledger/network/ping/{target_id}` sends a direct ping to a target peer.
 * `GET /api/ledger/chains` lists Main Chains and Sub-Chains.
 * `POST /api/ledger/chains/{chain_name}/create` provisions a new sub-chain and requires an authenticated user with `chains:manage`.
 * `GET /api/ledger/chains/{chain_name}/stats` retrieves block, event, and proof counts.
@@ -101,7 +100,7 @@ When authentication is enabled, send the `X-API-Key` header in the WebSocket han
 ## Observability
 
 * `X-Request-ID` adds a UUID to each request for log tracing.
-* With `HRC_METRICS_ENABLED=true`, `/metrics` exposes the default `prometheus_client` registry. Default process/runtime collectors depend on the platform. The API does not register HTTP success/failure counters, latency histograms or ledger throughput collectors; add those through application instrumentation.
+* `/metrics` is always registered and requires the `admin` permission. It exposes the default `prometheus_client` registry plus ledger business gauges (ordering active/pending/block counts, journal bytes and poisoned state per chain, disk free bytes, WebSocket connections, auth-failure and rate-rejection totals), updated at scrape time. Without `prometheus-client` the endpoint serves the same series as plain-text exposition.
 
 ## Quick usage guide (curl)
 

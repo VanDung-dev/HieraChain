@@ -88,7 +88,7 @@ Tài liệu này ánh xạ các khái niệm trong tài liệu kỹ thuật tớ
 
 | Khái niệm | Đường dẫn File | Vai trò |
 |-----------|----------------|---------|
-| Error Mitigation | `hierachain/error_mitigation/` | Ghi nhật ký bền vững (EventJournal). |
+| Error Mitigation | `hierachain/journal/` | Ghi nhật ký bền vững (EventJournal). |
 | Domains | `hierachain/domains/` | Logic nghiệp vụ theo miền (chains, events, utils). |
 | JSON chuẩn hóa | `hierachain/serialization.py` | Kiểu giá trị JSON, kiểm tra số hữu hạn và biểu diễn byte ổn định để tính digest. |
 | Versioning | `hierachain/config/version.py` | Quản lý phiên bản và semantic versioning. |

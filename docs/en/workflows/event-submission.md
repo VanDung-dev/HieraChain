@@ -8,7 +8,7 @@ icon: material/tray-arrow-down
 
 ## Overview
 
-The Ledger API validates each event request, verifies a supplied `sender`/`signature` pair over the canonical payload, and derives `submitted_by` from the authenticated API key. In production, unsigned event submissions are rejected. The Sub-Chain then sends the event to `OrderingService`, which journals and queues it before returning `event_id`. New Sub-Chain and channel submissions also broadcast the event over WebSocket. A retry that reuses an existing event ID does not broadcast another notification. The ID confirms acceptance for ordering; block commitment happens later. A background processor certifies and batches events. The orderer builds each block, assigns its index and previous hash, runs the configured consensus finalizer, signs the header, and persists the block before placing it in the commit queue. The Sub-Chain consumer applies that block unchanged to the local chain and WorldState. By default, Sub-Chain batches 50 events and waits 1.0 second before creating a block. Configure Main-Chain consensus separately with `HRC_MAINCHAIN_CONSENSUS`.
+The Ledger API validates each event request, verifies a supplied `sender`/`signature` pair over the canonical payload, and derives `submitted_by` from the authenticated API key. In production, unsigned event submissions are rejected. The Sub-Chain then sends the event to `OrderingService`, which journals and queues it before returning `event_id`. New Sub-Chain and channel submissions also broadcast the event over WebSocket. A retry that reuses an existing event ID does not broadcast another notification. The ID confirms acceptance for ordering; block commitment happens later. A background processor certifies and batches events. The orderer builds each block, assigns its index and previous hash, runs the configured consensus finalizer, signs the header, and persists the block before placing it in the commit queue. The Sub-Chain consumer applies that block unchanged to the local chain and then projects it through the committed-block hook (WorldState for every sub-chain, plus domain entity projection for domain chains); admission alone never mutates either projection. By default, Sub-Chain batches 50 events and waits 1.0 second before creating a block. Configure Main-Chain consensus separately with `HRC_MAINCHAIN_CONSENSUS`.
 
 See [Consensus Mechanisms](./consensus_mechanisms.md) for PoA finalization and legacy block verification.
 
@@ -58,7 +58,7 @@ sequenceDiagram
         SC->>OS: get_next_block()
         OS-->>SC: Block
         SC->>SC: Validate and add unchanged block
-        SC->>SC: WorldState.apply_block(block)
+        SC->>SC: _apply_committed_block(block)
         SC->>SC: auto_submit_proof_if_needed()
 
         Note over SC: → Triggers Proof Anchoring
@@ -75,7 +75,7 @@ sequenceDiagram
 | 4. Batch | `BlockBuilder.add_event()` adds certified events to a batch; size, timeout, or an explicit flush returns the batch data |
 | 5. Build | `OrderingBlockManager.create_block_async()` builds a `Block` |
 | 6. Finalize and persist | `commit_block()` assigns index/link/creator, calls the consensus finalizer, signs the header and saves the block before queueing it |
-| 7. Apply | The consumer validates and adds the unchanged block, then updates WorldState; it does not persist the block again |
+| 7. Apply | The consumer validates and adds the unchanged block, then updates projections via the committed-block hook (WorldState, plus domain projection); it does not persist the block again |
 | 8. Proof trigger | `auto_submit_proof_if_needed()` may submit a proof to the Main Chain when its configured threshold is met |
 
 ## Event structure

@@ -17,7 +17,7 @@ Ghi chú: Khi một thuật ngữ xuất hiện lần đầu trong mỗi trang, 
 | HieraChain | Sổ cái blockchain phân cấp cho nghiệp vụ doanh nghiệp. |
 | Node ID | Node ID | Định danh của node HieraChain (`NODE_ID`/`HRC_NODE_ID`). |
 | World State | World State | Trạng thái hiện tại của dữ liệu; `hierachain/state/world_state.py`. |
-| Journal | Nhật ký | Ghi log giao dịch; `hierachain/error_mitigation/journal.py`. |
+| Journal | Nhật ký | Ghi log giao dịch; `hierachain/journal/journal.py`. |
 | Rollback | Hoàn tác | Hoàn tác transaction do `hierachain/hierarchical/transaction_manager.py` sở hữu; không có manager rollback trạng thái toàn cục. |
 | Recovery | Phục hồi | Phục hồi runtime qua replay journal, validation và quy trình deployment. |
 | Ordering | Sắp xếp | Xếp thứ tự Event; `hierachain/consensus/ordering/*`. |

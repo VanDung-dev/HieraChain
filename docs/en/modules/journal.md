@@ -1,25 +1,25 @@
 ---
-title: "Error Mitigation Module"
+title: "Journal Module"
 description: "Durable event journaling for the hierarchical ledger."
 icon: material/bug
 ---
 
-# Error Mitigation Module (`hierachain/error_mitigation/*`)
+# Journal Module (`hierachain/journal/*`)
 
 ## 1. Overview
 
-The `error_mitigation` module provides durable event journaling. Operational restoration remains owned by the deployment layer.
+The `journal` package provides durable event journaling. Operational restoration remains owned by the deployment layer.
 
 ## 2. Event journaling (`journal.py`)
 
 `EventJournal` provides write-ahead persistence:
 
-1. Durable writes: Appends framed Arrow records and fsyncs them on disk before blocks finalize; legacy Parquet remains readable.
+1. Durable writes: Appends CRC32-checksummed framed Arrow records and fsyncs them on disk before blocks finalize; legacy unchecksummed frames and Parquet remain readable. Startup repair truncates at the first corrupt frame, and rotated archives whose records are all confirmed are compacted away on shutdown.
 2. Schema enforcement: Guarantees every journal record matches the required event schema.
 3. Replay ability: Replays logged events from disk into the ordering pipeline during node restart.
 
 ```python
-from hierachain.error_mitigation.journal import EventJournal
+from hierachain.journal.journal import EventJournal
 
 journal = EventJournal(storage_dir="data/journal")
 journal.log_event(event_dict)

@@ -44,4 +44,4 @@ Provision a complete signing identity and trusted block keys before creating cha
 
 * [Hierarchical module](./hierarchical.md)
 * [Network](./network.md)
-* [Error mitigation](./error-mitigation.md)
+* [Error mitigation](./journal.md)

@@ -57,6 +57,6 @@ Coordinator retry quyết định bền vững khi khởi động lại và khi 
 hierarchy_manager.transaction_manager.retry_pending()
 ```
 
-Các chain đã lưu có tên trong bản ghi 2PC chưa hoàn tất được khôi phục thành participant `DomainChain`. Các chain đã lưu khác vẫn là `SubChain` chung. Để nâng cấp một chain chung có ordering storage bền vững, gọi `create_sub_chain()` với tên và domain type hiện có. Writer tạm dừng trong lúc bản thay thế nhận khóa journal và phục hồi lịch sử. Loại chain đã lưu chuyển thành `domain` sau khi nâng cấp thành công.
+Các chain đã lưu có tên trong bản ghi 2PC chưa hoàn tất được khôi phục thành participant `DomainChain`. Các chain đã lưu khác vẫn là `SubChain` chung. Đăng ký chỉ thực hiện một lần: gọi `create_sub_chain()` cho một chain chung đã tồn tại sẽ trả về `False` thay vì nâng cấp nó, vì vậy participant domain phải được tạo với đúng tên và loại ngay từ đầu.
 
 Sau COMMIT bền vững, bản ghi `prepared` của coordinator xác nhận cả hai participant đã xác thực payload trước quyết định. Quá trình phục hồi khôi phục dữ liệu participant từ payload và bỏ qua operation event đã có marker trong ordering journal, nên không phụ thuộc vào entity registry chỉ lưu trong bộ nhớ.

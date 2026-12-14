@@ -12,7 +12,7 @@ The coordinator prepares both `DomainChain` participants, then fsyncs and reads 
 
 Before COMMIT is durable, the coordinator asks both participants to abort. It reports `ROLLED_BACK` after both acknowledge and it reads back the terminal rollback record. If either acknowledgement or the journal write cannot be confirmed, the transaction remains `IN_DOUBT` and the coordinator retries the rollback.
 
-On startup, unresolved coordinator records identify which persisted chains need `DomainChain` participants. Other persisted chains remain generic `SubChain` instances. Calling `create_sub_chain()` with the same name and domain type promotes a generic chain with durable ordering storage. The old writer releases its journal lease before the replacement opens it. The replacement restores signed history and pending events, then persists the `domain` chain type. If promotion fails, the generic writer is restarted.
+On startup, unresolved coordinator records identify which persisted chains need `DomainChain` participants. Other persisted chains remain generic `SubChain` instances with their signed history and pending events intact. Registration is single-shot: `register_chain(name, kind, ...)` and `create_sub_chain()` reject an already-registered name instead of replacing the existing chain, and a restored generic chain stays generic until it is recreated as a domain chain under a new name.
 
 ## Successful flow
 
@@ -93,4 +93,4 @@ flowchart TD
 ## Related
 
 - [Event Submission](./event-submission.md): operation events enter each chain's ordering journal before asynchronous block finalization.
-- [Error Mitigation](./error-recovery.md): system-level error handling and journal recovery.
+- [Journal](./error-recovery.md): system-level error handling and journal recovery.

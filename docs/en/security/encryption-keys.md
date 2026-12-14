@@ -47,4 +47,3 @@ Operators manage backups through external tooling. The available key-file mechan
 ## Related
 
 *   [Authorization & Access Control](./authorization-access-control.md)
-*   [Network Security](../modules/network.md)

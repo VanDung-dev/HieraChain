@@ -32,7 +32,7 @@ A failed check returns `False`. Callers must use that result; calling this helpe
 
 ## Shared ZK helper
 
-The module-level `_verify_block_zk_proof()` is called by PoA and legacy PoF block validation. `HRC_ENABLE_ZK_PROOFS` enables it, while missing-proof handling depends on `HRC_ZK_REQUIRED_MAINCHAIN`. Development mocks check a public-input commitment; production proving/verifying is unimplemented. Hash and signature checks belong to the concrete protocols and block verifier.
+The module-level `_verify_block_zk_proof()` is called by PoA and legacy PoF block validation to check proofs attached to consensus events when `HRC_ENABLE_ZK_PROOFS` is enabled. `HRC_ZK_REQUIRED_MAINCHAIN` applies to proof submissions on the MainChain. Business events and ordinary SubChain blocks can proceed without a ZK proof. Development mocks check a commitment to the public inputs. Production proving and verification are unimplemented. The consensus protocols and block verifier check hashes and signatures.
 
 ## Related
 

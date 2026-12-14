@@ -44,7 +44,7 @@ khi được đóng và mở lại thành instance mới; bước khởi động
 chưa hoàn chỉnh của file đang hoạt động.
 
 ```python
-from hierachain.error_mitigation.journal import EventJournal
+from hierachain.journal.journal import EventJournal
 
 journal = EventJournal(storage_dir="data/journal")
 journal.log_event(event_dict)
@@ -55,9 +55,9 @@ journal.log_event(event_dict)
 Backup database, snapshot filesystem, khôi phục khóa và mở rộng hạ tầng phải do
 môi trường deployment cung cấp. Repository không tuyên bố có rollback tự động,
 khôi phục backup, transport mạng dự phòng hoặc autoscaling node thông qua các
-class trong `error_mitigation`.
+class trong `journal`.
 
 ## Tài liệu liên quan
 
 - [Nạp lại trạng thái chuỗi](./chain-rehydration.md): Tải lại toàn bộ chuỗi từ DB
-- [Module Error Mitigation](../modules/error-mitigation.md): Ghi nhật ký bền vững
+- [Module Error Mitigation](../modules/journal.md): Ghi nhật ký bền vững

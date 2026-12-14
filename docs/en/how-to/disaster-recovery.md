@@ -29,7 +29,7 @@ registered Sub-Chain's Ordering Service is `ACTIVE`, and HTTP 503 while any
 service is recovering or in maintenance.
 
 ```python
-from hierachain.error_mitigation.journal import EventJournal
+from hierachain.journal.journal import EventJournal
 
 journal = EventJournal(storage_dir="data/journal")
 journal.log_event(event_dict)
@@ -54,10 +54,10 @@ The application deployment must provide and verify:
 - node replacement and infrastructure scaling.
 
 These operations are intentionally not exposed as automatic classes in
-`hierachain.error_mitigation`.
+`hierachain.journal`.
 
 ## Related
 
 - [Error Handling and Recovery](../workflows/error-recovery.md)
-- [Error Mitigation Module](../modules/error-mitigation.md)
+- [Journal Module](../modules/journal.md)
 - [Chain Rehydration](../workflows/chain-rehydration.md)

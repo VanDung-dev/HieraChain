@@ -36,7 +36,7 @@ HieraChain chia storage thành các lớp để cân bằng giữa độ bền v
 
     * **SQLite/Postgres** qua `SQLBase` + `init_database_schema()` (các bảng `chains`, `blocks`, `events`, `proofs`, `chain_state`; index composite).
     * **Redis**: `RedisLedgerAdapter` trong `hierachain/adapters/database/redis_ledger.py` lưu block hierarchy đã ký trong list append-only. `HierarchyManager` và orderer Sub-Chain chọn adapter này với `HRC_STORAGE_BACKEND=redis` sau khi kiểm tra persistence. `RedisStorageAdapter` vẫn phục vụ indexing phụ trợ và các helper registry.
-    * **Memory**: `HRC_STORAGE_BACKEND=memory` cho test. Không có File Adapter tích hợp sẵn. Log Parquet công bố snapshot active bền dữ liệu tối đa 1.024 bản ghi; segment đã đóng giữ bất biến trong `<path>.segments` và đọc bằng `read_parquet_log()` (bao gồm log legacy chỉ có một tệp); event journal dùng Arrow IPC append-only (`error_mitigation/journal.py`), không dùng để lưu chain.
+    * **Memory**: `HRC_STORAGE_BACKEND=memory` cho test. Không có File Adapter tích hợp sẵn. Log Parquet công bố snapshot active bền dữ liệu tối đa 1.024 bản ghi; segment đã đóng giữ bất biến trong `<path>.segments` và đọc bằng `read_parquet_log()` (bao gồm log legacy chỉ có một tệp); event journal dùng Arrow IPC append-only (`journal/journal.py`), không dùng để lưu chain.
 
 *   :material-cloud-sync:{ .lg .middle } __Off-chain Storage (IPFS)__
 
@@ -97,7 +97,7 @@ Dùng volume bền vững cho `/data`; cấu hình Redis và key ledger phải d
 
 Block giữ nguyên thứ tự event, Merkle root, hash, creator ID và chữ ký trong một phần tử JSON bất biến của list. Append dùng WATCH/MULTI để từ chối khoảng trống, bản ghi xung đột tại cùng index và parent hash sai; retry bản ghi giống hệt được chấp nhận. Recovery dùng lại kiểm tra chữ ký từ khóa tin cậy, Merkle và liên kết chain. Truy vấn ledger quét block chuẩn; chưa có index truy vấn suy ra hay retention tự động. Định dạng này tách biệt với adapter phụ trợ và không di chuyển ledger SQL hiện có. Lệnh CLI chain/event vẫn yêu cầu SQLite/PostgreSQL.
 
-File hồi quy opt-in `tests/integration/test_redis_ledger.py` dùng `HRC_REDIS_LEDGER_TEST_URL` trỏ tới instance tạm riêng. Case crash còn yêu cầu `HRC_REDIS_LEDGER_TEST_CONTAINER=hrc-ledger-test-*`, port được publish cố định và Docker volume bền vững; nó chỉ gửi SIGKILL tới container test có tên đó rồi xác minh block đã ACK và registry sau khởi động lại.
+File hồi quy opt-in `tests/integration/durability/test_redis_ledger.py` dùng `HRC_REDIS_LEDGER_TEST_URL` trỏ tới instance tạm riêng. Case crash còn yêu cầu `HRC_REDIS_LEDGER_TEST_CONTAINER=hrc-ledger-test-*`, port được publish cố định và Docker volume bền vững; nó chỉ gửi SIGKILL tới container test có tên đó rồi xác minh block đã ACK và registry sau khởi động lại.
 
 ### Tính toàn vẹn và idempotency
 

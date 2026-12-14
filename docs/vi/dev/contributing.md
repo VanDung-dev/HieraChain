@@ -78,7 +78,7 @@ HieraChain duy trì tiêu chuẩn cao về chất lượng mã. Mọi đóng gó
 Chạy lần lượt các file test liên quan bằng môi trường của repository:
 
 ```bash
-.venv/bin/python -m pytest tests/unit/test_reported_issue_regressions.py -v
+.venv/bin/python -m pytest tests/unit/regression/test_reported_issue_regressions.py -v
 ```
 
 Chọn file kiểm tra phần bạn thay đổi. Tránh chạy toàn bộ suite cùng lúc vì các test có thể tranh chấp tài nguyên dùng chung.

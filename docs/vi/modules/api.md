@@ -49,7 +49,6 @@ Mặc định là 100 request mỗi phút, được cấu hình qua `HRC_RATE_LI
 Các endpoint này tương tác trực tiếp với trạng thái sổ cái:
 
 * `GET /api/ledger/health` kiểm tra sức khỏe node.
-* `GET /api/ledger/network/ping/{target_id}` gửi ping trực tiếp đến nút mạng mục tiêu.
 * `GET /api/ledger/chains` liệt kê Main Chain và Sub-Chain.
 * `POST /api/ledger/chains/{chain_name}/create` khởi tạo một sub-chain mới và yêu cầu user đã xác thực có quyền `chains:manage`.
 * `GET /api/ledger/chains/{chain_name}/stats` lấy số lượng block, event và proof.
@@ -101,7 +100,7 @@ Khi bật xác thực, gửi header `X-API-Key` trong WebSocket handshake. Kết
 ## Quan sát (observability)
 
 * `X-Request-ID` gắn UUID cho mỗi request để truy vết log.
-* Khi `HRC_METRICS_ENABLED=true`, `/metrics` xuất registry mặc định của `prometheus_client`. Các collector process/runtime mặc định phụ thuộc nền tảng. API không đăng ký bộ đếm request thành công/thất bại, histogram latency hay collector throughput ledger; ứng dụng phải bổ sung instrumentation.
+* `/metrics` luôn được đăng ký và yêu cầu quyền `admin`. Endpoint xuất registry mặc định của `prometheus_client` cộng các gauge nghiệp vụ ledger (ordering active/pending/block count, dung lượng journal và trạng thái poisoned theo chain, đĩa trống, kết nối WebSocket, tổng lỗi xác thực và từ chối rate-limit), cập nhật tại thời điểm scrape. Thiếu `prometheus-client` thì endpoint trả cùng chuỗi series dưới dạng exposition text thuần.
 
 ## Hướng dẫn nhanh (curl)
 

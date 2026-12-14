@@ -20,7 +20,7 @@ python -m pytest tests/unit/core/test_block.py -v
 ### Running Integration Tests
 
 ```bash
-python -m pytest tests/integration/test_data_flow.py -v
+python -m pytest tests/integration/durability/test_data_flow.py -v
 ```
 
 ### Running Scenario Tests
@@ -270,8 +270,8 @@ The Bandit CI job also stores a full JSON report, including medium- and low-seve
 ## Running by Marker Example
 
 ```bash
-python -m pytest tests/integration/test_data_flow.py -v -m critical
-python -m pytest tests/integration/test_data_flow.py -v -m integration
+python -m pytest tests/integration/durability/test_data_flow.py -v -m critical
+python -m pytest tests/integration/durability/test_data_flow.py -v -m integration
 ```
 
 ## Testing Principles

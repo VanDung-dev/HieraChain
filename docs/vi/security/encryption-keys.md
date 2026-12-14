@@ -47,4 +47,3 @@ Operator quản lý sao lưu bằng công cụ bên ngoài. Các cơ chế file 
 ## Liên quan
 
 *   [Authorization & Access Control](./authorization-access-control.md)
-*   [Network Security](../modules/network.md)

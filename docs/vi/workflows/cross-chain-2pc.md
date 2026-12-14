@@ -12,7 +12,7 @@ Coordinator chuẩn bị cả hai participant `DomainChain`, sau đó fsync và 
 
 Trước khi COMMIT bền vững, coordinator yêu cầu cả hai participant abort. Coordinator chỉ báo `ROLLED_BACK` sau khi cả hai xác nhận và bản ghi rollback cuối cùng đã được đọc lại từ journal. Nếu thiếu xác nhận của một bên hoặc chưa xác nhận được lần ghi journal, giao dịch giữ `IN_DOUBT` và coordinator thử lại rollback.
 
-Khi khởi động, các bản ghi coordinator chưa hoàn tất xác định những chain đã lưu cần participant `DomainChain`. Các chain đã lưu khác vẫn là `SubChain` chung. Gọi `create_sub_chain()` với cùng tên và domain type để nâng cấp một chain chung có ordering storage bền vững. Writer cũ nhả khóa journal trước khi bản thay thế mở journal. Bản thay thế khôi phục lịch sử có chữ ký và event đang chờ, rồi lưu loại chain `domain`. Nếu nâng cấp thất bại, writer của chain chung được khởi động lại.
+Khi khởi động, các bản ghi coordinator chưa hoàn tất xác định những chain đã lưu cần participant `DomainChain`. Các chain đã lưu khác vẫn là `SubChain` chung với lịch sử đã ký và event đang chờ nguyên vẹn. Đăng ký chỉ thực hiện một lần: `register_chain(name, kind, ...)` và `create_sub_chain()` từ chối tên đã đăng ký thay vì thay thế chain hiện có, và chain chung đã khôi phục vẫn giữ nguyên loại chung cho đến khi được tạo lại thành chain domain dưới một tên mới.
 
 ## Luồng thành công
 

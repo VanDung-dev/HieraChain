@@ -33,5 +33,5 @@ graph LR
 
 ## Liên quan
 
-*   [Xử lý lỗi](../modules/error-mitigation.md)
+*   [Xử lý lỗi](../modules/journal.md)
 *   [Ghi nhật ký an toàn](./lockdown-logging.md)

@@ -44,7 +44,7 @@ journal is closed and reopened as a new instance, which repairs an incomplete
 active tail during startup.
 
 ```python
-from hierachain.error_mitigation.journal import EventJournal
+from hierachain.journal.journal import EventJournal
 
 journal = EventJournal(storage_dir="data/journal")
 journal.log_event(event_dict)
@@ -55,9 +55,9 @@ journal.log_event(event_dict)
 Database backups, filesystem snapshots, key recovery, and infrastructure
 scaling must be provided by the deployment environment. The repository does not
 claim automatic rollback, backup restoration, redundant network transport, or
-node autoscaling through `error_mitigation` classes.
+node autoscaling through `journal` classes.
 
 ## Related
 
 - [Chain Rehydration](./chain-rehydration.md): full chain reload from DB
-- [Error Mitigation Module](../modules/error-mitigation.md): durable journaling
+- [Journal Module](../modules/journal.md): durable journaling

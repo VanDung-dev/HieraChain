@@ -90,13 +90,9 @@ print(settings.AUTH_ENABLED)
     * `HRC_BF_WINDOW_SECONDS` (default: `300` = 5 minutes)
     * Redis lockout TTL follows `HRC_BF_LOCKOUT_SECONDS`; lockout checks read the shared key on each request. SQLite and Redis count failures atomically across workers. Redis uses its server time and an atomic Lua update for the failure window and lockout threshold. Memory/file attempt counts remain local to one process.
 
-### P2P network
+### Node identity
 
-* Node identity and P2P transport: `HRC_NODE_ID` (default: `default-node`; `NODE_ID` is a fallback alias), `HRC_P2P_PORT` (default: `5555`; `NODE_PORT` is a fallback alias), and `HRC_PEERS` (default: empty list; comma-separated seed nodes; `PEERS` is a fallback alias). Use `peer-id@host:port` when the remote transport identity differs from its hostname; plain `host:port` treats the hostname as the peer ID. HRC-prefixed names take precedence.
-* `HRC_P2P_ENABLED` (default: `true` in development and testing). Production defaults to `false` and rejects `true` because the API transport does not verify peer identities.
-* `HRC_P2P_HOST` (default: `0.0.0.0`)
-
-The API startup path constructs `NetworkClient` with seed peers and transport keys. See [Network](../modules/network.md).
+* `HRC_NODE_ID` (default: `default-node`; `NODE_ID` is a fallback alias). HRC-prefixed names take precedence.
 
 ### CORS
 
@@ -119,7 +115,7 @@ HieraChain does not add `Strict-Transport-Security`. Configure HSTS at the HTTPS
 
 ### Monitoring and metrics
 
-* `HRC_METRICS_ENABLED` (default: `false`). Enables `/metrics` to export the default Prometheus registry. No HTTP latency/request counters or ledger collectors are registered by the API.
+* `/metrics` is always enabled at the application level (admin permission required) and exports the default Prometheus registry plus ledger business gauges.
 * `HRC_TRUSTED_PROXIES` (default: `127.0.0.1`). Trusted reverse proxy IPs (for HTTP/2, HTTP/3).
 
 ### Zero-knowledge (ZK)

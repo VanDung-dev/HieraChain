@@ -32,7 +32,7 @@ Kiểm tra thất bại trả về `False`. Bên gọi phải sử dụng kết 
 
 ## Helper ZK dùng chung
 
-Hàm cấp module `_verify_block_zk_proof()` được PoA và PoF cũ gọi khi xác thực khối. `HRC_ENABLE_ZK_PROOFS` bật kiểm tra; xử lý bằng chứng thiếu phụ thuộc vào `HRC_ZK_REQUIRED_MAINCHAIN`. Mock phát triển kiểm tra commitment của public input; tạo/xác minh production chưa được triển khai. Kiểm tra hash và chữ ký thuộc các giao thức cụ thể và bộ xác minh khối.
+PoA và PoF cũ gọi hàm `_verify_block_zk_proof()` khi xác thực block để kiểm tra proof gắn với event đồng thuận nếu `HRC_ENABLE_ZK_PROOFS` được bật. `HRC_ZK_REQUIRED_MAINCHAIN` áp dụng cho các lượt gửi proof lên MainChain. Event nghiệp vụ và block SubChain thông thường có thể được xử lý khi thiếu proof ZK. Mock phát triển kiểm tra commitment của public input. Chức năng tạo và xác minh proof production chưa được triển khai. Các giao thức đồng thuận và bộ xác minh block chịu trách nhiệm kiểm tra hash và chữ ký.
 
 ## Liên quan
 

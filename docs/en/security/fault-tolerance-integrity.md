@@ -33,5 +33,5 @@ graph LR
 
 ## Related
 
-*   [Error Mitigation](../modules/error-mitigation.md)
+*   [Journal](../modules/journal.md)
 *   [Secure Logging](./lockdown-logging.md)

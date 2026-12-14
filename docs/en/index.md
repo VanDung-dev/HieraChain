@@ -61,8 +61,8 @@ HieraChain uses Ed25519-signed blocks and durable SQLite, PostgreSQL, or Redis w
     ---
 
     * [Core](modules/core.md) · [Hierarchical](modules/hierarchical.md) · [Consensus](modules/consensus.md) · [Security](modules/security.md)
-    * [Storage](modules/storage.md) · [Error Mitigation](modules/error-mitigation.md)
-    * [Adapters](modules/adapters.md) · [Network](modules/network.md) · [API](modules/api.md)
+    * [Storage](modules/storage.md) · [Journal](modules/journal.md)
+    * [Adapters](modules/adapters.md) · [API](modules/api.md)
     * [Config](modules/config.md) · [CLI](modules/cli.md) · [SDK](modules/sdk.md)
     * [Cluster](modules/cluster.md) · [Domains](modules/domains.md)
     * [Units](modules/units.md)

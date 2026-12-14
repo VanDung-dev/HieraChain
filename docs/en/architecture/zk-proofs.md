@@ -30,7 +30,7 @@ Zero-Knowledge Proofs in HieraChain support two running modes depending on the a
 
 #### a. Mock Mode (Default)
 
-Mock mode is rejected when `HRC_ENV=production`: constructing `ZKProver` with `mode="mock"` raises `ZKProvingError`.
+Mock proving and verification are available in development and test environments, including application processes outside pytest. In production, constructing `ZKProver` with `mode="mock"` raises `ZKProvingError` and `ZKVerifier` rejects mock proofs.
 
 * This is the Development (Dev) or Testing environment mode.
 * Mock mode uses the `mock_zkp_v2\x00` format with a SHA-256 commitment to public inputs; it does not execute a SNARK circuit.
@@ -52,5 +52,7 @@ As defined by `ZKPublicInputs`, the input arguments (synchronized between Prover
 * **`sub_chain_name` (str)**: Full identifier or name of the Sub-chain pushing the Proof.
 
 These parameters are serialized as standardized JSON bytes (using `sort_keys=True`) before being hashed for Proof generation.
+
+For proofs attached to a PoA `consensus_finalization` event, PoA verifies against the previous block's Merkle root and recomputes the current root from events excluding `consensus_finalization`. If the event declares either root, it must match the corresponding block-derived value.
 
 `WorldState.get_state_root()` hashes the entity query projection and is a separate diagnostic root. It is not supplied by the current cross-level proof path. The production hooks remain unimplemented; the public methods report this through the results and exceptions described above. This root clarification does not implement a production ZK circuit.

@@ -78,7 +78,7 @@ HieraChain maintains high standards for code quality. All contributions must pas
 Run relevant test files sequentially using the repository environment:
 
 ```bash
-.venv/bin/python -m pytest tests/unit/test_reported_issue_regressions.py -v
+.venv/bin/python -m pytest tests/unit/regression/test_reported_issue_regressions.py -v
 ```
 
 Choose the file covering your change. Avoid running the entire suite at once because tests can contend for shared resources.

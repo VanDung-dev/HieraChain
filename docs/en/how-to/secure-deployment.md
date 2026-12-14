@@ -134,7 +134,6 @@ Below is a quick checklist for deploying HieraChain in production:
 # Set production environment
 export HRC_ENV=production
 export HRC_MAINCHAIN_CONSENSUS=proof_of_authority
-export HRC_P2P_ENABLED=false
 export HRC_ENABLE_ZK_PROOFS=false
 export HRC_ZK_REQUIRED_MAINCHAIN=false
 

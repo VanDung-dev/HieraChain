@@ -88,7 +88,7 @@ This document maps concepts in technical documentation to specific source code f
 
 | Concept | File Path | Role |
 |---------|-----------|------|
-| Error Mitigation | `hierachain/error_mitigation/` | Durable journaling (EventJournal). |
+| Error Mitigation | `hierachain/journal/` | Durable journaling (EventJournal). |
 | Domains | `hierachain/domains/` | Domain-specific business logic (chains, events, utils). |
 | Canonical JSON | `hierachain/serialization.py` | JSON value types, finite-number validation, and deterministic digest bytes. |
 | Versioning | `hierachain/config/version.py` | Version management and semantic versioning. |

@@ -17,13 +17,10 @@ For one production ledger, `docker/docker-compose.single-writer.yml` runs one AP
 | Setting | Runtime default | Purpose |
 |---------|-----------------|---------|
 | `HRC_API_PORT` | `2661` | REST and WebSocket API |
-| `HRC_P2P_PORT` | `5555` | ZeroMQ transport; container manifests override it |
-| `HRC_PEERS` | Empty | Comma-separated seed peers; `peer-id@host:port` identifies a peer |
-| `HRC_P2P_ENABLED` | `true` in dev/test, `false` in production | Starts the development API's network layer |
 
 Use `python -m hierachain` or `hrc node start`. Provision distinct identities, trusted block keys, production API keys and SQL credentials before startup. A health response is liveness; readiness uses `/api/ledger/ready`. Keep the database and each node's `data/` journals persistent. Shared SQL registry storage does not remove the ordering journal's writer ownership requirements.
 
-Terminate HTTPS and configure public access limits at the gateway. Keep the development P2P listener on a trusted network and set `HRC_P2P_ENABLED=false` for production. Optional IPFS requires its daemon and a 32-byte encryption key. See [Secure deployment](../how-to/secure-deployment.md) and [Configuration](../reference/config.md).
+Terminate HTTPS and configure public access limits at the gateway. Optional IPFS requires its daemon and a 32-byte encryption key. See [Secure deployment](../how-to/secure-deployment.md) and [Configuration](../reference/config.md).
 
 ## Kubernetes assets
 

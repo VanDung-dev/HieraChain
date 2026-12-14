@@ -30,7 +30,7 @@ Zero-Knowledge Proofs trong HieraChain hỗ trợ hai mode chạy tùy theo môi
 
 #### a. Mock Mode (Mặc định)
 
-Mock mode bị từ chối khi `HRC_ENV=production`: khởi tạo `ZKProver` với `mode="mock"` gây `ZKProvingError`.
+Có thể tạo và xác minh proof mock trong môi trường phát triển và kiểm thử, kể cả khi chạy ứng dụng ngoài pytest. Trong production, khởi tạo `ZKProver` với `mode="mock"` gây `ZKProvingError` và `ZKVerifier` từ chối proof mock.
 
 * Đây là chế độ phát triển (Dev) hoặc môi trường kiểm thử (Testing).
 * Mock mode dùng định dạng `mock_zkp_v2\x00` với commitment SHA-256 tới public inputs; không chạy circuit SNARK.
@@ -52,5 +52,7 @@ Theo định nghĩa của `ZKPublicInputs`, các đối số đầu vào (đư�
 * **`sub_chain_name` (str)**: ID hoặc tên định danh đầy đủ của Sub-chain đẩy Proof.
 
 Các tham số này đều được serialize định dạng JSON bytes chuẩn hóa chặt chẽ (sử dụng `sort_keys=True`) trước khi đem đi hash sinh Proof.
+
+Với proof gắn vào event `consensus_finalization`, PoA dùng Merkle root của block trước và tính lại root hiện tại từ các event sau khi loại `consensus_finalization`. Nếu event khai báo một trong hai root, giá trị đó phải khớp với root tương ứng lấy từ block.
 
 `WorldState.get_state_root()` băm projection entity phục vụ truy vấn và là root chẩn đoán riêng. Đường proof liên cấp hiện tại không truyền root này. Các hook production chưa được triển khai; API công khai báo việc này qua kết quả và exception nêu trên. Việc làm rõ root không triển khai circuit ZK production.

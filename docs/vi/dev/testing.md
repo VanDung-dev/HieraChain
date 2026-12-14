@@ -20,7 +20,7 @@ python -m pytest tests/unit/core/test_block.py -v
 ### Chạy Integration Test (Kiểm thử Tích hợp)
 
 ```bash
-python -m pytest tests/integration/test_data_flow.py -v
+python -m pytest tests/integration/durability/test_data_flow.py -v
 ```
 
 ### Chạy Scenario Test (Kiểm thử Kịch bản)
@@ -268,8 +268,8 @@ Job Bandit trong CI còn lưu báo cáo JSON đầy đủ, gồm cả các phát
 ## Ví dụ chạy kiểm thử theo Marker
 
 ```bash
-python -m pytest tests/integration/test_data_flow.py -v -m critical
-python -m pytest tests/integration/test_data_flow.py -v -m integration
+python -m pytest tests/integration/durability/test_data_flow.py -v -m critical
+python -m pytest tests/integration/durability/test_data_flow.py -v -m integration
 ```
 
 ## Các Nguyên tắc Kiểm thử

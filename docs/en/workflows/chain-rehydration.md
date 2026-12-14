@@ -74,5 +74,5 @@ Storage read errors propagate to the caller. Invalid rebuilt history and queue c
 
 ## Related
 
-- [Error Mitigation](./error-recovery.md): separate recovery mechanisms
+- [Journal](./error-recovery.md): separate recovery mechanisms
 - [System Integrity Validation](./integrity-validation.md): caller-initiated integrity reports

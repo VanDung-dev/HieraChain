@@ -8,7 +8,7 @@ icon: material/tray-arrow-down
 
 ## Tổng quan
 
-Ledger API xác thực từng yêu cầu sự kiện, xác minh cặp `sender`/`signature` trên payload canonical nếu có, và lấy `submitted_by` từ API key đã xác thực. Trong production, event không ký bị từ chối. Sau đó, Sub-Chain gửi sự kiện đến `OrderingService`, dịch vụ ghi nhật ký và xếp hàng trước khi trả về `event_id`. Event mới của Sub-Chain và channel cũng được phát qua WebSocket. Lần gửi lại dùng cùng ID sẽ không phát thêm thông báo. ID xác nhận đã tiếp nhận để sắp thứ tự; việc ghi khối diễn ra sau đó. Bộ xử lý nền chứng nhận và gom sự kiện thành lô. Orderer dựng từng khối, gán chỉ số và hash khối trước, chạy bước hoàn tất đồng thuận đã cấu hình, ký header và lưu khối bền vững trước khi đưa vào hàng đợi commit. Consumer của Sub-Chain áp dụng nguyên trạng khối đó vào chuỗi cục bộ và WorldState. Mặc định, Sub-Chain gom lô 50 sự kiện và chờ 1.0 giây trước khi tạo khối. Cấu hình đồng thuận Main-Chain riêng bằng `HRC_MAINCHAIN_CONSENSUS`.
+Ledger API xác thực từng yêu cầu sự kiện, xác minh cặp `sender`/`signature` trên payload canonical nếu có, và lấy `submitted_by` từ API key đã xác thực. Trong production, event không ký bị từ chối. Sau đó, Sub-Chain gửi sự kiện đến `OrderingService`, dịch vụ ghi nhật ký và xếp hàng trước khi trả về `event_id`. Event mới của Sub-Chain và channel cũng được phát qua WebSocket. Lần gửi lại dùng cùng ID sẽ không phát thêm thông báo. ID xác nhận đã tiếp nhận để sắp thứ tự; việc ghi khối diễn ra sau đó. Bộ xử lý nền chứng nhận và gom sự kiện thành lô. Orderer dựng từng khối, gán chỉ số và hash khối trước, chạy bước hoàn tất đồng thuận đã cấu hình, ký header và lưu khối bền vững trước khi đưa vào hàng đợi commit. Consumer của Sub-Chain áp dụng nguyên trạng khối đó vào chuỗi cục bộ rồi chiếu qua hook committed-block (WorldState cho mọi sub-chain, cộng thêm domain projection cho domain chain); admission đơn thuần không bao giờ thay đổi projection nào trong hai loại. Mặc định, Sub-Chain gom lô 50 sự kiện và chờ 1.0 giây trước khi tạo khối. Cấu hình đồng thuận Main-Chain riêng bằng `HRC_MAINCHAIN_CONSENSUS`.
 
 Xem [Cơ chế Đồng thuận](./consensus_mechanisms.md) về hoàn tất block PoA và xác minh block cũ.
 
@@ -58,7 +58,7 @@ sequenceDiagram
         SC->>OS: get_next_block()
         OS-->>SC: Block
         SC->>SC: Validate and add unchanged block
-        SC->>SC: WorldState.apply_block(block)
+        SC->>SC: _apply_committed_block(block)
         SC->>SC: auto_submit_proof_if_needed()
 
         Note over SC: → Triggers Proof Anchoring
@@ -75,7 +75,7 @@ sequenceDiagram
 | 4. Gom lô | `BlockBuilder.add_event()` thêm sự kiện đã chứng nhận vào lô; ngưỡng kích thước, thời gian chờ hoặc lệnh flush trả về dữ liệu lô |
 | 5. Dựng khối | `OrderingBlockManager.create_block_async()` dựng một `Block` |
 | 6. Hoàn tất và lưu | `commit_block()` gán chỉ số/liên kết/bên tạo khối, gọi bước hoàn tất đồng thuận, ký header và lưu khối trước khi xếp hàng |
-| 7. Áp dụng | Consumer xác thực và thêm nguyên trạng khối, rồi cập nhật WorldState; nó không lưu khối lần nữa |
+| 7. Áp dụng | Consumer xác thực và thêm nguyên trạng khối, rồi cập nhật các projection qua hook committed-block (WorldState, cộng domain projection); nó không lưu khối lần nữa |
 | 8. Kích hoạt proof | `auto_submit_proof_if_needed()` có thể gửi proof lên Main Chain khi đạt ngưỡng đã cấu hình. |
 
 ## Cấu trúc sự kiện

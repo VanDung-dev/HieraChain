@@ -57,6 +57,6 @@ The coordinator retries durable decisions at startup and when participants are r
 hierarchy_manager.transaction_manager.retry_pending()
 ```
 
-Persisted chains named by unresolved 2PC records are restored as `DomainChain` participants. Other persisted chains remain generic `SubChain` instances. To promote a generic chain with durable ordering storage, call `create_sub_chain()` with its existing name and domain type. The writer pauses while the replacement takes over the journal lease and recovers its history. The saved chain type becomes `domain` after a successful promotion.
+Persisted chains named by unresolved 2PC records are restored as `DomainChain` participants. Other persisted chains remain generic `SubChain` instances. Registration is single-shot: calling `create_sub_chain()` for an existing generic chain returns `False` instead of promoting it, so a domain participant must be created under its final name and kind from the start.
 
 After a durable COMMIT, the coordinator's `prepared` record confirms both participants validated the payload before the decision. Recovery restores participant input from that payload and skips operation events already marked in the ordering journal, so it does not depend on volatile entity registries being restored.
