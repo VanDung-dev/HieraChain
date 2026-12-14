@@ -12,12 +12,15 @@ Usage:
     init_env_config()
 """
 
+import logging
 import os
 import sys
 from pathlib import Path
 from typing import TypedDict
 
 from dotenv import load_dotenv
+
+logger = logging.getLogger(__name__)
 
 # Constants
 ENV_FILE = Path(".env")
@@ -194,24 +197,17 @@ def get_env_file_path() -> Path:
 
 
 def print_missing_config_warning() -> None:
-    """Print warning message about missing configuration."""
-    # Only print warning once (using env var to work across uvicorn processes)
+    """Log warning message about missing configuration."""
+    # Only warn once (using env var to work across uvicorn processes)
     if os.getenv(_WARNING_ENV_VAR):
         return
     os.environ[_WARNING_ENV_VAR] = "1"
-    
-    print("=" * 60, file=sys.stderr)
-    print("WARNING: No HieraChain configuration found!", file=sys.stderr)
-    print("=" * 60, file=sys.stderr)
-    print(file=sys.stderr)
-    print("To configure HieraChain for production, please:", file=sys.stderr)
-    print("  1. Copy '.env.HRC.example' to '.env':", file=sys.stderr)
-    print("     cp .env.HRC.example .env", file=sys.stderr)
-    print("  2. Review and customize the configuration in '.env'", file=sys.stderr)
-    print("  3. Restart the application", file=sys.stderr)
-    print(file=sys.stderr)
-    print("Alternatively, set HRC_ENV=dev for development mode.", file=sys.stderr)
-    print("=" * 60, file=sys.stderr)
+
+    logger.warning(
+        "No HieraChain configuration found! To configure HieraChain for production, "
+        "copy '.env.HRC.example' to '.env', review and customize it, then restart "
+        "the application. Alternatively, set HRC_ENV=dev for development mode."
+    )
 
 
 def init_env_config(

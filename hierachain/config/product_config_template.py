@@ -14,7 +14,7 @@ PRODUCT_CONFIG_TEMPLATE = """# === HieraChain Product Auto-Configuration ===
 HRC_ENV=product
 
 # API Settings
-HRC_API_HOST=0.0.0.0
+HRC_API_HOST=127.0.0.1
 HRC_API_PORT=2661
 
 # ==================== DATABASE CONFIGURATION ====================
@@ -26,13 +26,12 @@ HRC_API_PORT=2661
 # Database Backend & Connection URL
 # Compose overrides these URLs per node (postgres-node1..postgres-node4).
 HRC_STORAGE_BACKEND=postgres
-DATABASE_URL=postgresql://hiera:hiera_password@postgres-node1:5432/hierachain
-HRC_DATABASE_URL=postgresql://hiera:hiera_password@postgres-node1:5432/hierachain
+DATABASE_URL=postgresql://hiera:CHANGE_ME@postgres-node1:5432/hierachain
+HRC_DATABASE_URL=postgresql://hiera:CHANGE_ME@postgres-node1:5432/hierachain
 # ==================== END DATABASE CONFIGURATION ====================
 
 # Security - Authentication (MANDATORY in production)
 HRC_AUTH_ENABLED=true
-HRC_P2P_ENABLED=false
 HRC_PRIVATE_COLLECTION_KEY=
 # Set HRC_API_KEYS_FILE to a mounted JSON secret before starting production.
 # Set HRC_VALIDATOR_IDENTITY to a persistent node identity JSON file.

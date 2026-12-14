@@ -10,6 +10,7 @@ Supports two output formats, selected via the ``HRC_LOG_FORMAT`` environment var
 
 import logging
 import os
+from copy import deepcopy
 
 from hierachain.serialization import dumps_json
 
@@ -136,7 +137,30 @@ _JSON_LOGGING_CONFIG: dict[str, object] = {
 
 def _pick_config() -> dict[str, object]:
     fmt = os.getenv("HRC_LOG_FORMAT", "text").strip().lower()
-    return _JSON_LOGGING_CONFIG if fmt == "json" else _TEXT_LOGGING_CONFIG
+    config: dict[str, object] = deepcopy(
+        _JSON_LOGGING_CONFIG if fmt == "json" else _TEXT_LOGGING_CONFIG
+    )
+    log_file = os.getenv("HRC_LOG_FILE", "").strip()
+    in_container = os.path.exists("/.dockerenv") or bool(
+        os.getenv("KUBERNETES_SERVICE_HOST")
+    )
+    if log_file and not in_container:
+        handlers = config["handlers"]
+        loggers = config["loggers"]
+        assert isinstance(handlers, dict) and isinstance(loggers, dict)
+        handlers["file"] = {
+            "class": "logging.handlers.RotatingFileHandler",
+            "filename": log_file,
+            "maxBytes": 10_000_000,
+            "backupCount": 5,
+            "formatter": "json" if fmt == "json" else "standard",
+        }
+        hierachain_logger = loggers["hierachain"]
+        assert isinstance(hierachain_logger, dict)
+        logger_handlers = hierachain_logger.get("handlers")
+        if isinstance(logger_handlers, list):
+            logger_handlers.append("file")
+    return config
 
 
 LOGGING_CONFIG: dict[str, object] = _pick_config()
