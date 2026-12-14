@@ -8,7 +8,16 @@ icon: material/history
 
 ## Unreleased
 
-??? warning "Breaking Changes (66)"
+??? warning "Breaking Changes (72)"
+
+    * 2026-12-14
+
+        * **Cluster (Cross-level Sync Contract)**: Tighten `CrossLevelSyncManager` (`hierachain/cluster/cross_level_sync.py`, `hierachain/cluster/cross_level_sync_types.py`) to proof-anchoring sync only; remove raw parent-block sync, callback/reset/cursor/conflict-resolution APIs, and obsolete sync status/direction values, and require runtime-checkable sync/storage capabilities — callers using removed sync APIs must migrate to proof submission and durable anchor verification.
+        * **Config (Remove P2P Settings)**: Remove `P2P_*` settings and `Settings.get_p2p_config()` (`hierachain/config/settings.py`) and drop P2P fields from the product config template (`hierachain/config/product_config_template.py`); settings are now resolved per environment with dotenv loaded during settings construction and per-environment caching (`hierachain/config/settings.py`, `hierachain/config/env_manager.py`). Deployments relying on removed P2P config or import-time settings capture must update.
+        * **CLI (Command Groups Only)**: Remove legacy flat `hrc` aliases (`start_node`, `init_node`, `create_chain`, `list_chains`, `submit_proof`, `add_event`, `show_events`, `generate_key`, `show_key`, `verify_key`) in favor of command groups (`hierachain/cli/__init__.py`); use `hrc node ...`, `hrc chain ...`, `hrc event ...`, and `hrc key ...` instead.
+        * **Journal (Module Relocation)**: Move event journaling from `hierachain.error_mitigation.journal` to `hierachain.journal` (`hierachain/journal/__init__.py`, `hierachain/journal/journal.py`, `hierachain/journal/journal_codec.py`, `hierachain/journal/journal_constants.py`, `hierachain/journal/journal_io.py`); imports of the old module path must migrate to `hierachain.journal`.
+        * **Network (Remove ZeroMQ P2P Transport)**: Remove the legacy ZeroMQ P2P client/transport and package exports (`hierachain/network/__init__.py`, removed `network_client.py`/`zmq_transport.py`); network code now exposes remote chain anchoring primitives instead of in-process P2P transport.
+        * **API (Remove Legacy WebSocket Broadcasts)**: Remove legacy WebSocket `block_added` / event-type broadcast builders and message types (`hierachain/api/websocket/builders.py`, `hierachain/api/websocket/__init__.py`, `hierachain/api/websocket/manager.py`, `hierachain/api/websocket/endpoints.py`); clients depending on removed message types must migrate.
 
     * 2026-11-30
 
@@ -145,7 +154,19 @@ icon: material/history
 
         * **Cluster**: Removed `StateSyncManager` (`hierachain/cluster/state_sync_manager.py`) and associated exports from `hierachain/cluster/__init__.py`.
 
-??? note "Improvements (94)"
+??? note "Improvements (103)"
+
+    * 2026-12-14
+
+        * **Database (Split SQL Storage Adapters)**: Split `SQLBase` into focused core/block/chain/proof/query/registry storage modules and extend ledger storage contracts for block writes and index lookups (`hierachain/adapters/database/base/*`, `hierachain/adapters/database/contract.py`, `hierachain/adapters/database/sql_types.py`, `hierachain/adapters/database/sqlite_adapter.py`).
+        * **CLI (Backup and Restore)**: Add `hrc node backup` / `hrc node restore` with SHA-256 manifests for durable data and external secrets, checksum-verified restore into empty directories, and server-runner based node startup (`hierachain/cli/backup.py`, `hierachain/cli/node.py`, `hierachain/cli/store.py`, `hierachain/cli/__init__.py`).
+        * **Config & Runtime (Environment Resolution and Logging)**: Resolve settings per environment with cached instances, add optional rotating file logging, log missing-config warnings, and harden product defaults with localhost binding and placeholder DB credentials (`hierachain/config/settings.py`, `hierachain/config/env_manager.py`, `hierachain/config/logging.py`, `hierachain/config/product_config_template.py`).
+        * **Core (Stronger Event and Proof Contracts)**: Verify persisted block integrity, persist pending events before acknowledgment, add typed proof interfaces, and centralize summary limits (`hierachain/core/block.py`, `hierachain/core/blockchain.py`, `hierachain/core/event_contract.py`, `hierachain/core/proof_contract.py`, `hierachain/core/utils.py`).
+        * **Hierarchy (Channel and Chain Operation Hardening)**: Separate channel locking from registry refresh, extract batch finalization, centralize chain registration and committed-block snapshot handling, unify endorsement/member-role checks, and preflight data storage access (`hierachain/hierarchical/*`).
+        * **Network (Remote Chain Anchoring)**: Add signed anchor envelopes, receipt validation, and durable local receipt storage for remote chain anchoring (`hierachain/network/remote_anchor.py`).
+        * **SDK (Shared HTTP Resilience Core)**: Move retry, circuit-breaker, and response handling into a shared HTTP core and switch the synchronous client transport from `requests` to `httpx` (`hierachain/sdk/http_core.py`, `hierachain/sdk/client.py`, `hierachain/sdk/async_client.py`).
+        * **State (World State Restoration)**: Add `WorldState.restore()` to restore entity state from a verified snapshot/tip (`hierachain/state/world_state.py`).
+        * **Serialization (Typed JSON Validators)**: Add typed JSON validation helpers (`require_json_int/float/bool/list` and optional string) and tighten object validation (`hierachain/serialization.py`).
 
     * 2026-12-07
 
@@ -331,7 +352,15 @@ icon: material/history
         * **Consensus (Ordering Service)**: Added capacity bounding for `event_pool` using `Settings.EVENT_POOL_MAX_SIZE` in `hierachain/consensus/ordering/service.py` to prevent unbounded memory growth, and added maintenance mode check in `submit_event` to wait for active status (`wait_for_active()`) and reject event submissions when not active.
         * **API (Ledger Events)**: Updated `/api/ledger/events` (`hierachain/api/ledger/events.py`) in `add_event` to return the authoritative `event_id` directly from `sub_chain.add_event(event)` instead of generating a synthetic positional identifier.
 
-??? warning "Fix (68)"
+??? warning "Fix (73)"
+
+    * 2026-12-14
+
+        * **API (Access Control and Readiness Hardening)**: Enforce resource membership/admin permission checks, validate trusted event senders, audit federation and chain-access changes, add storage/disk/journal/ordering health checks, and limit WebSocket message size and rate (`hierachain/api/*`).
+        * **Consensus (Ordering Recovery Hardening)**: Serialize duplicate admission checks, skip unnecessary storage lookups, durably tombstone poison events, trip the circuit breaker on repeated failures, reject stale/divergent blocks, verify restored signatures, compact committed journals, and enforce reserved event types/proof validation (`hierachain/consensus/ordering/*`, `hierachain/consensus/*`).
+        * **Domain (Projection Recovery and 2PC Reservation)**: Replay domain state from verified snapshots and committed blocks, journal transaction reservations durably, extract domain handlers, and decouple entity tracing with structural protocols (`hierachain/domains/chains/*`, `hierachain/domains/utils/entity_tracer.py`).
+        * **Security (Auth and Identity Hardening)**: Resolve forwarded client IPs only from trusted proxies, add security counters/admin permission checks, restrict mock ZK verification to development/test environments, enforce owner-only production identity files, and accept `signing_key` as a private-key alias (`hierachain/security/*`).
+        * **Journal (Durable Frame Validation)**: Add CRC32 frame validation with legacy reads and tail repair, compact rotated archives after events are ordered, and add typed unpacked journal records (`hierachain/journal/*`).
 
     * 2026-12-07
 

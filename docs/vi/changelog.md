@@ -8,7 +8,16 @@ icon: material/history
 
 ## Unreleased
 
-??? warning "Breaking Changes (66)"
+??? warning "Breaking Changes (72)"
+
+    * 2026-12-14
+
+        * **Cluster (Hợp đồng Đồng bộ Cross-level)**: Siết `CrossLevelSyncManager` (`hierachain/cluster/cross_level_sync.py`, `hierachain/cluster/cross_level_sync_types.py`) chỉ còn đồng bộ neo proof; bỏ sync raw block cha, các API callback/reset/cursor/giải quyết xung đột và giá trị trạng thái/hướng sync lỗi thời, đồng thời yêu cầu capability sync/storage kiểm tra được ở runtime — caller dùng các API sync đã bỏ phải chuyển đổi sang submit proof và xác minh anchor bền.
+        * **Config (Bỏ Cài đặt P2P)**: Bỏ các setting `P2P_*` và `Settings.get_p2p_config()` (`hierachain/config/settings.py`) cùng field P2P trong template cấu hình product (`hierachain/config/product_config_template.py`); settings nay được resolve theo môi trường, nạp dotenv khi khởi tạo settings và cache theo từng môi trường (`hierachain/config/settings.py`, `hierachain/config/env_manager.py`). Deployment phụ thuộc config P2P đã bỏ hoặc hành vi capture settings lúc import phải cập nhật.
+        * **CLI (Chỉ Dùng Command Group)**: Bỏ các alias phẳng cũ của `hrc` (`start_node`, `init_node`, `create_chain`, `list_chains`, `submit_proof`, `add_event`, `show_events`, `generate_key`, `show_key`, `verify_key`) và chuyển sang command group (`hierachain/cli/__init__.py`); dùng `hrc node ...`, `hrc chain ...`, `hrc event ...` và `hrc key ...`.
+        * **Journal (Di chuyển Module)**: Di chuyển journaling sự kiện từ `hierachain.error_mitigation.journal` sang `hierachain.journal` (`hierachain/journal/__init__.py`, `hierachain/journal/journal.py`, `hierachain/journal/journal_codec.py`, `hierachain/journal/journal_constants.py`, `hierachain/journal/journal_io.py`); import theo đường dẫn module cũ phải chuyển sang `hierachain.journal`.
+        * **Network (Bỏ Transport ZeroMQ P2P)**: Bỏ client/transport ZeroMQ P2P cũ và export package (`hierachain/network/__init__.py`, xóa `network_client.py`/`zmq_transport.py`); code network nay cung cấp primitive remote chain anchoring thay cho transport P2P trong tiến trình.
+        * **API (Bỏ Broadcast WebSocket Cũ)**: Bỏ builder/message type WebSocket cũ `block_added` / broadcast theo event-type (`hierachain/api/websocket/builders.py`, `hierachain/api/websocket/__init__.py`, `hierachain/api/websocket/manager.py`, `hierachain/api/websocket/endpoints.py`); client phụ thuộc các kiểu message đã bỏ phải chuyển đổi.
 
     * 2026-11-30
 
@@ -145,7 +154,19 @@ icon: material/history
 
         * **Cluster**: Loại bỏ `StateSyncManager` (`hierachain/cluster/state_sync_manager.py`) và các export liên quan khỏi `hierachain/cluster/__init__.py`.
 
-??? note "Improvements (94)"
+??? note "Improvements (103)"
+
+    * 2026-12-14
+
+        * **Database (Tách SQL Storage Adapter)**: Tách `SQLBase` thành các module storage core/block/chain/proof/query/registry chuyên biệt và mở rộng contract ledger storage cho ghi block và tra cứu index (`hierachain/adapters/database/base/*`, `hierachain/adapters/database/contract.py`, `hierachain/adapters/database/sql_types.py`, `hierachain/adapters/database/sqlite_adapter.py`).
+        * **CLI (Backup và Restore)**: Thêm `hrc node backup` / `hrc node restore` với manifest SHA-256 cho dữ liệu bền và secret ngoài, restore có kiểm tra checksum vào thư mục rỗng, và khởi động node qua server runner (`hierachain/cli/backup.py`, `hierachain/cli/node.py`, `hierachain/cli/store.py`, `hierachain/cli/__init__.py`).
+        * **Config & Runtime (Resolve Theo Môi trường và Logging)**: Resolve settings theo môi trường với cache instance, thêm rotating file logging tùy chọn, log cảnh báo thiếu cấu hình, và siết mặc định product với bind localhost và placeholder credential DB (`hierachain/config/settings.py`, `hierachain/config/env_manager.py`, `hierachain/config/logging.py`, `hierachain/config/product_config_template.py`).
+        * **Core (Siết Hợp đồng Event và Proof)**: Xác minh tính toàn vẹn block đã persist, persist pending event trước khi ACK, thêm typed proof interface, và tập trung giới hạn summary (`hierachain/core/block.py`, `hierachain/core/blockchain.py`, `hierachain/core/event_contract.py`, `hierachain/core/proof_contract.py`, `hierachain/core/utils.py`).
+        * **Hierarchy (Siết Thao tác Channel và Chain)**: Tách khóa channel khỏi refresh registry, tách batch finalization, tập trung đăng ký chain và xử lý snapshot block đã commit, thống nhất kiểm tra endorsement/member-role, và preflight truy cập data storage (`hierachain/hierarchical/*`).
+        * **Network (Remote Chain Anchoring)**: Thêm signed anchor envelope, xác thực receipt và lưu receipt cục bộ bền cho remote chain anchoring (`hierachain/network/remote_anchor.py`).
+        * **SDK (HTTP Resilience Core Dùng chung)**: Chuyển retry, circuit-breaker và xử lý response vào HTTP core dùng chung, đồng thời đổi transport sync client từ `requests` sang `httpx` (`hierachain/sdk/http_core.py`, `hierachain/sdk/client.py`, `hierachain/sdk/async_client.py`).
+        * **State (Khôi phục World State)**: Thêm `WorldState.restore()` để khôi phục entity state từ snapshot/tip đã xác minh (`hierachain/state/world_state.py`).
+        * **Serialization (Validator JSON Có Kiểu)**: Thêm helper validate JSON có kiểu (`require_json_int/float/bool/list` và optional string) và siết validate object (`hierachain/serialization.py`).
 
     * 2026-12-07
 
@@ -331,7 +352,15 @@ icon: material/history
         * **Đồng thuận (Ordering Service)**: Giới hạn dung lượng hàng đợi `event_pool` bằng `Settings.EVENT_POOL_MAX_SIZE` trong `hierachain/consensus/ordering/service.py` nhằm chống tràn bộ nhớ, đồng thời bổ sung xử lý chế độ bảo trì trong `submit_event` để chờ kích hoạt (`wait_for_active()`) và từ chối gửi event khi dịch vụ không ở trạng thái hoạt động.
         * **API (Ledger Events)**: Cập nhật endpoint `add_event` tại `/api/ledger/events` (`hierachain/api/ledger/events.py`) để trả về `event_id` có thẩm quyền trực tiếp từ `sub_chain.add_event(event)` thay vì tạo mã định danh vị trí giả lập.
 
-??? warning "Fix (68)"
+??? warning "Fix (73)"
+
+    * 2026-12-14
+
+        * **API (Siết Kiểm soát Truy cập và Readiness)**: Ép kiểm tra membership/quyền admin theo resource, xác thực sender event đáng tin cậy, audit thay đổi federation và chain-access, thêm health check cho storage/disk/journal/ordering, và giới hạn kích thước/tốc độ message WebSocket (`hierachain/api/*`).
+        * **Consensus (Siết Phục hồi Ordering)**: Tuần tự hóa kiểm tra admission trùng, bỏ lookup storage không cần thiết, tombstone bền cho poison event, mở circuit breaker khi lỗi lặp lại, từ chối block stale/divergent, xác minh chữ ký khi restore, compact journal đã commit, và ép reserved event type/proof validation (`hierachain/consensus/ordering/*`, `hierachain/consensus/*`).
+        * **Domain (Phục hồi Projection và Đặt chỗ 2PC)**: Replay domain state từ snapshot đã xác minh và block đã commit, journal bền reservation giao dịch, tách domain handler, và giảm coupling entity tracing bằng structural protocol (`hierachain/domains/chains/*`, `hierachain/domains/utils/entity_tracer.py`).
+        * **Security (Siết Auth và Identity)**: Chỉ resolve IP client chuyển tiếp từ trusted proxy, thêm security counter/kiểm tra quyền admin, giới hạn mock ZK verification ở môi trường development/test, bắt buộc file identity production chỉ owner đọc được, và chấp nhận `signing_key` như alias private key (`hierachain/security/*`).
+        * **Journal (Xác thực Frame Bền)**: Thêm kiểm tra CRC32 frame với đọc legacy và sửa tail bị cắt, compact archive đã xoay sau khi event được order, và thêm typed record cho journal unpacked (`hierachain/journal/*`).
 
     * 2026-12-07
 
