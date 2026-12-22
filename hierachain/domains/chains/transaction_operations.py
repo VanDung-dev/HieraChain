@@ -9,7 +9,6 @@ import logging
 import threading
 import time
 from collections.abc import Mapping
-from typing import TYPE_CHECKING
 
 from hierachain.core.event_contract import (
     EventStorageError,
@@ -19,9 +18,7 @@ from hierachain.core.event_contract import (
 from hierachain.domains.chains.base_chain import BaseChain
 from hierachain.domains.chains.tx_manager import TransactionManager
 from hierachain.domains.events.base_event import BaseEvent
-
-if TYPE_CHECKING:
-    from hierachain.journal.journal import EventJournal
+from hierachain.journal.journal import EventJournal
 
 logger = logging.getLogger(__name__)
 
