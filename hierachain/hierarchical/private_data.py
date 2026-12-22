@@ -21,9 +21,9 @@ from cryptography.exceptions import InvalidTag
 from cryptography.fernet import Fernet, InvalidToken
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 
+from hierachain.config.serialization import JSONValue, dumps_canonical_json, loads_json
 from hierachain.config.settings import settings
 from hierachain.hierarchical.endorsement import endorsement_satisfied
-from hierachain.serialization import JSONValue, dumps_canonical_json, loads_json
 
 logger = logging.getLogger(__name__)
 
@@ -58,7 +58,7 @@ def _check_submitter(entry: "PrivateDataEntry", query_params: Mapping[str, objec
     """Check if the submitter organization matches query parameters."""
     return (
         "submitter_org" not in query_params or
-        entry.metadata.get("submitter_org") == query_params["submitter_org"]
+        entry.submitted_by(query_params["submitter_org"])
     )
 
 
@@ -164,6 +164,9 @@ class PrivateDataEntry:
     endorsements: list[str]
     hash_value: str
 
+    def submitted_by(self, org_id: object) -> bool:
+        return self.metadata.get("submitter_org") == org_id
+
     def to_dict(self) -> PrivateEntrySnapshot:
         """Convert to dictionary for storage"""
         return {
@@ -252,6 +255,11 @@ class PrivateCollection:
             "purged_entries": 0,
             "failed_endorsements": 0
         }
+
+    def bind_persistence(self, persist: Callable[[], bool]) -> None:
+        if not callable(persist):
+            raise TypeError("Persistence hook must be callable")
+        self._persist = persist
 
     def add_data(
         self,

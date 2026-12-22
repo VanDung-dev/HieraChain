@@ -3,6 +3,7 @@ ChannelLedger — block storage and event journaling for channels.
 """
 
 import logging
+import math
 import threading
 import time
 from _thread import RLock
@@ -10,22 +11,22 @@ from collections.abc import Callable, Iterable, Mapping
 from copy import deepcopy
 from hashlib import sha256
 from itertools import islice
-from typing import TypedDict, cast
+from typing import TypedDict
 
 import pyarrow.compute as pc
 
 from hierachain.adapters.database.contract import ChannelLedgerStorage
 from hierachain.core.block import Block, BlockSnapshot, convert_events_to_arrow
+from hierachain.core.block_verifier import get_block_verifier, sign_block
 from hierachain.core.event_contract import (
     EventConflictError,
     canonical_event_content,
     validate_event_id,
     validate_storable_event,
 )
+from hierachain.core.identity_loader import NodeIdentity, block_signer, require_block_identity
 from hierachain.hierarchical.channel.query import _filter_block_events
 from hierachain.hierarchical.channel.types import ChannelEventStatus
-from hierachain.security.identity_loader import NodeIdentity, block_signer, require_block_identity
-from hierachain.security.verify.block_verifier import get_block_verifier, sign_block
 
 logger = logging.getLogger(__name__)
 
@@ -64,6 +65,7 @@ class ChannelLedger:
         node_identity: NodeIdentity | None = None,
         trusted_public_keys: dict[str, bytes] | None = None,
         channel_id: str | None = None,
+        lock: RLock | None = None,
     ) -> None:
         self.node_identity, self.trusted_public_keys = require_block_identity(
             node_identity, trusted_public_keys
@@ -72,12 +74,68 @@ class ChannelLedger:
         self.current_block_events: list[dict[str, object]] = []
         self.height: int = 0
         self.last_block_hash: str = "0"
-        self._lock: RLock = threading.RLock()
+        self._lock: RLock = threading.RLock() if lock is None else lock
         self._storage: ChannelLedgerStorage | None = None
         self._registry_revision: Callable[[], str | None] | None = None
         self._sequence: int = 0
         self._event_fingerprints: dict[str, bytes | None] = {}
         self.channel_id: str | None = channel_id
+
+    def bind_lock(self, lock: RLock) -> None:
+        if lock is None:
+            raise ValueError("Channel ledger lock is required")
+        self._lock = lock
+
+    def pending_event_count(self) -> int:
+        return len(self.current_block_events)
+
+    def pending_events_snapshot(self) -> list[dict[str, object]]:
+        return [dict(event) for event in self.current_block_events]
+
+    def pending_batch_delay(self, timeout: float, now: float) -> float:
+        events = self.current_block_events
+        timestamp = events[0].get("timestamp") if events else None
+        if not isinstance(timestamp, (int, float)) or (
+            isinstance(timestamp, float) and not math.isfinite(timestamp)
+        ):
+            return 0.0
+        if timestamp <= now - timeout:
+            return 0.0
+        return max(0.0, timeout - (now - min(now, timestamp)))
+
+    def finalize_if_full(self, block_size: object) -> bool:
+        if (
+            isinstance(block_size, int) and not isinstance(block_size, bool)
+            and 0 < block_size <= len(self.current_block_events)
+        ):
+            return self.finalize_block() is not None
+        return False
+
+    def mark_seeded(self) -> None:
+        if self._sequence not in (0, 1):
+            raise RuntimeError("Seeded ledger has an invalid sequence")
+        self._sequence = 1
+
+    def storage_identity(self) -> object:
+        return self._storage
+
+    def federation_sequence(self) -> int:
+        sequence = self._sequence
+        if not isinstance(sequence, int) or isinstance(sequence, bool):
+            raise RuntimeError("Invalid channel ledger sequence")
+        return sequence
+
+    def block_count(self) -> int:
+        return len(self.blocks)
+
+    def federation_block_events(self, start: int, skip: int) -> list[list[dict[str, object]]]:
+        return [
+            block.to_event_list()[skip if index == 0 else 0:]
+            for index, block in enumerate(self.blocks[start:])
+        ]
+
+    def federation_pending_events(self, skip: int) -> list[dict[str, object]]:
+        return [dict(event) for event in self.current_block_events[skip:]]
 
     def bind_storage(self, storage: object, registry_revision: Callable[[], str | None]) -> None:
         """Use an initialized durable channel stream instead of registry snapshots."""

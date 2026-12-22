@@ -14,8 +14,7 @@ from typing import TYPE_CHECKING, Callable, Concatenate, ParamSpec, TypedDict, T
 
 from hierachain.core.block import Block
 from hierachain.core.event_contract import new_event_id
-from hierachain.hierarchical.channel import finalization as _finalization
-from hierachain.hierarchical.channel.ledger import ChannelLedger
+from hierachain.hierarchical.channel.ledger import ChannelLedger, ChannelLedgerSnapshot
 from hierachain.hierarchical.channel.policy import ChannelPolicy
 from hierachain.hierarchical.channel.query import (
     _build_query_expression,
@@ -33,7 +32,7 @@ from hierachain.hierarchical.federation_records import FEDERATION_EVENT
 
 if TYPE_CHECKING:
     from hierachain.hierarchical.private_data import PrivateCollection
-    from hierachain.security.identity_loader import NodeIdentity
+    from hierachain.core.identity_loader import NodeIdentity
 
 logger = logging.getLogger(__name__)
 
@@ -135,12 +134,11 @@ class Channel:
         self.policy: ChannelPolicy = ChannelPolicy(policy_config)
         self.private_collections: dict[str, PrivateCollection] = {}
         self._lock: RLock = threading.RLock()
-        self.ledger: ChannelLedger = ChannelLedger(node_identity, trusted_public_keys, channel_id)
+        self.ledger: ChannelLedger = ChannelLedger(node_identity, trusted_public_keys, channel_id, lock=self._lock)
         self.status: ChannelStatus = ChannelStatus.ACTIVE
         self._persist_registry: Callable[[], bool] | None = None
         self._refresh_registry: Callable[[], None] | None = None
         self._registry_lock: RLock = threading.RLock()
-        self.ledger._lock = self._lock
         self._finalization_timer: threading.Timer | None = None
         self._finalization_stopped: bool = False
 
@@ -247,7 +245,7 @@ class Channel:
         from hierachain.hierarchical.private_data import PrivateCollection
 
         collection = PrivateCollection(name, members, config)
-        collection._persist = self._persist_private_collections
+        collection.bind_persistence(self._persist_private_collections)
         self.private_collections[name] = collection
 
         def rollback() -> None:
@@ -268,7 +266,7 @@ class Channel:
 
     def _set_private_collections(self, collections: dict[str, PrivateCollection]) -> None:
         for collection in collections.values():
-            collection._persist = self._persist_private_collections
+            collection.bind_persistence(self._persist_private_collections)
         self.private_collections = collections
 
     def _persist_private_collections(self) -> bool:
@@ -355,22 +353,199 @@ class Channel:
         return ChannelEventResult.ACCEPTED, enriched_event, None
 
     def _on_event_appended(self) -> None:
-        _finalization._on_event_appended(self)
+        block_size = self.configuration.get("block_size", 500)
+        try:
+            self.ledger.finalize_if_full(block_size)
+        except Exception:
+            logger.exception("Could not finalize accepted channel events for %s", self.channel_id)
+        if self.ledger.pending_event_count():
+            self._schedule_finalization()
+        else:
+            self._cancel_finalization()
 
     def _finalization_delay(self) -> float:
-        return _finalization._finalization_delay(self)
+        configured = self.configuration.get("batch_timeout", 2.0)
+        timeout: float = 2.0
+        if (
+            isinstance(configured, (int, float)) and not isinstance(configured, bool)
+            and 0 < configured <= threading.TIMEOUT_MAX
+        ):
+            timeout = float(configured)
+        return self.ledger.pending_batch_delay(timeout, time.time())
 
     def _schedule_finalization(self, minimum_delay: float = 0.0) -> None:
-        _finalization._schedule_finalization(self, minimum_delay)
+        with self._lock:
+            if (
+                self._finalization_stopped
+                or self._finalization_timer is not None
+                or not self.ledger.pending_event_count()
+            ):
+                return
+            delay = max(minimum_delay, self._finalization_delay())
+            timer = threading.Timer(delay, lambda: self._finalize_on_timeout(timer))
+            timer.daemon = True
+            self._finalization_timer = timer
+            timer.start()
 
     def _finalize_on_timeout(self, timer: threading.Timer) -> None:
-        _finalization._finalize_on_timeout(self, timer)
+        try:
+            self._refresh_registry_short()
+            with self._lock:
+                if self._finalization_timer is not timer:
+                    return
+                self._finalization_timer = None
+                if self._finalization_stopped:
+                    return
+                self._refresh_ledger()
+                if self.ledger.pending_event_count() and self._finalization_delay() == 0.0:
+                    self.ledger.finalize_block()
+        except Exception:
+            logger.exception("Could not finalize channel batch for %s", self.channel_id)
+            self._schedule_finalization(minimum_delay=1.0)
+            return
+        self._schedule_finalization()
 
     def _cancel_finalization(self) -> None:
-        _finalization._cancel_finalization(self)
+        with self._lock:
+            if self._finalization_timer is not None:
+                self._finalization_timer.cancel()
+                self._finalization_timer = None
 
     def _stop_finalization(self) -> None:
-        _finalization._stop_finalization(self)
+        self._finalization_stopped = True
+        timer = self._finalization_timer
+        self._cancel_finalization()
+        is_owned = getattr(self._lock, "_is_owned", lambda: False)()
+        if (
+            timer is not None
+            and timer.is_alive()
+            and timer is not threading.current_thread()
+            and not is_owned
+        ):
+            timer.join(timeout=5)
+            if timer.is_alive():
+                logger.warning(
+                    "Channel %s finalization timer did not stop within 5s", self.channel_id
+                )
+
+    def bind_registry_hooks(
+        self,
+        persist: Callable[[], bool],
+        registry_lock: RLock,
+        refresh: Callable[[], None],
+    ) -> None:
+        if not callable(persist) or not callable(refresh) or registry_lock is None:
+            raise ValueError("Channel registry hooks must be callable")
+        self._persist_registry = persist
+        self._registry_lock = registry_lock
+        self._refresh_registry = refresh
+
+    def organization_items(self) -> list[tuple[str, Organization]]:
+        return list(self.organizations.items())
+
+    def organization_ids(self) -> list[str]:
+        return list(self.organizations.keys())
+
+    def sole_organization_id(self) -> str | None:
+        if len(self.organizations) != 1:
+            return None
+        return next(iter(self.organizations))
+
+    def registry_policy_snapshot(self) -> dict[str, object]:
+        return {
+            **self.configuration,
+            "read": self.policy.read_policy,
+            "write": self.policy.write_policy,
+            "endorsement": self.policy.endorsement_policy,
+            "custom_policies": self.policy.custom_policies,
+        }
+
+    def registry_channel_state(
+        self, channel_id: str, *, storage_present: bool
+    ) -> dict[str, object]:
+        return {
+            "organizations": list(self.organizations),
+            "policy": self.registry_policy_snapshot(),
+            "status": self.status.value,
+            "private_collections": {
+                name: collection.snapshot(channel_id=channel_id if storage_present else None)
+                for name, collection in self.private_collections.items()
+            },
+        }
+
+    def event_statistics_snapshot(self) -> ChannelEventStatistics:
+        return {
+            "total_events": self.event_statistics["total_events"],
+            "events_by_type": dict(self.event_statistics["events_by_type"]),
+            "events_by_org": dict(self.event_statistics["events_by_org"]),
+        }
+
+    def apply_registry_state(
+        self,
+        channel_orgs: list[Organization],
+        policy: ChannelPolicy,
+        saved_policy: Mapping[str, object],
+        status: ChannelStatus,
+        private_collections: dict[str, PrivateCollection],
+        ledger: ChannelLedger | None,
+        *,
+        persist: Callable[[], bool] | None,
+        registry_lock: RLock | None,
+        refresh: Callable[[], None] | None,
+        is_new: bool,
+    ) -> None:
+        with self._lock:
+            if not is_new:
+                self.organizations = {org.org_id: org for org in channel_orgs}
+                self.policy = policy
+                for key in self.configuration.keys() & saved_policy.keys():
+                    self.configuration[key] = saved_policy[key]
+                counts = self.event_statistics["events_by_org"]
+                self.event_statistics["events_by_org"] = {
+                    org.org_id: counts.get(org.org_id, 0) for org in channel_orgs
+                }
+            self.status = status
+            self._set_private_collections(private_collections)
+            if ledger is not None:
+                ledger.bind_lock(self._lock)
+                self.ledger = ledger
+            if persist is not None and registry_lock is not None and refresh is not None:
+                self.bind_registry_hooks(persist, registry_lock, refresh)
+
+    def close_removed(self) -> None:
+        with self._lock:
+            self._stop_finalization()
+            self.organizations.clear()
+            self.status = ChannelStatus.CLOSED
+
+    def federated_ledger(self) -> ChannelLedger:
+        ledger = self.ledger
+        if ledger is None:
+            raise RuntimeError("Channel ledger is unavailable")
+        return ledger
+
+    def ledger_lock(self) -> RLock:
+        lock = self._lock
+        if lock is None:
+            raise RuntimeError("Channel lock is unavailable")
+        return lock
+
+    def append_federation_event(self, event: Mapping[str, object]) -> bool:
+        if not self.ledger.add_event(event):
+            return False
+        self._on_event_appended()
+        return True
+
+    def bind_ledger_storage(
+        self, storage: object, registry_revision: Callable[[], str | None]
+    ) -> None:
+        self.ledger.bind_storage(storage, registry_revision)
+
+    def snapshot_ledger(self) -> ChannelLedgerSnapshot:
+        return self.ledger.snapshot()
+
+    def refresh_ledger(self) -> None:
+        self._refresh_ledger()
 
     def can_read(self, user_id: str | None) -> bool:
         if not user_id:
@@ -436,7 +611,7 @@ class Channel:
     def restore_statistics(self) -> None:
         """Rebuild submission counters from the durable accepted event history."""
         events = [event for block in self.ledger.blocks for event in block.to_event_list()]
-        events.extend(self.ledger.current_block_events)
+        events.extend(self.ledger.pending_events_snapshot())
         statistics: ChannelEventStatistics = {
             "total_events": 0,
             "events_by_type": {},

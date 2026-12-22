@@ -25,7 +25,7 @@ class StateOperationsMixin(HierarchyHost):
 
     def _bind_channel_ledger(self, channel: Channel) -> None:
         if self.storage is not None:
-            channel.ledger.bind_storage(self.storage, self._channel_registry_revision)
+            channel.bind_ledger_storage(self.storage, self._channel_registry_revision)
 
     def _apply_hierarchy_registry(self, state: Mapping[str, object]) -> None:
         return registry._apply_hierarchy_registry(self, state)

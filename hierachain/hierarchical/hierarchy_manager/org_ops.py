@@ -86,9 +86,11 @@ class OrganizationOperationsMixin(HierarchyHost):
                 trusted_public_keys=self.main_chain.trusted_public_keys,
             )
             self.channels[channel_id] = channel
-            channel._persist_registry = self._persist_hierarchy_registry
-            channel._registry_lock = self._registry_lock
-            channel._refresh_registry = self._restore_hierarchy_registry
+            channel.bind_registry_hooks(
+                self._persist_hierarchy_registry,
+                self._registry_lock,
+                self._restore_hierarchy_registry,
+            )
             return channel
         return self._mutate_registry(change, "Failed to persist channel registry")
 
@@ -98,7 +100,7 @@ class OrganizationOperationsMixin(HierarchyHost):
                 self._restore_hierarchy_registry()
             channel = self.channels.get(channel_id)
         if channel is not None:
-            channel._refresh_ledger()
+            channel.refresh_ledger()
             channel._schedule_finalization()
         return channel
 

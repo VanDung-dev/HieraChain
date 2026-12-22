@@ -32,6 +32,9 @@ class TransactionManager:
         """Transaction IDs committed by this participant in the current process."""
         return self._committed
 
+    def is_committed(self, transaction_id: str) -> bool:
+        return transaction_id in self._committed
+
     def mark_committed(self, transaction_id: str) -> None:
         """Remember a successful commit so repeated acknowledgments are idempotent."""
         self._committed.add(transaction_id)

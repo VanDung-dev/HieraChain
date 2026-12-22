@@ -8,7 +8,6 @@ from typing import TYPE_CHECKING, NotRequired, Protocol, TypedDict, TypeVar
 
 if TYPE_CHECKING:
     from hierachain.cluster.cross_level_sync import CrossLevelSyncManager
-    from hierachain.domains.chains.domain_chain import DomainChain
     from hierachain.hierarchical.channel import Channel
     from hierachain.hierarchical.hierarchy_manager.storage_factory import StorageBackend
     from hierachain.hierarchical.main_chain.base import MainChain
@@ -16,7 +15,7 @@ if TYPE_CHECKING:
     from hierachain.hierarchical.private_data import PrivateCollection, PrivateCollectionSnapshot
     from hierachain.hierarchical.sub_chain import SubChain
     from hierachain.hierarchical.transaction_manager import CrossChainTransactionManager
-    from hierachain.security.identity_loader import NodeIdentity
+    from hierachain.core.identity_loader import NodeIdentity
 
 RegistryResult = TypeVar("RegistryResult")
 
@@ -54,7 +53,7 @@ class HierarchyHost(Protocol):
     """Attributes and collaborators provided by the concrete composition root."""
 
     main_chain: MainChain
-    sub_chains: dict[str, DomainChain]
+    sub_chains: dict[str, SubChain]
     storage: StorageBackend | None
     auto_proof_submission: bool
     proof_submission_interval: int
@@ -93,7 +92,7 @@ class HierarchyHost(Protocol):
 
     def _bind_channel_ledger(self, channel: Channel) -> None: ...
 
-    _domain_chain_factory: Callable[..., DomainChain]
+    _domain_chain_factory: Callable[..., SubChain]
     _sub_chain_factory: Callable[..., SubChain]
 
     def register_chain(
@@ -103,7 +102,7 @@ class HierarchyHost(Protocol):
 
     def add_sub_chain(self, chain_name: str, sub_chain: SubChain, *, persist: bool = True) -> None: ...
 
-    def get_sub_chain(self, name: str) -> DomainChain | None: ...
+    def get_sub_chain(self, name: str) -> SubChain | None: ...
 
     def get_organization(self, org_id: str) -> Organization | None: ...
 

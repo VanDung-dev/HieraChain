@@ -47,11 +47,7 @@ def _get_domain_stats_summary(
 
     all_events: list[dict[str, object]] = []
     for block in chain:
-        events = (
-            block.to_event_list()
-            if hasattr(block, "to_event_list")
-            else block.events
-        )
+        events = block.to_event_list()
         all_events.extend(events)
 
     unique_entities = set()

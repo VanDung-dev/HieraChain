@@ -12,6 +12,7 @@ from collections.abc import Mapping
 from dataclasses import dataclass, field
 from typing import NotRequired, TypedDict
 
+from hierachain.hierarchical.channel.types import member_role
 from hierachain.hierarchical.types import (
     ConsensusError,
     NetworkError,
@@ -119,6 +120,12 @@ class MultiOrgNetwork:
     def get_organization(self, org_id: str) -> Organization | None:
         """Get organization by ID"""
         return self.organizations.get(org_id)
+
+
+def _organization_member_role(organization: Organization | None, user_id: str) -> str | None:
+    if organization is None:
+        return None
+    return member_role(organization.members, organization.org_id, user_id)
 
 
 def create_organization(

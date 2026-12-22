@@ -1,13 +1,10 @@
 """Chain construction factories injected into the hierarchy manager."""
 
+import importlib
 from collections.abc import Mapping
-from typing import TYPE_CHECKING
 
+from hierachain.core.identity_loader import NodeIdentity
 from hierachain.hierarchical.sub_chain import SubChain
-from hierachain.security.identity_loader import NodeIdentity
-
-if TYPE_CHECKING:
-    from hierachain.domains.chains.domain_chain import DomainChain
 
 
 def make_domain_chain(
@@ -17,10 +14,10 @@ def make_domain_chain(
     metadata: Mapping[str, object] | None = None,
     config: Mapping[str, object] | None = None,
     node_identity: NodeIdentity | None = None,
-) -> "DomainChain":
-    from hierachain.domains.chains.domain_chain import DomainChain
-
-    return DomainChain(
+) -> SubChain:
+    module = importlib.import_module("hierachain.domains.chains.domain_chain")
+    domain_chain = getattr(module, "DomainChain")
+    return domain_chain(
         name, domain_type, metadata=metadata, config=config, node_identity=node_identity
     )
 

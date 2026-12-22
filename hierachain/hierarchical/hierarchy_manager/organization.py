@@ -8,8 +8,11 @@ from collections.abc import Mapping
 from typing import TYPE_CHECKING
 
 from hierachain.hierarchical.channel import Organization as ChannelOrganization
-from hierachain.hierarchical.channel.types import member_role
-from hierachain.hierarchical.multi_org import Organization, create_organization
+from hierachain.hierarchical.multi_org import (
+    Organization,
+    _organization_member_role,
+    create_organization,
+)
 
 if TYPE_CHECKING:
     from hierachain.hierarchical.hierarchy_manager.contracts import HierarchyHost
@@ -19,12 +22,6 @@ if TYPE_CHECKING:
 def _is_organization_admin(organization: Organization | None, user_id: str) -> bool:
     """Resolve an administrator from the current, internally consistent member registry."""
     return _organization_member_role(organization, user_id) == "admin"
-
-
-def _organization_member_role(organization: Organization | None, user_id: str) -> str | None:
-    if organization is None:
-        return None
-    return member_role(organization.members, organization.org_id, user_id)
 
 
 def _trace_entity_history(

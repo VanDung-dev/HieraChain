@@ -14,13 +14,14 @@ from hierachain.consensus.ordering.storage import (
     _verify_chain_links,
 )
 from hierachain.hierarchical.hierarchy_manager.contracts import HierarchyHost
-from hierachain.hierarchical.main_chain.proofs import _refresh_durable_proofs
-from hierachain.hierarchical.main_chain.registry import restore_registrations
+from hierachain.hierarchical.main_chain.base import MainChain
+
+
+def _refresh_durable_proofs(chain: MainChain) -> None:
+    MainChain.refresh_durable_proofs(chain)
 
 
 def _restore_main_chain(self: HierarchyHost) -> None:
-    """Restore and verify the signed MainChain history before accepting proofs."""
-
     storage = self.storage
     if storage is None:
         raise RuntimeError("Durable main chain storage is unavailable")
@@ -30,20 +31,11 @@ def _restore_main_chain(self: HierarchyHost) -> None:
     rows = saved.get("chain", [])
     main = self.main_chain
     if rows:
-        blocks = [_block_from_dict(row, self.main_chain.trusted_public_keys) for row in rows]
+        blocks = [_block_from_dict(row, main.trusted_public_keys) for row in rows]
         if blocks[0].index != 0 or any(block.index != index for index, block in enumerate(blocks)):
             raise RuntimeError("Main chain block indices are incomplete")
         _verify_chain_links(blocks)
-        main.chain = blocks
-        main._rebuild_event_indexes()
-        _refresh_durable_proofs(main)
-        main.proof_sequence = main.proof_count
-
-        # Registration state is an in-memory index over signed MainChain
-        # events. Rebuild it before _restore_sub_chains reconnects children;
-        # otherwise every restart appends another registration event and can
-        # replace the original registration metadata.
-        restore_registrations(main)
+        MainChain.restore_chain_blocks(main, blocks)
     main._restore_pending_from_journal()
 
 

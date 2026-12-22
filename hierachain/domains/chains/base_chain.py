@@ -14,16 +14,16 @@ from abc import ABC, abstractmethod
 from collections.abc import Callable, Iterable, Mapping
 from typing import cast
 
+from hierachain.config.serialization import dumps_canonical_json, dumps_json, loads_json
 from hierachain.core.block import Block
+from hierachain.core.identity_loader import NodeIdentity
 from hierachain.core.utils import get_block_events as _get_block_events
-from hierachain.domains.chains import handlers as _handlers
+from hierachain.domains.chains.handlers import DomainEventHandlersMixin
 from hierachain.domains.events.base_event import BaseEvent
 from hierachain.domains.events.domain_event import DomainEvent
 from hierachain.hierarchical.sub_chain import SubChain
 from hierachain.hierarchical.sub_chain.snapshot import read_snapshot, verify_snapshot
 from hierachain.hierarchical.sub_chain.stats import DomainStatistics
-from hierachain.security.identity_loader import NodeIdentity
-from hierachain.serialization import dumps_canonical_json, dumps_json, loads_json
 
 logger = logging.getLogger(__name__)
 
@@ -35,7 +35,7 @@ class BaseDomainStatistics(DomainStatistics):
     event_handlers: int
 
 
-class BaseChain(SubChain, ABC):
+class BaseChain(DomainEventHandlersMixin, SubChain, ABC):
     """
     Abstract base class for domain-specific chains in the hierarchical Ledger.
     
@@ -458,14 +458,8 @@ class BaseChain(SubChain, ABC):
                 transaction_step="complete" if transaction_id is not None else None,
             )
     
-    def _handle_operation_start(self, event: BaseEvent) -> None:
-        _handlers._handle_operation_start(self, event)
     
-    def _handle_operation_complete(self, event: BaseEvent) -> None:
-        _handlers._handle_operation_complete(self, event)
     
-    def _handle_status_update(self, event: BaseEvent) -> None:
-        _handlers._handle_status_update(self, event)
     
     def _ensure_resource_list(self, entity_id: str, field: str) -> list[str]:
         """Ensure the entity has the requested resource list."""
@@ -474,20 +468,10 @@ class BaseChain(SubChain, ABC):
             raise TypeError("Entity resources must be a list")
         return resources
 
-    def _can_apply_resource_allocation(self, event: BaseEvent) -> bool:
-        return _handlers._can_apply_resource_allocation(self, event)
 
-    def _handle_resource_allocation(self, event: BaseEvent) -> None:
-        _handlers._handle_resource_allocation(self, event)
     
-    def _handle_quality_check(self, event: BaseEvent) -> None:
-        _handlers._handle_quality_check(self, event)
     
-    def _handle_approval(self, event: BaseEvent) -> None:
-        _handlers._handle_approval(self, event)
     
-    def _handle_compliance_check(self, event: BaseEvent) -> None:
-        _handlers._handle_compliance_check(self, event)
     
     def add_domain_rule(self, rule_name: str, rule_function: Callable[[Mapping[str, object], str], bool]) -> None:
         """

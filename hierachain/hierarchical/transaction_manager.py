@@ -15,8 +15,8 @@ from collections.abc import Callable, Iterable, Mapping
 from typing import Protocol, TypeGuard, cast, runtime_checkable
 
 from hierachain.config.settings import settings
-from hierachain.journal.journal import EventJournal
 from hierachain.hierarchical.types import CrossChainState, CrossChainTransaction
+from hierachain.journal.journal import EventJournal
 
 # Backward-compat re-exports
 CrossChainTransaction = CrossChainTransaction

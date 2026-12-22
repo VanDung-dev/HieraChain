@@ -16,13 +16,13 @@ import threading
 from _thread import RLock
 from collections.abc import Mapping
 
+from hierachain.core.identity_loader import NodeIdentity
 from hierachain.domains.chains.base_chain import BaseChain
 from hierachain.domains.chains.domain_operations import DomainOperationsMixin
 from hierachain.domains.chains.metrics import OperationMetricsTracker
 from hierachain.domains.chains.operation_validation import validate_operation_data
 from hierachain.domains.chains.transaction_operations import TransactionOperationsMixin
 from hierachain.domains.chains.tx_manager import PendingTransaction, TransactionManager
-from hierachain.security.identity_loader import NodeIdentity
 
 __all__ = ["DomainChain", "validate_operation_data"]
 

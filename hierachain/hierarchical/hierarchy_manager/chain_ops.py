@@ -3,15 +3,13 @@ from __future__ import annotations
 import logging
 from collections.abc import Mapping
 from copy import deepcopy
-from typing import TYPE_CHECKING, cast
+from typing import TYPE_CHECKING
 
 from hierachain.core.utils import get_block_events
 from hierachain.hierarchical.hierarchy_manager.contracts import HierarchyHost
-from hierachain.hierarchical.transaction_manager import TransactionParticipant
 
 if TYPE_CHECKING:
     from hierachain.cluster.cross_level_sync import _SyncSubChain
-    from hierachain.domains.chains.domain_chain import DomainChain
     from hierachain.hierarchical.sub_chain import SubChain
 
 logger = logging.getLogger(__name__)
@@ -110,10 +108,11 @@ class ChainOperationsMixin(HierarchyHost):
                         raise RuntimeError(
                             f"Failed to persist sub-chain metadata: {chain_name}"
                         )
-                self.sub_chains[chain_name] = cast("DomainChain", sub_chain)
+                self.sub_chains[chain_name] = sub_chain
                 if hasattr(sub_chain, "auto_proof_submission"):
-                    sub_chain.proof_submission_interval = self.proof_submission_interval
-                    sub_chain.auto_proof_submission = self.auto_proof_submission
+                    sub_chain.configure_proof_submission(
+                        self.proof_submission_interval, self.auto_proof_submission
+                    )
             except Exception:
                 if self.sub_chains.get(chain_name) is sub_chain:
                     del self.sub_chains[chain_name]
@@ -200,5 +199,8 @@ class ChainOperationsMixin(HierarchyHost):
                     for event in main_chain.pending_events
                     if event not in new_pending
                 ]
-            if getattr(sub_chain, "main_chain_connection", None) is main_chain:
-                sub_chain.main_chain_connection = previous_connection
+            rollback_connection = getattr(sub_chain, "rollback_main_chain_connection", None)
+            if callable(rollback_connection):
+                rollback_connection(main_chain, previous_connection)
+            elif getattr(sub_chain, "main_chain_connection", None) is main_chain:
+                setattr(sub_chain, "main_chain_connection", previous_connection)

@@ -3,10 +3,13 @@ from __future__ import annotations
 import time
 from collections.abc import Callable
 from dataclasses import dataclass
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Protocol
 from uuid import UUID
 
+from hierachain.config.serialization import dumps_canonical_json
 from hierachain.consensus.proof_of_authority import ProofOfAuthority
+from hierachain.core.block_verifier import get_block_verifier
+from hierachain.core.cryptographic import verify_signature
 from hierachain.hierarchical.federation_records import (
     FEDERATION_EVENT,
     AccessStatus,
@@ -25,15 +28,24 @@ from hierachain.hierarchical.federation_records import (
     UseRequest,
     receipt_message,
 )
-from hierachain.hierarchical.hierarchy_manager.organization import _organization_member_role
-from hierachain.security.security_utils import verify_signature
-from hierachain.security.verify.block_verifier import get_block_verifier
-from hierachain.serialization import dumps_canonical_json
+from hierachain.hierarchical.multi_org import _organization_member_role
 
 if TYPE_CHECKING:
     from hierachain.hierarchical.channel import Channel
     from hierachain.hierarchical.channel.ledger import ChannelLedger
-    from hierachain.hierarchical.hierarchy_manager.base import HierarchyManager
+
+
+class _HierarchyManagerView(Protocol):
+    federation_channel: str
+    storage: object | None
+    _closed: bool
+    organizations: dict[str, object]
+    chain_access: dict[str, dict[str, list[str]]]
+    _registry_lock: object
+
+    def get_channel(self, channel_id: str) -> Channel | None: ...
+
+    def get_sub_chain(self, name: str) -> object | None: ...
 
 
 class FederationConflict(ValueError):
@@ -148,8 +160,8 @@ class _FederationCache:
 
 
 class Federation:
-    def __init__(self, manager: HierarchyManager, clock: Callable[[], float] = time.time) -> None:
-        self._manager: HierarchyManager = manager
+    def __init__(self, manager: _HierarchyManagerView, clock: Callable[[], float] = time.time) -> None:
+        self._manager: _HierarchyManagerView = manager
         self._clock: Callable[[], float] = clock
         self._cache: _FederationCache | None = None
 
@@ -159,27 +171,27 @@ class Federation:
             raise FederationUnavailable("Federation requires a configured durable issuer channel")
         try:
             channel = manager.get_channel(manager.federation_channel)
-            if channel is None or len(channel.organizations) != 1:
+            issuer_org = channel.sole_organization_id() if channel is not None else None
+            if channel is None or issuer_org is None:
                 raise FederationUnavailable("Federation channel must have exactly one issuer organization")
-            issuer_org = next(iter(channel.organizations))
-            ledger = channel.ledger
-            with channel._lock:
-                if ledger._storage is not manager.storage:
+            ledger = channel.federated_ledger()
+            with channel.ledger_lock():
+                if ledger.storage_identity() is not manager.storage:
                     raise FederationUnavailable("Federation issuer channel has no durable ledger")
+                sequence = ledger.federation_sequence()
                 cache = self._cache
                 if cache is not None and cache.ledger is ledger and cache.issuer_org == issuer_org:
-                    if cache.sequence == ledger._sequence:
+                    if cache.sequence == sequence:
                         return channel, issuer_org, cache.state
-                    if cache.sequence > ledger._sequence:
+                    if cache.sequence > sequence:
                         raise FederationUnavailable("Federation ledger sequence moved backwards")
                     state, start, skip = cache.state, cache.blocks, cache.pending
                 else:
                     state, start, skip = _FederationState(), 0, 0
                 self._cache = None
-                for block in ledger.blocks[start:]:
-                    self._replay(state, channel, issuer_org, block.to_event_list()[skip:])
-                    skip = 0
-                self._replay(state, channel, issuer_org, ledger.current_block_events[skip:])
+                for events in ledger.federation_block_events(start, skip):
+                    self._replay(state, channel, issuer_org, events)
+                self._replay(state, channel, issuer_org, ledger.federation_pending_events(skip))
                 self._remember(ledger, issuer_org, state)
                 return channel, issuer_org, state
         except FederationUnavailable:
@@ -189,12 +201,13 @@ class Federation:
 
     def _remember(self, ledger: ChannelLedger, issuer_org: str, state: _FederationState) -> None:
         self._cache = _FederationCache(
-            ledger, issuer_org, ledger._sequence, len(ledger.blocks), len(ledger.current_block_events), state,
+            ledger, issuer_org, ledger.federation_sequence(), ledger.block_count(),
+            ledger.pending_event_count(), state,
         )
 
     @staticmethod
     def _replay(state: _FederationState, channel: Channel, issuer_org: str, events: list[dict[str, object]]) -> None:
-        identity = channel.ledger.node_identity
+        identity = channel.federated_ledger().node_identity
         for event in events:
             if event.get("event") != FEDERATION_EVENT:
                 continue
@@ -213,7 +226,7 @@ class Federation:
     ) -> SignedFederationRecord:
         if now < state.last_recorded_at:
             raise FederationUnavailable("Issuer clock is behind federation history")
-        identity = channel.ledger.node_identity
+        identity = channel.federated_ledger().node_identity
         record = FederationRecord(
             issuer_node=identity.node_id, issuer_org=issuer_org, channel_id=channel.channel_id,
             index=state.index, previous=state.head, recorded_at=now, payload=payload,
@@ -222,17 +235,16 @@ class Federation:
             record=record, signature=identity.signing_keypair.sign(dumps_canonical_json(record.model_dump(mode="json"))),
         )
         try:
-            if not channel.ledger.add_event({
+            if not channel.append_federation_event({
                 "entity_id": signed.digest(), "event": FEDERATION_EVENT, "timestamp": float(now),
                 "details": signed.model_dump(mode="json"),
             }):
                 raise FederationUnavailable("Federation record was not accepted")
             state.add(signed)
-            channel._on_event_appended()
         except Exception as exc:
             self._cache = None
             raise FederationUnavailable("Federation record could not be persisted") from exc
-        self._remember(channel.ledger, issuer_org, state)
+        self._remember(channel.federated_ledger(), issuer_org, state)
         return signed
 
     def _require_issuer(self, issuer_org: str, user_id: str) -> None:

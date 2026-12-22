@@ -8,7 +8,7 @@ import time
 from _thread import RLock
 from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
 from contextlib import contextmanager, nullcontext
-from typing import TYPE_CHECKING, Literal, Protocol, TypedDict, cast, runtime_checkable
+from typing import Literal, Protocol, TypedDict, cast, runtime_checkable
 
 from hierachain.cluster.cross_level_sync_types import (
     ConflictResolutionStrategy,
@@ -25,11 +25,7 @@ from hierachain.core.proof_contract import (
     ProofMainChain,
     find_proof_at_index,
     iter_proof_events,
-    proof_covered_block,
 )
-
-if TYPE_CHECKING:
-    from hierachain.hierarchical.main_chain.base import MainChain
 
 logger = logging.getLogger(__name__)
 
@@ -52,7 +48,7 @@ class _BlockHistory(Protocol):
 @runtime_checkable
 class _ProofSubmitter(Protocol):
     def submit_proof_to_main(
-        self, main_chain: MainChain, /, *, zk_proof: bytes | None = None, allow_replacement: bool = False,
+        self, main_chain: ProofMainChain, /, *, zk_proof: bytes | None = None, allow_replacement: bool = False,
     ) -> bool: ...
 
 
@@ -67,7 +63,7 @@ class _ProofRecorder(Protocol):
 
 class _SyncSubChain(ProofChain[ProofBlock], Protocol):
     def submit_proof_to_main(
-        self, main_chain: MainChain, /, *, zk_proof: bytes | None = None, allow_replacement: bool = False,
+        self, main_chain: ProofMainChain, /, *, zk_proof: bytes | None = None, allow_replacement: bool = False,
     ) -> bool: ...
 
 
@@ -228,11 +224,9 @@ def _verify_anchor_exists(
 
 
 def _persist_proof_anchor(
-    mainchain: MainChain, storage: object, subchain_id: str, state_root: str, proof_hash: str
+    mainchain: ProofMainChain, storage: object, subchain_id: str, state_root: str, proof_hash: str
 ) -> bool:
     """Finalize the proof and verify the persisted tip and newly appended blocks."""
-    from hierachain.hierarchical.main_chain.proofs import _persist_main_chain_blocks
-
     if storage is None or storage is not getattr(mainchain, "proof_storage", None) or not isinstance(
         storage, SyncStorage
     ):
@@ -246,7 +240,7 @@ def _persist_proof_anchor(
             return _find_anchor_block(mainchain, subchain_id, state_root, proof_hash) is not None
 
         checkpoint = getattr(mainchain, "_verified_proof_tip", None)
-        if not _persist_main_chain_blocks(mainchain):
+        if not mainchain.persist_main_chain_blocks():
             return False
         if checkpoint is not None and checkpoint[0] is storage and anchor.index < checkpoint[1]:
             return _verify_anchor_exists(mainchain, subchain_id, state_root, proof_hash)
@@ -473,7 +467,7 @@ class CrossLevelSyncManager:
 
         options = {"allow_replacement": True} if allow_replacement else {}
         if not subchain.submit_proof_to_main(
-            cast("MainChain", self._mainchain_ref), zk_proof=proof, **options,
+            cast(ProofMainChain, self._mainchain_ref), zk_proof=proof, **options,
         ):
             return self._handle_sync_failure(
                 "MainChain rejected or could not persist the Sub-chain proof", start_time

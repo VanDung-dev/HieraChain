@@ -2,15 +2,19 @@
 SubChain class — domain-specific blockchain for HieraChain.
 """
 
+from __future__ import annotations
+
 import copy
 import logging
+import math
 import os
 import re
 import threading
 import time
 from _thread import LockType, RLock
 from collections.abc import Callable, Mapping
-from typing import TYPE_CHECKING, cast
+from queue import Empty
+from typing import TYPE_CHECKING, Iterable, Sequence, TypedDict, cast
 
 if TYPE_CHECKING:
     from hierachain.hierarchical.main_chain.base import MainChain
@@ -28,34 +32,91 @@ from hierachain.core.blockchain import Blockchain
 from hierachain.core.event_contract import event_timestamp
 from hierachain.core.proof_contract import has_unanchored_events
 from hierachain.core.utils import validate_event_structure
-from hierachain.hierarchical.sub_chain import operations as _operations
-from hierachain.hierarchical.sub_chain.block import (
-    FinalizedSubChainBlock,
-    _consumer_loop,
-    _finalize_sub_chain_block_for_chain,
-    _flush_pending_and_finalize_for_sub_chain,
-    _process_and_finalize_single_block,
-)
-from hierachain.hierarchical.sub_chain.ordering import (
-    _sync_chain_for_sub_chain,
-)
-from hierachain.hierarchical.sub_chain.proof import (
-    ProofAcknowledgement,
-    _connect_sub_chain_to_main,
-    _reconcile_proof_acknowledgements,
-    _submit_proof_for_sub_chain,
-    _submit_proof_to_remote_main,
-    _update_local_state_after_proof,
-)
 from hierachain.hierarchical.sub_chain.snapshot import sign_snapshot, write_snapshot
 from hierachain.hierarchical.sub_chain.stats import (
     DomainStatistics,
     _get_domain_stats_summary,
 )
-from hierachain.security.identity_loader import NodeIdentity
-from hierachain.state.world_state import WorldState
+from hierachain.core.identity_loader import NodeIdentity
+from hierachain.adapters.database.contract import LedgerStorage
+from hierachain.core.event_contract import bound_internal_event_id
+from hierachain.core.proof_contract import is_proof_acknowledgement, proof_acknowledgement_id, registration_matches
+from hierachain.core.utils import create_event, sanitize_metadata_for_main_chain
+from hierachain.network.remote_anchor import (
+    RemoteAnchorError,
+    RemoteMainChainClient,
+    build_anchor_envelope,
+    load_anchor_receipt,
+    save_anchor_receipt,
+)
+from hierachain.security.zk_prover import ZKProver
+from hierachain.consensus.ordering.storage import _verify_chain_links
+from hierachain.hierarchical.sub_chain.snapshot import read_snapshot, verify_snapshot
+from hierachain.hierarchical.world_state import EntityState
+from hierachain.hierarchical.world_state import WorldState
 
 logger = logging.getLogger(__name__)
+
+
+class FinalizedSubChainBlock(TypedDict):
+    block_index: int
+    block_hash: str
+    events_count: int
+    finalized_at: float
+    domain_type: str
+
+
+class _ProofAcknowledgementDetails(TypedDict):
+    main_chain_name: str
+    proof_hash: str
+    block_index: int
+    submitted_at: float
+    zk_proof_included: bool
+
+
+class ProofAcknowledgement(TypedDict):
+    entity_id: str
+    event: str
+    event_id: str
+    details: _ProofAcknowledgementDetails
+
+
+def _short_hash(block: Block) -> str:
+    short = getattr(block, "short_hash", None)
+    if callable(short):
+        return short()
+    value = block.hash
+    return value[:16]
+
+
+def _main_chain_registered(main_chain: object, name: str) -> bool:
+    checker = getattr(main_chain, "is_sub_chain_registered", None)
+    if callable(checker):
+        return bool(checker(name))
+    registered = getattr(main_chain, "registered_sub_chains", ())
+    return name in registered
+
+
+def _main_chain_registration(main_chain: object, name: str) -> object:
+    getter = getattr(main_chain, "sub_chain_registration", None)
+    if callable(getter):
+        return getter(name)
+    metadata = getattr(main_chain, "sub_chain_metadata", {})
+    return metadata.get(name) if isinstance(metadata, dict) else None
+
+
+def _main_chain_proof_receipt(main_chain: object, name: str) -> Mapping[str, object]:
+    getter = getattr(main_chain, "latest_proof_receipt", None)
+    if callable(getter):
+        receipt = getter(name)
+        return receipt if isinstance(receipt, Mapping) else {}
+    receipts = getattr(main_chain, "latest_proofs", {})
+    receipt = receipts.get(name, {}) if isinstance(receipts, Mapping) else {}
+    return receipt if isinstance(receipt, Mapping) else {}
+
+
+def _consumer_loop(sub_chain: "SubChain") -> None:
+    SubChain._run_consumer_loop(sub_chain)
 
 
 class SubChain(Blockchain):
@@ -138,16 +199,24 @@ class SubChain(Blockchain):
         self.completed_operations: int = 0
 
         if hasattr(self.consensus, "add_authority"):
-            self.consensus.add_authority(
-                name,
-                {
-                    "role": "sub_chain_authority",
-                    "domain_type": domain_type,
-                    "permissions": ["domain_operations", "event_creation"],
-                    "created_at": time.time(),
-                    "public_key": self.node_identity.signing_public_key,
-                },
-            )
+            if isinstance(self.consensus, ProofOfFederation):
+                own_key_registered = any(
+                    metadata.get("public_key") == self.node_identity.signing_public_key
+                    for metadata in self.consensus.validator_metadata.values()
+                )
+            else:
+                own_key_registered = False
+            if not own_key_registered:
+                self.consensus.add_authority(
+                    name,
+                    {
+                        "role": "sub_chain_authority",
+                        "domain_type": domain_type,
+                        "permissions": ["domain_operations", "event_creation"],
+                        "created_at": time.time(),
+                        "public_key": self.node_identity.signing_public_key,
+                    },
+                )
 
         self.world_state: WorldState = WorldState()
         self._block_processing_lock: RLock = threading.RLock()
@@ -204,8 +273,7 @@ class SubChain(Blockchain):
 
     def _block_spacing_seconds(self) -> float:
         timing_factor = 0.5 if isinstance(self.consensus, ProofOfAuthority) else 0.8
-        interval = self.consensus.config.get("block_interval", 0.0)
-        return max(0.0, float(interval) * timing_factor)
+        return max(0.0, self.consensus.block_spacing() * timing_factor)
 
     def _projection_snapshot_data(self) -> dict[str, object]:
         return {"world_state": self.world_state.get_all_states()}
@@ -237,17 +305,24 @@ class SubChain(Blockchain):
         delay = previous_block.timestamp + interval - time.time()
         if delay > 0 and self._shutdown_event.wait(delay):
             raise RuntimeError("Sub-chain stopped during consensus finalization")
-        block.timestamp = time.time()
-        block.hash = block.calculate_hash()
+        block.refresh_header(time.time())
         if isinstance(self.consensus, ProofOfAuthority):
             finalized_block: Block = self.consensus.finalize_block(
                 block, self.name, private_key=self.node_identity.signing_keypair.private_key,
             )
         else:
-            finalized_block = finalize_with_quorum(self.consensus, block, self.name)
+            if isinstance(self.consensus, ProofOfFederation):
+                self.consensus.bind_consensus_storage(
+                    self.ordering_service.storage_handler.storage, self.name
+                )
+            try:
+                finalized_block = finalize_with_quorum(
+                    self.consensus, block, self.name, previous_block=previous_block
+                )
+            except RuntimeError as exc:
+                raise ValueError(f"Consensus rejected ordered block {block.index}") from exc
         # Authority signatures cover the original header, including its creator.
-        finalized_block.creator_id = block.creator_id
-        finalized_block.hash = finalized_block.calculate_hash()
+        finalized_block.adopt_creator(block.creator_id)
         if not self.consensus.validate_block(finalized_block, previous_block):
             raise ValueError(f"Consensus rejected ordered block {finalized_block.index}")
         return finalized_block
@@ -340,6 +415,10 @@ class SubChain(Blockchain):
             block_finalizer=self._finalize_ordered_block,
             retain_bootstrap=True,
         )
+        if isinstance(self.consensus, ProofOfFederation):
+            self.consensus.bind_consensus_storage(
+                self.ordering_service.storage_handler.storage, self.name
+            )
 
     def add_event(self, event: Mapping[str, object], *, internal: bool = False) -> str:
         """Add event to Sub-Chain."""
@@ -391,26 +470,24 @@ class SubChain(Blockchain):
 
         return result
 
+    def configure_proof_submission(self, interval: int, auto: bool) -> None:
+        if interval < 0 or not isinstance(auto, bool):
+            raise ValueError("Invalid proof submission configuration")
+        self.proof_submission_interval = interval
+        self.auto_proof_submission = auto
+
+    def rollback_main_chain_connection(self, main_chain: object, previous: object) -> None:
+        if self.main_chain_connection is main_chain:
+            self.main_chain_connection = previous
+
     def connect_to_main_chain(self, main_chain: "MainChain") -> bool:
-        return _connect_sub_chain_to_main(self, main_chain)
+        return SubChain._connect_sub_chain_to_main(self, main_chain)
 
-    def start_operation(self, entity_id: str, operation_type: str, details: Mapping[str, object] | None = None, transaction_id: str | None = None) -> bool:
-        return _operations.start_operation(self, entity_id, operation_type, details, transaction_id)
 
-    def complete_operation(self, entity_id: str, operation_type: str, result: Mapping[str, object] | None = None, transaction_id: str | None = None) -> bool:
-        return _operations.complete_operation(self, entity_id, operation_type, result, transaction_id)
 
-    def start_domain_operation(self, entity_id: str, operation_type: str, details: Mapping[str, object] | None = None, transaction_id: str | None = None) -> bool:
-        return _operations.start_domain_operation(self, entity_id, operation_type, details, transaction_id)
 
-    def complete_domain_operation(self, entity_id: str, operation_type: str, result: Mapping[str, object] | None = None, transaction_id: str | None = None) -> bool:
-        return _operations.complete_domain_operation(self, entity_id, operation_type, result, transaction_id)
 
-    def _status_update_details(self, old_status: str, new_status: str, reason: str | None, details: Mapping[str, object] | None) -> dict[str, object]:
-        return _operations._status_update_details(self, old_status, new_status, reason, details)
 
-    def update_entity_status(self, entity_id: str, status: str, details: Mapping[str, object] | None = None, reason: str | None = None) -> bool:
-        return _operations.update_entity_status(self, entity_id, status, details, reason)
 
     def submit_proof_to_main(
         self,
@@ -424,8 +501,8 @@ class SubChain(Blockchain):
         # read-back form one per-SubChain operation. The inherited lock is an
         # RLock because proof submission re-enters normal chain operations.
         with self.lock:
-            return _submit_proof_for_sub_chain(
-                self, main_chain, metadata_filter, zk_proof, allow_replacement=allow_replacement,
+            return SubChain._submit_proof_for_sub_chain(self, 
+                main_chain, metadata_filter, zk_proof, allow_replacement=allow_replacement,
             )
 
     def submit_proof_to_remote_mainchain(
@@ -436,11 +513,11 @@ class SubChain(Blockchain):
     ) -> bool:
         """Anchor the latest block proof on a remote Main Chain over HTTP."""
         with self.lock:
-            return _submit_proof_to_remote_main(self, client, metadata_filter, zk_proof)
+            return SubChain._submit_proof_to_remote_main(self, client, metadata_filter, zk_proof)
 
     def acknowledge_durable_proof(self, main_chain: "MainChain", block: Block) -> None:
         with self.lock:
-            _update_local_state_after_proof(self, main_chain, block, None)
+            SubChain._update_local_state_after_proof(self, main_chain, block, None)
 
     def should_submit_proof(self) -> bool:
         current_time = time.time()
@@ -456,7 +533,7 @@ class SubChain(Blockchain):
 
     def auto_submit_proof_if_needed(self) -> bool:
         with self.lock:
-            _reconcile_proof_acknowledgements(self, force=False)
+            SubChain._reconcile_proof_acknowledgements(self, force=False)
             if (
                 not self.auto_proof_submission
                 or self.main_chain_connection is None
@@ -497,19 +574,961 @@ class SubChain(Blockchain):
 
     def finalize_sub_chain_block(self) -> FinalizedSubChainBlock | None:
         with self._async_sync_lock:
-            return _finalize_sub_chain_block_for_chain(self)
+            return SubChain._finalize_sub_chain_block_for_chain(self)
 
     def _process_and_finalize_block(self, block: Block) -> bool:
-        return _process_and_finalize_single_block(self, block)
+        return SubChain._process_and_finalize_single_block(self, block)
 
     def flush_pending_and_finalize(self, timeout: float = 3.0) -> FinalizedSubChainBlock | None:
-        return _flush_pending_and_finalize_for_sub_chain(self, timeout)
+        return SubChain._flush_pending_and_finalize_for_sub_chain(self, timeout)
 
     def _force_ordering_block_creation(self, timeout: float) -> None:
         self.ordering_service.force_block_creation(timeout=timeout)
 
     def sync_chain(self) -> None:
-        _sync_chain_for_sub_chain(self)
+        self._sync_chain()
+
+    def _process_and_finalize_single_block(self, block: "Block") -> bool:
+        """Apply an already finalized, signed and persisted ordering block unchanged."""
+        with self.block_processing_lock:
+            if self.add_block(block):
+                self._apply_committed_block(block)
+                self._maybe_write_snapshot(block)
+                committed_ids = {
+                    event.get("event_id")
+                    for event in block.to_event_list()
+                    if isinstance(event.get("event_id"), str)
+                }
+                if committed_ids:
+                    with self.lock:
+                        self.pending_events[:] = [
+                            pending
+                            for pending in self.pending_events
+                            if pending.get("event_id") not in committed_ids
+                        ]
+                self.auto_submit_proof_if_needed()
+                return True
+            self.ordering_service.status = OrderingStatus.MAINTENANCE
+            signal_stop = getattr(self.ordering_service, "signal_stop", None)
+            if callable(signal_stop):
+                signal_stop()
+            else:
+                getattr(self.ordering_service, "should_stop").set()
+        logger.error("Failed to add ordered block %d", block.index)
+        return False
+
+    def _finalize_sub_chain_block_for_chain(self) -> FinalizedSubChainBlock | None:
+        """Finalize and return a block for the Main Chain."""
+        last_block: Block | None = None
+
+        # Serialize dequeue and application so concurrent flush/consumer calls keep FIFO order.
+        with self.block_processing_lock:
+            while True:
+                block = self.ordering_service.get_next_block()
+                if not block:
+                    break
+                if not SubChain._process_and_finalize_single_block(self, block):
+                    break
+                last_block = block
+
+        if last_block is None:
+            return None
+
+        return {
+            "block_index": last_block.index,
+            "block_hash": last_block.hash,
+            "events_count": last_block.event_count(),
+            "finalized_at": time.time(),
+            "domain_type": self.domain_type,
+        }
+
+    def _flush_pending_and_finalize_for_sub_chain(
+        self, timeout: float
+    ) -> FinalizedSubChainBlock | None:
+        """Flush pending events and finalize the block."""
+        logger.debug("flush_pending_and_finalize for %s", self.name)
+        initial_len = len(self.chain)
+        if not self.ordering_service.force_block_creation(timeout=timeout):
+            return None
+
+        with self.block_processing_lock:
+            result = SubChain._finalize_sub_chain_block_for_chain(self)
+            if result is not None:
+                self._write_snapshot_now()
+                return result
+            if len(self.chain) <= initial_len:
+                return None
+            last_block = self.chain[-1]
+            self._write_snapshot_now()
+            return {
+                "block_index": last_block.index,
+                "block_hash": last_block.hash,
+                "events_count": last_block.event_count(),
+                "finalized_at": time.time(),
+                "domain_type": self.domain_type,
+            }
+
+    def _run_consumer_loop(self) -> None:
+        """Background loop to continuously pull and finalize blocks."""
+        while self.running and not self.is_shutting_down:
+            try:
+                finalized = self.finalize_sub_chain_block()
+                if finalized is None and self.ordering_service.status == OrderingStatus.ACTIVE:
+                    self.auto_submit_proof_if_needed()
+                self._shutdown_event.wait(0.5)
+            except Exception as e:
+                logger.error("Error in block consumer loop: %s", e)
+                self._shutdown_event.wait(1.0)
+
+    def _check_divergence_and_rehydrate(
+        self, latest_local: Block, latest_db: Block
+    ) -> bool:
+        """Check for state divergence between local and database. Returns True if rehydrate is needed."""
+        if latest_local.index > latest_db.index:
+            local_at_db_tip = next(
+                (block for block in getattr(self, "chain", []) if block.index == latest_db.index),
+                None,
+            )
+            if local_at_db_tip is None or local_at_db_tip.hash != latest_db.hash:
+                logger.warning(
+                    "Chain %s has divergent state! DB index: %d, DB hash: %s, local hash: %s. Will rehydrate.",
+                    self.name,
+                    latest_db.index,
+                    _short_hash(latest_db),
+                    _short_hash(local_at_db_tip) if local_at_db_tip else "None",
+                )
+                return True
+            logger.info(
+                "Chain %s already up to date with more blocks. Local index: %d, DB index: %d",
+                self.name, latest_local.index, latest_db.index,
+            )
+            return False
+
+        if latest_local.index == latest_db.index:
+            local_hash = latest_local.hash
+            db_hash = latest_db.hash
+            if local_hash == db_hash:
+                logger.info(
+                    "Chain %s already up to date. Local index: %d, hash: %s",
+                    self.name, latest_local.index, _short_hash(latest_local),
+                )
+                return False
+            logger.warning(
+                "Chain %s has divergent block at index %d! Local hash: %s, DB hash: %s. Rehydrating.",
+                self.name, latest_local.index,
+                _short_hash(latest_local),
+                _short_hash(latest_db)
+            )
+            return True
+
+        return True
+
+    def _snapshot_tip(
+        self, chain_name: str, blocks: list[Block], public_key_hex: str
+    ) -> tuple[str, int, dict[str, EntityState]] | None:
+        snapshot = read_snapshot(chain_name)
+        if snapshot is None or snapshot.get("version") != 1:
+            return None
+        if snapshot.get("chain_name") != chain_name or not verify_snapshot(snapshot, public_key_hex):
+            logger.warning("Discarding unsigned or invalid snapshot for chain %s", chain_name)
+            return None
+        tip_index = snapshot.get("tip_index")
+        tip_hash = snapshot.get("tip_hash")
+        states = snapshot.get("world_state")
+        if (
+            type(tip_index) is not int
+            or not isinstance(tip_hash, str)
+            or not isinstance(states, dict)
+            or any(not isinstance(state, dict) for state in states.values())
+            or not 0 <= tip_index < len(blocks)
+        ):
+            return None
+        block = blocks[tip_index]
+        if block.index != tip_index or block.hash != tip_hash:
+            return None
+        return tip_hash, tip_index, cast(dict[str, EntityState], states)
+
+    def _apply_rehydrated_blocks(self, all_blocks: list[Block]) -> None:
+        """Refresh local state from blocks verified by the ordering storage handler."""
+        if all_blocks and (
+            all_blocks[0].previous_hash != "0"
+            or any(type(block.index) is not int or block.index != index for index, block in enumerate(all_blocks))
+        ):
+            raise ValueError(f"Chain {self.name} has an invalid block sequence during rehydration")
+        _verify_chain_links(all_blocks)
+        snapshot_tip = SubChain._snapshot_tip(self, 
+            self.name, all_blocks,
+            self.node_identity.block_signing_keypair.public_key,
+        )
+        with self.lock:
+            self.chain.clear()
+            self.world_state.clear()
+            for block in all_blocks:
+                self.chain.append(block)
+            if snapshot_tip is not None:
+                tip_hash, tip_index, states = snapshot_tip
+                self.world_state.restore(states, tip_index, tip_hash)
+                for block in all_blocks[tip_index + 1:]:
+                    self.world_state.apply_block(block)
+            else:
+                for block in all_blocks:
+                    self.world_state.apply_block(block)
+            rebuild_endorsed = getattr(self.consensus, "rebuild_endorsed_hashes", None)
+            if callable(rebuild_endorsed):
+                rebuild_endorsed(all_blocks)
+            Blockchain._rebuild_event_indexes(self)
+
+    def _rehydrate_chain_from_ordering_service(
+        self, _latest_block_os: Block | None
+    ) -> None:
+        """Rehydrate the local chain from the Ordering Service."""
+        ordering_service = self.ordering_service
+        all_blocks: list[Block] | None = ordering_service.take_bootstrap_blocks()
+        if all_blocks is None:
+            loader = getattr(ordering_service, "persisted_blocks", None)
+            if callable(loader):
+                all_blocks = loader(start_index=0)
+            else:
+                storage_handler = getattr(ordering_service, "storage_handler")
+                all_blocks = storage_handler.get_blocks_from_db(start_index=0)
+
+        if not all_blocks:
+            return
+
+        latest_local = self.get_latest_block()
+        latest_db = all_blocks[-1]
+
+        should_rehydrate = SubChain._check_divergence_and_rehydrate(self, latest_local, latest_db)
+        if not should_rehydrate:
+            return
+
+        SubChain._apply_rehydrated_blocks(self, all_blocks)
+
+        logger.info(
+            "Rehydrated %d blocks from Ordering Service. Latest index: %d",
+            len(all_blocks), all_blocks[-1].index if all_blocks else 0,
+        )
+
+    def _sync_chain(self) -> None:
+        """Synchronize local chain with Ordering Service (Rehydration)."""
+        SubChain._rehydrate_chain_from_ordering_service(self, None)
+        SubChain._discard_rehydrated_blocks_from_queue(self)
+
+    def _discard_rehydrated_blocks_from_queue(self) -> None:
+        """Drop queued blocks already present in the rehydrated chain."""
+        # Called from SubChain.__init__ before registration or consumer startup, so
+        # no caller can submit new events while this startup queue is reconciled.
+        queue = self.ordering_service.commit_queue
+        rehydrated_hashes = {block.index: block.hash for block in self.chain}
+        pending_blocks = []
+        conflicting_indexes = []
+
+        while True:
+            try:
+                block = queue.get_nowait()
+            except Empty:
+                break
+
+            queue.task_done()
+            if block.index not in rehydrated_hashes:
+                pending_blocks.append(block)
+            elif block.hash != rehydrated_hashes[block.index]:
+                pending_blocks.append(block)
+                conflicting_indexes.append(block.index)
+
+        for block in pending_blocks:
+            queue.put(block)
+
+        if conflicting_indexes:
+            raise ValueError(
+                "Queued ordering blocks conflict with rehydrated blocks: "
+                f"{conflicting_indexes}"
+            )
+
+    def start_operation(self,
+        entity_id: str,
+        operation_type: str,
+        details: Mapping[str, object] | None = None,
+        transaction_id: str | None = None,
+    ) -> bool:
+        event = create_event(
+            entity_id=entity_id,
+            event_type="operation_start",
+            details={
+                "operation_type": operation_type,
+                "domain_type": self.domain_type,
+                "started_by": self.name,
+                "operation_details": details or {},
+                "started_at": time.time()
+            }
+        )
+        if transaction_id is not None:
+            event["transaction_id"] = transaction_id
+            event["transaction_step"] = "start"
+
+        self.add_event(event)
+        return True
+
+    def complete_operation(self,
+        entity_id: str,
+        operation_type: str,
+        result: Mapping[str, object] | None = None,
+        transaction_id: str | None = None,
+    ) -> bool:
+        event = create_event(
+            entity_id=entity_id,
+            event_type="operation_complete",
+            details={
+                "operation_type": operation_type,
+                "domain_type": self.domain_type,
+                "completed_by": self.name,
+                "result": result or {},
+                "completed_at": time.time()
+            }
+        )
+        if transaction_id is not None:
+            event["transaction_id"] = transaction_id
+            event["transaction_step"] = "complete"
+
+        self.add_event(event)
+        self.completed_operations += 1
+        return True
+
+    def start_domain_operation(self,
+        entity_id: str,
+        operation_type: str,
+        details: Mapping[str, object] | None = None,
+        transaction_id: str | None = None,
+    ) -> bool:
+        return self.start_operation(
+            entity_id, operation_type, details, transaction_id=transaction_id
+        )
+
+    def complete_domain_operation(self,
+        entity_id: str,
+        operation_type: str,
+        result: Mapping[str, object] | None = None,
+        transaction_id: str | None = None,
+    ) -> bool:
+        return self.complete_operation(
+            entity_id, operation_type, result, transaction_id=transaction_id
+        )
+
+    def _status_update_details(self,
+        old_status: str,
+        new_status: str,
+        reason: str | None,
+        details: Mapping[str, object] | None,
+    ) -> dict[str, object]:
+        return {
+            "old_status": old_status,
+            "new_status": new_status,
+            "reason": reason,
+            "status_changed_at": time.time(),
+            "domain_type": self.domain_type,
+            "updated_by": self.name,
+            "status_details": details or {},
+        }
+
+    def update_entity_status(self,
+        entity_id: str,
+        status: str,
+        details: Mapping[str, object] | None = None,
+        reason: str | None = None,
+    ) -> bool:
+        event = create_event(
+            entity_id=entity_id,
+            event_type="status_update",
+            details=self._status_update_details(
+                "unknown", status, reason, details
+            ),
+        )
+
+        self.add_event(event)
+        return True
+
+    def _generate_zk_proof(self, name: str, chain: Sequence[Block], latest_block: Block) -> bytes | None:
+        """Generate ZK proof for the latest block transition with retries."""
+        if not settings.ENABLE_ZK_PROOFS:
+            return None
+
+        old_state_root = SubChain._get_old_state_root(self, chain)
+        new_state_root = latest_block.merkle_root or latest_block.hash
+
+        max_attempts = 3
+        for attempt in range(max_attempts):
+            result = SubChain._try_generate_proof(self, 
+                name, old_state_root, new_state_root, latest_block, attempt, max_attempts
+            )
+
+            if result is not None:
+                return result
+
+            SubChain._sleep_with_backoff(self, attempt, max_attempts)
+
+        logger.error(
+            "Failed to generate ZK proof for block %d after %d attempts",
+            latest_block.index, max_attempts
+        )
+        return None
+
+    def _get_old_state_root(self, chain: Sequence[Block]) -> str:
+        """Get the state root from the previous block."""
+        previous_block = chain[-2] if len(chain) > 1 else None
+        if previous_block is not None:
+            return previous_block.merkle_root
+        return "genesis"
+
+    def _try_generate_proof(
+        self,
+        name: str,
+        old_state_root: str,
+        new_state_root: str,
+        latest_block: Block,
+        attempt: int,
+        max_attempts: int
+    ) -> bytes | None:
+        """Attempt to generate a ZK proof once."""
+        try:
+            prover = ZKProver(mode=settings.ZK_MODE)
+            events = (
+                latest_block.to_event_list()
+                if hasattr(latest_block, "to_event_list")
+                else []
+            )
+            result = prover.generate_proof(
+                old_state_root=old_state_root,
+                new_state_root=new_state_root,
+                block_index=latest_block.index,
+                events=events,
+                sub_chain_name=name,
+            )
+
+            if result.success:
+                logger.info(
+                    "Generated ZK proof for block %d in %.2fms (Attempt %d/%d)",
+                    latest_block.index, result.generation_time_ms, attempt + 1, max_attempts
+                )
+                return result.proof
+
+            logger.warning(
+                "ZK proof generation failed for block %d on attempt %d/%d: %s",
+                latest_block.index, attempt + 1, max_attempts, result.error,
+            )
+            return None
+
+        except Exception as e:
+            logger.error(
+                "ZK proof generation error for block %d on attempt %d/%d: %s",
+                latest_block.index, attempt + 1, max_attempts, e,
+            )
+            return None
+
+    def _sleep_with_backoff(self, attempt: int, max_attempts: int) -> None:
+        """Sleep with exponential backoff between retry attempts."""
+        if attempt < max_attempts - 1:
+            time.sleep(1.0 * (attempt + 1))
+
+    def _generate_default_proof_metadata(
+        self,
+        chain: Sequence[Block],
+        domain_type: str,
+        latest_block_index: int,
+        completed_ops: int
+    ) -> dict[str, object]:
+        """Generate default proof metadata for Main Chain submission."""
+        recent_events: list[dict[str, object]] = []
+        for block in chain[-5:]:
+            events = block.to_event_list()
+            recent_events.extend(events)
+
+        event_counts: dict[str, int] = {}
+        entity_count = set()
+
+        for event in recent_events:
+            event_type = event.get("event", "unknown")
+            if not isinstance(event_type, str):
+                raise TypeError("Proof event type must be a string")
+            event_counts[event_type] = event_counts.get(event_type, 0) + 1
+
+            if event.get("entity_id") is not None:
+                entity_count.add(event["entity_id"])
+
+        metadata = {
+            "domain_type": domain_type,
+            "latest_block_index": latest_block_index,
+            "total_blocks": len(chain),
+            "recent_events": len(recent_events),
+            "unique_entities": len(entity_count),
+            "completed_operations": completed_ops,
+            "event_types": list(event_counts.keys()),
+            "proof_timestamp": time.time(),
+        }
+
+        return sanitize_metadata_for_main_chain(metadata)
+
+    def _submit_proof_for_sub_chain(
+        self,
+        main_chain: MainChain,
+        metadata_filter: Callable[[SubChain], Mapping[str, object]] | None,
+        zk_proof: bytes | None = None,
+        *,
+        allow_replacement: bool = False,
+    ) -> bool:
+        """Submit a cryptographic proof to the Main Chain."""
+        storage_getter = getattr(main_chain, "durable_proof_storage", None)
+        storage: object = storage_getter() if callable(storage_getter) else getattr(main_chain, "proof_storage", None)
+        if not isinstance(storage, LedgerStorage):
+            logger.error("Cannot submit proof without durable MainChain storage")
+            return False
+        if not self.chain or len(self.chain) <= 1:
+            logger.debug("SubChain has only genesis block. Aborting proof.")
+            return False
+
+        latest_block = self.get_latest_block()
+        logger.debug(
+            "SubChain %s submitting proof. "
+            "Chain length: %d. Block index: %d",
+            self.name, len(self.chain), latest_block.index,
+        )
+
+        if not latest_block.hash or latest_block.hash == "0" * 64:
+            logger.warning(
+                "SubChain %s: Cannot submit proof - latest block %d not finalized (hash=%s)",
+                self.name, latest_block.index, latest_block.hash
+            )
+            return False
+
+        if latest_block.index < 0:
+            logger.warning(
+                "SubChain %s: Cannot submit proof - latest block has invalid index %d",
+                self.name, latest_block.index
+            )
+            return False
+
+        metadata: object = (
+            metadata_filter(self)
+            if metadata_filter
+            else SubChain._generate_default_proof_metadata(self, 
+                self.chain,
+                self.domain_type,
+                latest_block.index,
+                self.completed_operations,
+            )
+        )
+        if not isinstance(metadata, dict):
+            return False
+        state_root = latest_block.merkle_root or latest_block.hash
+        metadata = {
+            **metadata,
+            "previous_merkle_root": SubChain._get_old_state_root(self, self.chain),
+            "latest_merkle_root": state_root,
+            "latest_block_index": latest_block.index,
+        }
+
+        if zk_proof is None:
+            zk_proof = SubChain._generate_zk_proof(self, 
+                self.name, self.chain, latest_block
+            )
+        if zk_proof is None and settings.ZK_PROOF_REQUIRED_FOR_MAINCHAIN:
+            return False
+
+        options = {"allow_replacement": True} if allow_replacement else {}
+        if not main_chain.add_proof(
+            sub_chain_name=self.name, proof_hash=latest_block.hash,
+            metadata=metadata, zk_proof=zk_proof, **options,
+        ):
+            return False
+
+        try:
+            persist_anchor = getattr(main_chain, "persist_proof_anchor", None)
+            if not callable(persist_anchor):
+                return False
+            durable = persist_anchor(
+                storage, self.name, state_root, latest_block.hash
+            )
+        except Exception:
+            logger.exception("Could not verify durable proof for %s", self.name)
+            return False
+        if not durable:
+            return False
+        SubChain._update_local_state_after_proof(self, main_chain, latest_block, zk_proof)
+        return True
+
+    def _queue_remote_acknowledgement(
+        self, main_chain_name: str, block: Block, zk_proof_included: bool,
+    ) -> None:
+        """Queue the local proof-submitted acknowledgement for a remote anchor."""
+        event_id = proof_acknowledgement_id(self.name, block.index, block.hash)
+        self._pending_proof_acknowledgements.setdefault(event_id, {
+            "entity_id": self.name,
+            "event": "proof_submitted",
+            "event_id": event_id,
+            "details": {
+                "main_chain_name": main_chain_name,
+                "proof_hash": block.hash,
+                "block_index": block.index,
+                "submitted_at": block.timestamp,
+                "zk_proof_included": zk_proof_included,
+            },
+        })
+        SubChain._reconcile_proof_acknowledgements(self)
+
+    def _submit_proof_to_remote_main(
+        self,
+        client: RemoteMainChainClient,
+        metadata_filter: Callable[[SubChain], Mapping[str, object]] | None = None,
+        zk_proof: bytes | None = None,
+    ) -> bool:
+        """Anchor the latest block proof on a remote Main Chain over HTTP."""
+        if not self.chain or len(self.chain) <= 1:
+            logger.debug("SubChain has only genesis block. Aborting remote anchor.")
+            return False
+
+        latest_block = self.get_latest_block()
+        if not latest_block.hash or latest_block.hash == "0" * 64:
+            logger.warning(
+                "SubChain %s: Cannot anchor remotely - latest block %d not finalized (hash=%s)",
+                self.name, latest_block.index, latest_block.hash,
+            )
+            return False
+        if latest_block.index < 0:
+            logger.warning(
+                "SubChain %s: Cannot anchor remotely - latest block has invalid index %d",
+                self.name, latest_block.index,
+            )
+            return False
+
+        device_id = latest_block.creator_id
+        if not isinstance(device_id, str) or not device_id:
+            logger.warning(
+                "SubChain %s: Cannot anchor remotely - latest block has no creator identity",
+                self.name,
+            )
+            return False
+
+        existing_receipt = load_anchor_receipt(self.name)
+        if (
+            existing_receipt is not None
+            and existing_receipt["block_index"] == latest_block.index
+            and existing_receipt["proof_hash"] == latest_block.hash
+        ):
+            SubChain._queue_remote_acknowledgement(self, 
+                existing_receipt["main_chain_name"], latest_block, zk_proof is not None,
+            )
+            return True
+
+        metadata: object = (
+            metadata_filter(self)
+            if metadata_filter
+            else SubChain._generate_default_proof_metadata(self, 
+                self.chain,
+                self.domain_type,
+                latest_block.index,
+                self.completed_operations,
+            )
+        )
+        if not isinstance(metadata, dict):
+            return False
+        state_root = latest_block.merkle_root or latest_block.hash
+        metadata = {
+            **metadata,
+            "previous_merkle_root": SubChain._get_old_state_root(self, self.chain),
+            "latest_merkle_root": state_root,
+            "latest_block_index": latest_block.index,
+        }
+
+        if zk_proof is None:
+            zk_proof = SubChain._generate_zk_proof(self, self.name, self.chain, latest_block)
+        if zk_proof is None and settings.ZK_PROOF_REQUIRED_FOR_MAINCHAIN:
+            return False
+
+        envelope = build_anchor_envelope(
+            device_id=device_id,
+            sub_chain=self.name,
+            domain_type=self.domain_type,
+            block=latest_block,
+            metadata=metadata,
+            signing_keypair=self.node_identity.block_signing_keypair,
+            zk_proof=zk_proof,
+        )
+        try:
+            receipt = client.submit_anchor(envelope)
+        except RemoteAnchorError as exc:
+            logger.warning(
+                "Remote anchor for %s block %d failed: %s",
+                self.name, latest_block.index, exc,
+            )
+            return False
+
+        try:
+            save_anchor_receipt(self.name, receipt)
+        except OSError:
+            logger.exception("Could not persist remote anchor receipt for %s", self.name)
+
+        self.last_proof_submission = time.time()
+        self.last_proof_block_index = latest_block.index
+        SubChain._queue_remote_acknowledgement(self, 
+            receipt["main_chain_name"], latest_block, zk_proof is not None,
+        )
+        return True
+
+    def _update_local_state_after_proof(
+        self,
+        main_chain: MainChain,
+        latest_block: Block,
+        zk_proof: bytes | None,
+        now: float | None = None,
+    ) -> None:
+        """Update local state after successful proof submission."""
+        receipt = _main_chain_proof_receipt(main_chain, self.name)
+        matches = receipt.get("proof_hash") == latest_block.hash
+        if latest_block.index > self.last_proof_block_index:
+            timestamp = receipt.get("timestamp") if matches else None
+            fallback = time.time() if now is None else now
+            self.last_proof_submission = timestamp if isinstance(timestamp, (int, float)) else fallback
+            self.last_proof_block_index = latest_block.index
+        SubChain._queue_proof_acknowledgement(self, 
+            main_chain, latest_block,
+            bool(receipt.get("zk_proof_included", zk_proof is not None)) if matches else zk_proof is not None,
+        )
+        SubChain._reconcile_proof_acknowledgements(self, now=now)
+
+    def _queue_proof_acknowledgement(
+        self, main_chain: MainChain, block: Block, zk_proof_included: bool,
+    ) -> None:
+        event_id = proof_acknowledgement_id(self.name, block.index, block.hash)
+        self._pending_proof_acknowledgements.setdefault(event_id, {
+            "entity_id": self.name,
+            "event": "proof_submitted",
+            "event_id": event_id,
+            "details": {
+                "main_chain_name": main_chain.name,
+                "proof_hash": block.hash,
+                "block_index": block.index,
+                "submitted_at": block.timestamp,
+                "zk_proof_included": zk_proof_included,
+            },
+        })
+
+    def _reconcile_proof_acknowledgements(
+        self, *, force: bool = True, now: float | None = None
+    ) -> None:
+        pending = self._pending_proof_acknowledgements
+        if not pending or (not force and time.monotonic() < self._next_proof_acknowledgement_attempt):
+            return
+        event_time = time.time() if now is None else now
+        retry: bool = False
+        for original_id, proof_event in list(pending.items()):
+            try:
+                status = self.ordering_service.get_event_status(original_id, require_durable_rejection=True)
+                if status is not None and status["status"] == "ordered":
+                    del pending[original_id]
+                    continue
+                event_id: object = original_id
+                if status is not None and status["status"] == "rejected":
+                    details = proof_event["details"]
+                    event_id = proof_acknowledgement_id(
+                        self.name, details["block_index"], details["proof_hash"], replacement=True,
+                    )
+                self.add_event(
+                    {**proof_event, "event_id": event_id, "timestamp": event_time}, internal=True
+                )
+            except Exception:
+                logger.exception("Could not acknowledge durable MainChain proof %s on %s", original_id, self.name)
+                retry = True
+                continue
+            del pending[original_id]
+        self._next_proof_acknowledgement_attempt = time.monotonic() + 5.0 if retry else 0.0
+
+    def _restore_proof_acknowledgements(self, main_chain: MainChain) -> None:
+        get_proofs: Callable[[str], Iterable[Mapping[str, object]]] | None = getattr(
+            main_chain, "get_proofs_by_sub_chain", None,
+        )
+        if not callable(get_proofs) or not hasattr(self, "_pending_proof_acknowledgements"):
+            return
+        completed: set[tuple[object, object]] = set()
+        for block in self.chain:
+            for event in block.to_event_list():
+                details = event.get("details")
+                if (
+                    isinstance(details, dict)
+                    and event.get("entity_id") == self.name
+                    and is_proof_acknowledgement(event)
+                ):
+                    completed.add((details["block_index"], details["proof_hash"]))
+        for proof in get_proofs(self.name):
+            metadata = cast(Mapping[str, object], proof["metadata"])
+            proof_details = cast(Mapping[str, object], proof["details"])
+            index = metadata.get("latest_block_index")
+            proof_hash = proof_details.get("proof_hash")
+            if (
+                type(index) is int and 0 <= index < len(self.chain)
+                and self.chain[index].hash == proof_hash and (index, proof_hash) not in completed
+            ):
+                SubChain._queue_proof_acknowledgement(self, main_chain, self.chain[index], proof.get("zk_proof") is not None)
+
+    def _connect_sub_chain_to_main(self, main_chain: MainChain) -> bool:
+        """Connect a Sub-Chain to the Main Chain."""
+        previous_connection = self.main_chain_connection
+        try:
+            name = self.name
+            main_name = main_chain.name
+            registered = _main_chain_registered(main_chain, name)
+            registration: object = _main_chain_registration(main_chain, name)
+
+            if registered:
+                if not registration_matches(registration, name, self.domain_type):
+                    return False
+            else:
+                connected_at = time.time()
+                proposed_metadata: dict[str, object] = {
+                    "domain_type": self.domain_type,
+                    "sub_chain_name": name,
+                    "connected_at": connected_at,
+                    "capabilities": ["domain_operations", "proof_submission"],
+                    "public_key": self.node_identity.signing_public_key,
+                }
+                if not main_chain.register_sub_chain(name, proposed_metadata):
+                    # A concurrent or previously durable registration may have
+                    # appeared since the first membership check. Reuse it only
+                    # when its signed domain identity agrees with this child.
+                    if not _main_chain_registered(main_chain, name):
+                        return False
+                    registration = _main_chain_registration(main_chain, name)
+                    if not registration_matches(registration, name, self.domain_type):
+                        return False
+                else:
+                    registration = _main_chain_registration(main_chain, name)
+
+            if not SubChain._restore_proof_schedule(self, main_chain):
+                return False
+            SubChain._restore_proof_acknowledgements(self, main_chain)
+
+            registration_time: object = (
+                registration.get("connected_at") if isinstance(registration, dict) else None
+            )
+            if (
+                not isinstance(registration_time, (int, float))
+                or isinstance(registration_time, bool)
+                or not SubChain._is_finite_number(self, registration_time)
+            ):
+                registration_time = 0.0
+
+            self.main_chain_connection = main_chain
+            if not SubChain._has_connection_event(self, main_name):
+                connection_event = {
+                    "entity_id": name,
+                    "event": "main_chain_connection",
+                    "event_id": bound_internal_event_id(f"main-connection:{name}:{main_name}"),
+                    "timestamp": registration_time,
+                    "details": {
+                        "main_chain_name": main_name,
+                        "connected_at": registration_time,
+                        "status": "connected",
+                    },
+                }
+                try:
+                    self.add_event(connection_event, internal=True)
+                except Exception:
+                    # An append can fail after its journal frame became durable.
+                    # Treat that exact durable event as accepted; its stable ID
+                    # makes a later retry content-safe.
+                    if not SubChain._has_connection_event(self, main_name):
+                        self.main_chain_connection = previous_connection
+                        return False
+            return True
+        except (AttributeError, TypeError, ValueError, RuntimeError, OSError, OverflowError):
+            self.main_chain_connection = previous_connection
+            return False
+
+        return False
+
+    def _restore_proof_schedule(self, main_chain: MainChain) -> bool:
+        """Restore a conservative due/not-due schedule from the durable proof index."""
+        latest = _main_chain_proof_receipt(main_chain, self.name) or None
+        timestamp = latest.get("timestamp") if isinstance(latest, dict) else None
+        block_index = latest.get("latest_block_index") if isinstance(latest, dict) else None
+        proof_hash = latest.get("proof_hash") if isinstance(latest, dict) else None
+        finite_timestamp = SubChain._is_finite_number(self, timestamp)
+        get_latest_block = getattr(self, "get_latest_block", None)
+        latest_block = get_latest_block() if callable(get_latest_block) else None
+        tip_index = latest_block.index if latest_block is not None else None
+        blocks = getattr(self, "chain", ())
+        if (
+            not isinstance(timestamp, (int, float))
+            or isinstance(timestamp, bool)
+            or not finite_timestamp
+            or timestamp <= 0
+            or timestamp > time.time()
+            or not isinstance(block_index, int)
+            or isinstance(block_index, bool)
+            or block_index < 0
+            or not isinstance(tip_index, int)
+            or isinstance(tip_index, bool)
+            or block_index > tip_index
+            or block_index >= len(blocks)
+            or not isinstance(proof_hash, str)
+            or proof_hash != blocks[block_index].hash
+        ):
+            # Missing or malformed proof metadata must make the child immediately
+            # eligible for a fresh anchor instead of resetting the interval clock.
+            self.last_proof_submission = 0.0
+            self.last_proof_block_index = -1
+            return True
+        self.last_proof_submission = float(timestamp)
+        self.last_proof_block_index = block_index
+        return True
+
+    def _is_finite_number(self, value: object) -> bool:
+        """Check finite numeric metadata without accepting booleans or overflow."""
+        if not isinstance(value, (int, float)) or isinstance(value, bool):
+            return False
+        try:
+            return math.isfinite(value)
+        except (OverflowError, TypeError, ValueError):
+            return False
+
+    def _has_connection_event(self, main_name: str) -> bool:
+        """Find a matching connection event across committed and queued tiers."""
+        from hierachain.core.utils import get_block_events
+
+        def matches(event: object) -> bool:
+            if not isinstance(event, dict):
+                return False
+            if (
+                event.get("event") != "main_chain_connection"
+                or event.get("entity_id") != self.name
+            ):
+                return False
+            details = event.get("details")
+            if not isinstance(details, dict):
+                return True
+            return details.get("main_chain_name", main_name) == main_name
+
+        for block in self.chain:
+            if any(matches(event) for event in get_block_events(block)):
+                return True
+        if any(matches(event) for event in self.pending_events):
+            return True
+
+        ordering_service: OrderingService | None = getattr(self, "ordering_service", None)
+        for pending in getattr(ordering_service, "pending_events", {}).values():
+            if matches(getattr(pending, "event_data", None)):
+                return True
+
+        journal = getattr(ordering_service, "journal", None)
+        read_since = getattr(journal, "read_since", None)
+        if callable(read_since):
+            rows, _ = read_since()
+        else:
+            replay = getattr(journal, "replay", None)
+            rows = list(replay()) if callable(replay) else []
+        return any(
+            row.get("channel_id") == self.name and matches(row)
+            for row in rows
+            if isinstance(row, dict)
+        )
 
     def __str__(self) -> str:
         return (

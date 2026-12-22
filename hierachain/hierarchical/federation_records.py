@@ -6,8 +6,8 @@ from uuid import UUID, uuid4
 
 from pydantic import BaseModel, ConfigDict, Field, StrictInt
 
-from hierachain.security.security_utils import verify_signature
-from hierachain.serialization import dumps_canonical_json
+from hierachain.config.serialization import dumps_canonical_json
+from hierachain.core.cryptographic import verify_signature
 
 FEDERATION_EVENT = "federation_control"
 

@@ -19,7 +19,6 @@ from hierachain.core.event_contract import (
 from hierachain.domains.chains.base_chain import BaseChain
 from hierachain.domains.chains.tx_manager import TransactionManager
 from hierachain.domains.events.base_event import BaseEvent
-from hierachain.journal.journal import EventJournal
 
 if TYPE_CHECKING:
     from hierachain.journal.journal import EventJournal
@@ -129,7 +128,7 @@ class TransactionOperationsMixin(BaseChain):
         tx_manager = getattr(self, "_tx_manager", None)
         return (
             (tx_manager is not None and tx_manager.is_prepared(transaction_id))
-            or (tx_manager is not None and transaction_id in tx_manager.committed_transactions)
+            or (tx_manager is not None and tx_manager.is_committed(transaction_id))
             or self._has_reservation(transaction_id)
         )
 
@@ -153,7 +152,7 @@ class TransactionOperationsMixin(BaseChain):
                 continue
             if state.get("entity_id") != entity_id:
                 continue
-            if tx_manager is not None and tx_id in tx_manager.committed_transactions:
+            if tx_manager is not None and tx_manager.is_committed(tx_id):
                 continue
             if markers_loaded and (tx_id, "complete") in markers:
                 continue
@@ -251,7 +250,7 @@ class TransactionOperationsMixin(BaseChain):
         Returns:
             True if prepared successfully.
         """
-        if transaction_id in self._tx_manager.committed_transactions:
+        if self._tx_manager.is_committed(transaction_id):
             return True
 
         try:
@@ -316,7 +315,7 @@ class TransactionOperationsMixin(BaseChain):
     ) -> bool:
         """Restore participant input after the coordinator's durable COMMIT decision."""
         with self._tx_commit_lock:
-            if transaction_id in self._tx_manager.committed_transactions:
+            if self._tx_manager.is_committed(transaction_id):
                 return True
 
             try:
@@ -388,7 +387,7 @@ class TransactionOperationsMixin(BaseChain):
             True if committed successfully.
         """
         with self._tx_commit_lock:
-            if transaction_id in self._tx_manager.committed_transactions:
+            if self._tx_manager.is_committed(transaction_id):
                 return True
 
             pending_data = self._tx_manager.pending_transactions.get(transaction_id)
@@ -588,7 +587,7 @@ class TransactionOperationsMixin(BaseChain):
             True if rolled back successfully.
         """
         with self._tx_commit_lock:
-            if transaction_id in self._tx_manager.committed_transactions:
+            if self._tx_manager.is_committed(transaction_id):
                 return False
             rolled_back = self._tx_manager.rollback(transaction_id)
             if rolled_back:

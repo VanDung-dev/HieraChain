@@ -15,8 +15,8 @@ from typing import TYPE_CHECKING, cast
 
 from hierachain.adapters.database.contract import ChannelLedgerStorage
 from hierachain.hierarchical.channel import Channel
-from hierachain.hierarchical.channel.ledger import ChannelLedger
 from hierachain.hierarchical.channel.channel import _load_private_collections
+from hierachain.hierarchical.channel.ledger import ChannelLedger
 from hierachain.hierarchical.channel.policy import ChannelPolicy
 from hierachain.hierarchical.channel.types import ChannelStatus
 from hierachain.hierarchical.channel.types import Organization as ChannelOrganization
@@ -31,7 +31,7 @@ logger = logging.getLogger(__name__)
 
 def _hierarchy_registry_snapshot(self: HierarchyHost) -> HierarchyRegistrySnapshot:
     for channel in self.channels.values():
-        for org_id, channel_org in channel.organizations.items():
+        for org_id, channel_org in channel.organization_items():
             organization = self.organizations.get(org_id)
             if (
                 organization is None
@@ -53,21 +53,9 @@ def _hierarchy_registry_snapshot(self: HierarchyHost) -> HierarchyRegistrySnapsh
             for org_id, org in self.organizations.items()
         },
         "channels": {
-            channel_id: {
-                "organizations": list(channel.organizations),
-                "policy": {
-                    **channel.configuration,
-                    "read": channel.policy.read_policy,
-                    "write": channel.policy.write_policy,
-                    "endorsement": channel.policy.endorsement_policy,
-                    "custom_policies": channel.policy.custom_policies,
-                },
-                "status": channel.status.value,
-                "private_collections": {
-                    name: collection.snapshot(channel_id=channel_id if self.storage is not None else None)
-                    for name, collection in channel.private_collections.items()
-                },
-            }
+            channel_id: channel.registry_channel_state(
+                channel_id, storage_present=self.storage is not None
+            )
             for channel_id, channel in self.channels.items()
         },
     }
@@ -90,7 +78,7 @@ def _persist_hierarchy_registry(self: HierarchyHost) -> bool:
             previous = self._registry_state or {}
             legacy = previous.get("_channel_ledger_version") != 1
             seeds = {
-                channel_id: channel.ledger.snapshot()
+                channel_id: channel.snapshot_ledger()
                 for channel_id, channel in self.channels.items()
                 if legacy or channel_id not in previous.get("channels", {})
             }
@@ -103,7 +91,7 @@ def _persist_hierarchy_registry(self: HierarchyHost) -> bool:
                 channel = self.channels[channel_id]
                 self._bind_channel_ledger(channel)
                 # The seed was committed atomically with this metadata revision.
-                channel.ledger._sequence = 1
+                channel.ledger.mark_seeded()
             return True
         except Exception:
             logger.exception("Could not persist hierarchy registry")
@@ -232,42 +220,22 @@ def _apply_hierarchy_registry(self: HierarchyHost, state: Mapping[str, object]) 
                 node_identity=self.main_chain.node_identity,
                 trusted_public_keys=self.main_chain.trusted_public_keys,
             )
-        lock_context = channel._lock if not is_new_channel else None
-        if lock_context is not None:
-            lock_context.acquire()
-        try:
-            if not is_new_channel:
-                channel.organizations = {org.org_id: org for org in channel_orgs}
-                channel.policy = policy
-                saved_policy = snapshot["channels"][channel_id]["policy"]
-                for key in channel.configuration.keys() & saved_policy.keys():
-                    channel.configuration[key] = saved_policy[key]
-                counts = channel.event_statistics["events_by_org"]
-                channel.event_statistics["events_by_org"] = {
-                    org.org_id: counts.get(org.org_id, 0) for org in channel_orgs
-                }
-            channel.status = channel_status
-            channel._set_private_collections(private_collections[channel_id])
-            if ledger is not None:
-                ledger._lock = channel._lock
-                channel.ledger = ledger
-            channel._persist_registry = self._persist_hierarchy_registry
-            channel._registry_lock = self._registry_lock
-            channel._refresh_registry = self._restore_hierarchy_registry
-            if not legacy:
-                self._bind_channel_ledger(channel)
-        finally:
-            if lock_context is not None:
-                lock_context.release()
+        channel.apply_registry_state(
+            channel_orgs, policy, snapshot["channels"][channel_id]["policy"],
+            channel_status, private_collections[channel_id], ledger,
+            persist=self._persist_hierarchy_registry,
+            registry_lock=self._registry_lock,
+            refresh=self._restore_hierarchy_registry,
+            is_new=is_new_channel,
+        )
+        if not legacy:
+            self._bind_channel_ledger(channel)
         if ledger is not None:
             channel.restore_statistics()
         channels[channel_id] = channel
     for channel_id, channel in self.channels.items():
         if channel_id not in channels:
-            with channel._lock:
-                channel._stop_finalization()
-                channel.organizations.clear()
-                channel.status = ChannelStatus.CLOSED
+            channel.close_removed()
     self.organizations = organizations
     self.network = network
     self.channels = channels

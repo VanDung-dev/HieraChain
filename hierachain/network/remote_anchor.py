@@ -12,8 +12,9 @@ import httpx
 from cryptography.hazmat.primitives import serialization as crypto_serialization
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PublicKey
 
-from hierachain.security.security_utils import KeyPair, verify_signature
-from hierachain.serialization import dumps_json, loads_json, require_json_int, require_json_object, require_json_string
+from hierachain.config.serialization import dumps_json, loads_json, require_json_int, require_json_object, \
+    require_json_string
+from hierachain.core.cryptographic import KeyPair, verify_signature
 
 if TYPE_CHECKING:
     from hierachain.core.block import Block

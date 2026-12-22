@@ -15,8 +15,8 @@ from hashlib import sha256
 from pathlib import Path
 from typing import cast
 
-from hierachain.security.security_utils import KeyPair, verify_signature
-from hierachain.serialization import dumps_json, loads_json, require_json_object
+from hierachain.config.serialization import dumps_json, loads_json, require_json_object
+from hierachain.core.cryptographic import KeyPair, verify_signature
 
 logger = logging.getLogger(__name__)
 

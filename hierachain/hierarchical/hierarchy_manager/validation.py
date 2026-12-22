@@ -10,9 +10,9 @@ from collections.abc import Mapping
 from contextlib import nullcontext
 from typing import TYPE_CHECKING, Literal, NotRequired, TypedDict
 
+from hierachain.core.block_verifier import BlockVerifier, get_block_verifier
 from hierachain.core.blockchain import Blockchain
 from hierachain.core.proof_contract import proof_covered_block
-from hierachain.security.verify.block_verifier import BlockVerifier, get_block_verifier
 
 if TYPE_CHECKING:
     from hierachain.hierarchical.hierarchy_manager.contracts import HierarchyHost
@@ -192,7 +192,12 @@ def _compute_proof_consistency(
     for name, chain in sub_chains.items():
         with getattr(chain, "lock", None) or nullcontext():
             latest_block = chain.get_latest_block()
-            latest_proof = main_chain.latest_proofs.get(name)
+            receipt_getter = getattr(main_chain, "latest_proof_receipt", None)
+            if callable(receipt_getter):
+                latest_proof = receipt_getter(name)
+            else:
+                latest_proofs = getattr(main_chain, "latest_proofs", {})
+                latest_proof = latest_proofs.get(name) if isinstance(latest_proofs, Mapping) else None
             chain_height = len(chain.chain)
             block_index = latest_block.index if latest_block else None
 

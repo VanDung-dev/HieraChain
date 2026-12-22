@@ -9,7 +9,7 @@ from typing import cast
 import pyarrow as pa
 import pyarrow.compute as pc
 
-from hierachain.core.block import Block, table_to_list_of_dicts
+from hierachain.core.block import Block
 
 logger = logging.getLogger(__name__)
 
@@ -19,18 +19,12 @@ def _filter_block_events(
 ) -> list[dict[str, object]]:
     if filter_expr is not None:
         try:
-            filtered_table = block.events.filter(filter_expr)
-            filtered_events = table_to_list_of_dicts(filtered_table)
+            filtered_events = block.filter_events(filter_expr)
             return [e for e in filtered_events if filter_func(e)]
         except (pa.ArrowInvalid, pa.ArrowTypeError, ValueError) as e:
             logger.error("Failed to filter block with Arrow: %s", e)
 
-    if hasattr(block, "to_event_list"):
-        block_events: list[dict[str, object]] = block.to_event_list()
-    else:
-        block_events = table_to_list_of_dicts(block.events)
-
-    return [event for event in block_events if filter_func(event)]
+    return [event for event in block.to_event_list() if filter_func(event)]
 
 
 def _build_query_expression(query_params: Mapping[str, object]) -> pc.Expression | None:
