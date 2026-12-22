@@ -6,7 +6,6 @@ including key validation, revocation checks, permissions, and key creation.
 """
 
 import sys
-import time
 from collections.abc import MutableMapping
 from pathlib import Path
 from unittest.mock import Mock
@@ -16,6 +15,8 @@ import pytest
 from hierachain.adapters.database.auth_state import SQLiteRevocationStore, _key_digest
 from hierachain.security import KeyManager, initialize_default_keys
 from hierachain.security.key_manager import HashedKeyStorage
+
+_FIXED_TIMESTAMP = 1_700_000_000.0
 
 
 def test_key_manager_initialization() -> None:
@@ -306,7 +307,7 @@ def test_revoke_key() -> None:
     storage[test_key] = {
         'user_id': 'test_user',
         'permissions': ['events'],
-        'created_at': time.time()
+        'created_at': _FIXED_TIMESTAMP
     }
     
     # Revoke the key
@@ -317,7 +318,7 @@ def test_revoke_key() -> None:
     
     # Check that key is removed from cache if it was there
     with pytest.MonkeyPatch.context() as monkeypatch:
-        monkeypatch.setattr(km, "key_cache", {_key_digest(test_key): {'data': {}, 'cached_at': time.time(), 'ttl': 300}})
+        monkeypatch.setattr(km, "key_cache", {_key_digest(test_key): {'data': {}, 'cached_at': _FIXED_TIMESTAMP, 'ttl': 300}})
         km.revoke_key(test_key)
         assert _key_digest(test_key) not in km.key_cache
 
@@ -369,7 +370,7 @@ def test_is_valid_with_edge_cases() -> None:
     storage[long_key] = {
         'user_id': 'test_user',
         'permissions': ['events'],
-        'created_at': time.time()
+        'created_at': _FIXED_TIMESTAMP
     }
     assert km.is_valid(long_key) is True
 

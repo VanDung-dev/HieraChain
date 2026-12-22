@@ -6,7 +6,7 @@ from typing import cast
 
 import pytest
 
-from hierachain.security.security_utils import KeyPair
+from hierachain.core.cryptographic import KeyPair
 from hierachain.security.verify.signature_verifier import SignatureVerifier
 
 

@@ -7,7 +7,7 @@ from cryptography.hazmat.primitives.asymmetric.ed25519 import (
 )
 
 from hierachain.core.block import Block
-from hierachain.security.verify.block_verifier import (
+from hierachain.core.block_verifier import (
     BlockVerifier,
     VerificationStatus,
     get_block_verifier,

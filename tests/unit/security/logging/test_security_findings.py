@@ -5,7 +5,6 @@ import subprocess
 import sys
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
-
 from typing import cast
 
 import pytest
@@ -14,11 +13,11 @@ from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 
 from hierachain.config.settings import BruteForceConfig
 from hierachain.core.block import Block
+from hierachain.core.block_verifier import BlockVerifier, VerificationStatus
+from hierachain.core.cryptographic import trusted_client_ip
 from hierachain.security.brute_force_protector import BruteForceProtector
 from hierachain.security.key_manager import KeyManager
 from hierachain.security.key_store import HashedKeyStorage
-from hierachain.security.security_utils import trusted_client_ip
-from hierachain.security.verify.block_verifier import BlockVerifier, VerificationStatus
 
 
 def _pem_public_key(private_key: Ed25519PrivateKey) -> bytes:

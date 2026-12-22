@@ -3,7 +3,6 @@
 import asyncio
 import json
 import sqlite3
-import time
 from pathlib import Path
 
 import pytest
@@ -19,15 +18,17 @@ from hierachain.consensus.ordering.service import OrderingService
 from hierachain.consensus.ordering.storage import OrderingStorageHandler
 from hierachain.core.block import Block
 from hierachain.core.blockchain import Blockchain
+from hierachain.core.cryptographic import KeyPair
+from hierachain.core.identity_loader import (
+    NodeIdentity,
+    load_trusted_block_keys,
+)
 from hierachain.hierarchical.channel.ledger import ChannelLedger
 from hierachain.hierarchical.main_chain.base import MainChain
 from hierachain.hierarchical.sub_chain.base import SubChain
 from hierachain.hierarchical.sub_chain.block import _process_and_finalize_single_block
-from hierachain.security.identity_loader import (
-    NodeIdentity,
-    load_trusted_block_keys,
-)
-from hierachain.security.security_utils import KeyPair
+
+_FIXED_TIMESTAMP = 1_700_000_000.0
 
 
 def _identity_and_keys() -> tuple[NodeIdentity, dict[str, bytes]]:
@@ -169,7 +170,7 @@ def test_main_and_channel_blocks_are_signed() -> None:
         trusted_public_keys=keys,
     )
     main.consensus.config["block_interval"] = 0.0
-    main.add_event({"entity_id": "E1", "event": "updated", "timestamp": time.time()})
+    main.add_event({"entity_id": "E1", "event": "updated", "timestamp": _FIXED_TIMESTAMP})
     assert main.finalize_block() is not None
     assert main.is_chain_valid()
 
@@ -201,7 +202,7 @@ def test_sub_chain_reloads_signed_genesis(monkeypatch: pytest.MonkeyPatch, tmp_p
         sub_chain.consensus.config["block_interval"] = 0.0
         candidate = Block(
             index=0,
-            events=[{"entity_id": "E1", "event": "updated", "timestamp": time.time()}],
+            events=[{"entity_id": "E1", "event": "updated", "timestamp": _FIXED_TIMESTAMP}],
             previous_hash="",
         )
         sub_chain.ordering_service.processor.block_manager.commit_block(candidate)

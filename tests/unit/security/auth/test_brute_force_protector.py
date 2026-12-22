@@ -7,7 +7,6 @@ APIKeyVerifier returning HTTP 429.
 """
 
 import asyncio
-import time
 from unittest.mock import Mock, patch
 
 import pytest
@@ -16,6 +15,8 @@ from fastapi import HTTPException
 from hierachain.config.settings import AuthConfig
 from hierachain.security import BruteForceProtector
 from hierachain.security.verify import APIKeyVerifier
+from tests.support.clock import ManualClock
+
 
 # --- Fixtures ---
 
@@ -71,7 +72,7 @@ def test_failure_count_tracking(strict_protector: BruteForceProtector) -> None:
 
 # --- Test: Lockout Expiry ---
 
-def test_lockout_expires(strict_protector: BruteForceProtector) -> None:
+def test_lockout_expires(strict_protector: BruteForceProtector, manual_clock: ManualClock) -> None:
     """Lockout should expire after lockout_duration."""
     # Trigger lockout (threshold = 3, lockout = 2s)
     for _ in range(3):
@@ -81,7 +82,7 @@ def test_lockout_expires(strict_protector: BruteForceProtector) -> None:
     assert strict_protector.get_remaining_lockout("1.2.3.4") > 0
 
     # Wait for lockout to expire
-    time.sleep(2.1)
+    manual_clock.advance(2.1)
 
     assert not strict_protector.is_locked_out("1.2.3.4")
     assert strict_protector.get_remaining_lockout("1.2.3.4") == 0.0
@@ -94,7 +95,7 @@ def test_remaining_lockout_not_locked(default_protector: BruteForceProtector) ->
 
 # --- Test: Tracking Window ---
 
-def test_tracking_window_expiry() -> None:
+def test_tracking_window_expiry(manual_clock: ManualClock) -> None:
     """Failures outside tracking window should not count."""
     protector = BruteForceProtector({
         "max_failures": 3,
@@ -107,7 +108,7 @@ def test_tracking_window_expiry() -> None:
     assert protector.get_failure_count("1.2.3.4") == 2
 
     # Wait for tracking window to expire
-    time.sleep(1.2)
+    manual_clock.advance(1.2)
 
     # Old failures should be expired
     assert protector.get_failure_count("1.2.3.4") == 0

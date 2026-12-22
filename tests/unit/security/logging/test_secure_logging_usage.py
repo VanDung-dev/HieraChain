@@ -6,8 +6,8 @@ raw logging.getLogger, and that security_event() is called for key actions.
 """
 
 import ast
-from typing import cast
 import os
+from typing import cast
 from unittest.mock import patch
 
 from hierachain.security import SecureLogger

@@ -6,14 +6,15 @@ import os
 import stat
 import subprocess
 import sys
-import time
 from pathlib import Path
 
 import pytest
 
 from hierachain.config.settings import settings
-from hierachain.journal import TransactionJournal
 from hierachain.hierarchical import SubChain
+from hierachain.journal import TransactionJournal
+
+_FIXED_TIMESTAMP = 1_700_000_000.0
 
 
 def test_journal_rejects_unsupported_locking_before_creating_files(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
@@ -48,6 +49,7 @@ def test_journal_writer_lease_blocks_other_process_and_releases_on_close(monkeyp
 import sys
 sys.path.insert(0, {str(repository)!r})
 from hierachain.journal.journal import TransactionJournal
+
 try:
     journal = TransactionJournal(storage_dir='journal', active_log_name='events.arrow')
 except RuntimeError:
@@ -184,14 +186,14 @@ def test_append_only_journal_round_trip(monkeypatch: pytest.MonkeyPatch, tmp_pat
                 "event_id": "evt-1",
                 "entity_id": "entity-1",
                 "event": "created",
-                "timestamp": time.time(),
+                "timestamp": _FIXED_TIMESTAMP,
                 "details": {"initial_data": {"asset_type": "equipment"}, "count": 1, "flag": True},
             },
             {
                 "event_id": "evt-2",
                 "entity_id": "entity-2",
                 "event": "updated",
-                "timestamp": time.time(),
+                "timestamp": _FIXED_TIMESTAMP,
             },
         ]
         for event in events:
