@@ -4,12 +4,12 @@ Provides low-level socket communication with the local Docker daemon to inspect,
 stop, start, pause, and check resource usage of container instances.
 """
 
-import json
-import socket
 import http.client
-import os
-import subprocess
+import json
 import logging
+import os
+import socket
+import subprocess
 
 logger = logging.getLogger(__name__)
 

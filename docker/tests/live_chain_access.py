@@ -9,9 +9,9 @@ import pytest
 from websockets.exceptions import InvalidStatus
 from websockets.sync.client import connect
 
+from hierachain.config.serialization import JSONObject, JSONValue, loads_json, require_json_object, require_json_string
 from hierachain.security.security_utils import KeyPair
 from hierachain.security.verify.signature_verifier import SignatureVerifier
-from hierachain.serialization import JSONObject, JSONValue, loads_json, require_json_object, require_json_string
 
 pytestmark = pytest.mark.docker
 

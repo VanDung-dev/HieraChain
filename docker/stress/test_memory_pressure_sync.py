@@ -6,15 +6,15 @@ and verifies that garbage collection and memory management mechanisms
 keep the node from experiencing OOM (Out Of Memory) conditions.
 """
 
-import time
-import threading
-import logging
 import gc
-import psutil
+import logging
 import os
+import threading
+import time
 from dataclasses import dataclass
 from typing import Optional
 
+import psutil
 import pytest
 
 logger = logging.getLogger(__name__)

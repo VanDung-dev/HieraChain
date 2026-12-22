@@ -4,10 +4,10 @@ Evaluates container CPU, memory, network I/O, and disk usage patterns
 under variable request load to ensure physical resource safety boundaries.
 """
 
-import os
 import logging
-import threading
 import math
+import os
+import threading
 from dataclasses import dataclass, field
 from typing import List
 

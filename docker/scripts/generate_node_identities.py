@@ -12,10 +12,10 @@ import secrets
 from pathlib import Path
 from typing import Dict, List, TypedDict, cast
 
-from nacl.public import PrivateKey
 from cryptography.hazmat.primitives import serialization
 from cryptography.hazmat.primitives.asymmetric import ed25519
 from cryptography.hazmat.primitives.asymmetric.x25519 import X25519PrivateKey
+from nacl.public import PrivateKey
 
 NODE_WG_IPS: Dict[str, str] = {
     "node1": "10.200.1.1",

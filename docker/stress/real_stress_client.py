@@ -27,8 +27,8 @@ from requests.adapters import HTTPAdapter
 from urllib3.util import Timeout
 
 from docker.scripts.generate_node_identities import validate_hospital_api_keys
+from hierachain.config.serialization import JSONValue
 from hierachain.security.verify.signature_verifier import SignatureVerifier
-from hierachain.serialization import JSONValue
 
 logger = logging.getLogger(__name__)
 

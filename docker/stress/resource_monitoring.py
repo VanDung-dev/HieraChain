@@ -17,7 +17,7 @@ import requests
 from requests.adapters import HTTPAdapter
 
 from docker.stress.real_stress_client import NodeStatus
-from hierachain.serialization import loads_json, require_json_object, require_json_string
+from hierachain.config.serialization import loads_json, require_json_object, require_json_string
 
 logger = logging.getLogger(__name__)
 

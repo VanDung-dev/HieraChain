@@ -7,9 +7,11 @@ This test simulates a Distributed Denial of Service (DDoS) attack by:
 3. Verifying if the system triggers protection mechanisms (e.g., rate limiting).
 """
 
-import pytest
 import logging
 import time
+
+import pytest
+
 from docker.stress.real_stress_client import (
     RealStressClient,
     run_real_stress_test,

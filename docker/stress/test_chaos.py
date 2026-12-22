@@ -13,11 +13,12 @@ Uses:
   - docker update / kubectl resource quota
 """
 
-import time
 import logging
 import os
-import subprocess
 import random
+import subprocess
+import time
+
 import pytest
 
 from docker.stress.real_stress_client import (

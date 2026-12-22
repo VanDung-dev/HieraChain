@@ -4,13 +4,12 @@ HieraChain Chaos Controller (Socket Edition)
 Uses Docker Engine API via unix socket to avoid dependency on docker CLI.
 """
 
-import json
-import socket
 import argparse
-import logging
 import http.client
-
+import json
+import logging
 import os
+import socket
 import subprocess
 
 logging.basicConfig(level=logging.INFO, format='%(asctime)s - %(levelname)s - %(message)s')
