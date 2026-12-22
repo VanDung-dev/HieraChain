@@ -17,7 +17,7 @@ from hierachain.config.settings import get_settings
 from hierachain.consensus.pof_client import collect_endorsements
 from hierachain.consensus.proof_of_federation import ProofOfFederation
 from hierachain.core.block import Block
-from hierachain.security.security_utils import KeyPair
+from hierachain.core.cryptographic import KeyPair
 
 LEADER_IDS = ("leader-a", "leader-b", "leader-c", "leader-d")
 
@@ -148,16 +148,27 @@ def test_real_socket_endorsement_quorum_and_failure_modes(
 
         peer_urls = {**down_urls, "leader-d": url_d}
         assembled = collect_endorsements(
-            node_b, finalized, "orders", peer_urls, token="secret-token", timeout=5.0,
+            node_b,
+            finalized,
+            "orders",
+            peer_urls,
+            token={
+                "leader-a": "secret-token",
+                "leader-c": "secret-token",
+                "leader-d": "secret-token",
+            },
+            timeout=5.0,
         )
 
     assert node_a.validate_block(assembled, genesis) is True
-    leaders = set()
+    leaders: list[str] = []
     for event in assembled.to_event_list():
         if event.get("event") != "consensus_finalization":
             continue
         details = event.get("details")
         if isinstance(details, dict):
-            leaders.add(str(details.get("leader_id")))
-    assert leaders == {"leader-a", "leader-b", "leader-c"}
+            leaders.append(str(details.get("leader_id")))
+    assert set(leaders) == {"leader-a", "leader-b", "leader-c"}
+    assert leaders[0] == "leader-b"
+    assert leaders == ["leader-b", "leader-a", "leader-c"]
     assert node_b.own_leader_id() == "leader-b"

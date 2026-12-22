@@ -13,9 +13,11 @@ standalone message-level helper with the same threshold rule.
 
 import copy
 
+import pytest
+
 from hierachain.consensus.proof_of_federation import ProofOfFederation
 from hierachain.core.block import Block
-from hierachain.security.security_utils import KeyPair
+from hierachain.core.cryptographic import KeyPair
 
 LEADER_IDS = ("leader-a", "leader-b", "leader-c", "leader-d")
 
@@ -106,9 +108,9 @@ def test_wrong_height_leader_block_rejected_by_peers() -> None:
     assert node_a.get_current_leader(1) == "leader-b"
 
     block = _event_block(1, genesis)
-    misclaimed = node_a.finalize_block(block, "leader-a")
-    # Rotation refusal: no endorsement is attached for the wrong height.
-    assert [e["event"] for e in misclaimed.to_event_list()] == ["production_start"]
+    with pytest.raises(RuntimeError, match="not the rotation leader"):
+        node_a.finalize_block(block, "leader-a")
+    misclaimed = node_a.add_endorsement(block, "leader-a")
     assert node_b.validate_block(misclaimed, genesis) is False
 
 
@@ -182,7 +184,7 @@ def test_finalize_without_signing_key_cannot_produce_verifiable_block() -> None:
 
     genesis = _genesis()
     block = _event_block(1, genesis)
-    finalized = unsigned.finalize_block(block, "leader-b")
+    with pytest.raises(RuntimeError, match="no signature produced"):
+        unsigned.finalize_block(block, "leader-b")
 
-    assert [e["event"] for e in finalized.to_event_list()] == ["production_start"]
-    assert verifier.validate_block(finalized, genesis) is False
+    assert verifier.validate_block(block, genesis) is False
