@@ -19,10 +19,10 @@ from fastapi import Depends, HTTPException, Request
 from fastapi.security import APIKeyHeader, APIKeyQuery
 from starlette.requests import HTTPConnection
 
+from hierachain.config.secure_logging import get_security_logger
 from hierachain.config.settings import AuthConfig, get_settings
+from hierachain.core.cryptographic import trusted_client_ip
 from hierachain.security.brute_force_protector import BruteForceProtector
-from hierachain.security.secure_logging import get_security_logger
-from hierachain.security.security_utils import trusted_client_ip
 
 if TYPE_CHECKING:
     from hierachain.security.key_manager import KeyManager

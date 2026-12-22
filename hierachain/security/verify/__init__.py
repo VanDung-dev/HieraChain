@@ -1,5 +1,13 @@
 # Block Verification
 # API Key Verification
+from hierachain.core.block_verifier import (
+    BlockVerificationError,
+    BlockVerifier,
+    VerificationResult,
+    VerificationStatus,
+    get_block_verifier,
+    verify_block,
+)
 from hierachain.security.verify.api_key_verifier import (
     DEFAULT_CONFIG,
     FORM_PARAM_CONFIG,
@@ -12,18 +20,8 @@ from hierachain.security.verify.api_key_verifier import (
     require_event_access,
     require_proof_access,
 )
-from hierachain.security.verify.block_verifier import (
-    BlockVerificationError,
-    BlockVerifier,
-    VerificationResult,
-    VerificationStatus,
-    get_block_verifier,
-    verify_block,
-)
-
 # Signature Verification
 from hierachain.security.verify.signature_verifier import SignatureVerifier
-
 # ZK Proof Verification
 from hierachain.security.verify.zk_verifier import (
     ZKPublicInputs,

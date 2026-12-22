@@ -3,12 +3,11 @@ Cache policy for API key records and resolved permission decisions.
 """
 
 import time
-from typing import TYPE_CHECKING, cast
+from collections.abc import Callable
+from typing import cast
 
-from hierachain.adapters.database.auth_state import _key_digest
-
-if TYPE_CHECKING:
-    from hierachain.security.key_manager import KeyManager
+from hierachain.core.cache import AdvancedCache
+from hierachain.core.cryptographic import _key_digest
 
 
 class KeyCacheManager:
@@ -16,8 +15,27 @@ class KeyCacheManager:
     Manages caching of API keys and their permissions.
     Delegates cache lookups, checking expiration, and updates.
     """
-    def __init__(self, key_manager: "KeyManager") -> None:
-        self.km: 'KeyManager' = key_manager
+    def __init__(
+        self,
+        key_cache: Callable[[], AdvancedCache[dict[str, object]]],
+        permission_cache: Callable[[], AdvancedCache[bool]],
+        cache_ttl: Callable[[], int],
+    ) -> None:
+        self._key_cache = key_cache
+        self._permission_cache = permission_cache
+        self._cache_ttl = cache_ttl
+
+    @property
+    def key_cache(self) -> AdvancedCache[dict[str, object]]:
+        return self._key_cache()
+
+    @property
+    def permission_cache(self) -> AdvancedCache[bool]:
+        return self._permission_cache()
+
+    @property
+    def cache_ttl(self) -> int:
+        return self._cache_ttl()
 
     def get_key(self, api_key: str) -> dict[str, object] | None:
         """
@@ -29,7 +47,7 @@ class KeyCacheManager:
         Returns:
             dict | None: Cached key data or None if not found/expired
         """
-        cached = self.km.key_cache.get(_key_digest(api_key))
+        cached = self.key_cache.get(_key_digest(api_key))
         if not cached:
             return None
         # Handle dict wrapper supporting manual expiration for tests
@@ -57,8 +75,8 @@ class KeyCacheManager:
             key_data: Key details
             ttl: TTL in seconds (optional)
         """
-        ttl = ttl or self.km.cache_ttl
-        self.km.key_cache.set(_key_digest(api_key), {
+        ttl = ttl or self.cache_ttl
+        self.key_cache.set(_key_digest(api_key), {
             'data': key_data,
             'cached_at': time.time(),
             'ttl': ttl
@@ -71,11 +89,11 @@ class KeyCacheManager:
         Args:
             api_key: The API key to evict
         """
-        if hasattr(self.km.key_cache, 'delete'):
-            if self.km.key_cache.contains(_key_digest(api_key)):
-                self.km.key_cache.delete(_key_digest(api_key))
-        elif _key_digest(api_key) in self.km.key_cache:
-            del self.km.key_cache[_key_digest(api_key)]
+        if hasattr(self.key_cache, 'delete'):
+            if self.key_cache.contains(_key_digest(api_key)):
+                self.key_cache.delete(_key_digest(api_key))
+        elif _key_digest(api_key) in self.key_cache:
+            del self.key_cache[_key_digest(api_key)]
 
     def get_permission(self, api_key: str, resource: str) -> bool | None:
         """
@@ -89,7 +107,7 @@ class KeyCacheManager:
             bool | None: The permission result or None
         """
         cache_key = f"{_key_digest(api_key)}:{resource}"
-        return self.km.permission_cache.get(cache_key)
+        return self.permission_cache.get(cache_key)
 
     def set_permission(self, api_key: str, resource: str, result: bool) -> None:
         """
@@ -101,7 +119,7 @@ class KeyCacheManager:
             result: The boolean permission result
         """
         cache_key = f"{_key_digest(api_key)}:{resource}"
-        self.km.permission_cache.set(cache_key, result, ttl=self.km.cache_ttl)
+        self.permission_cache.set(cache_key, result, ttl=self.cache_ttl)
 
     def clear_permissions(self, api_key: str) -> None:
         """
@@ -112,7 +130,7 @@ class KeyCacheManager:
         """
         digest_prefix = f"{_key_digest(api_key)}:"
         keys_to_remove = [
-            k for k in self.km.permission_cache.get_keys() if k.startswith(digest_prefix)
+            k for k in self.permission_cache.get_keys() if k.startswith(digest_prefix)
         ]
         for key in keys_to_remove:
-            self.km.permission_cache.delete(key)
+            self.permission_cache.delete(key)

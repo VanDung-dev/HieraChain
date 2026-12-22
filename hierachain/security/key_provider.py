@@ -15,8 +15,8 @@ from cryptography.fernet import Fernet, InvalidToken
 from cryptography.hazmat.primitives import hashes
 from cryptography.hazmat.primitives.kdf.pbkdf2 import PBKDF2HMAC
 
-from hierachain.security.security_utils import CryptoError, KeyPair
-from hierachain.serialization import dumps_json, loads_json, require_json_object, require_json_string
+from hierachain.config.serialization import dumps_json, loads_json, require_json_object, require_json_string
+from hierachain.core.cryptographic import CryptoError, KeyPair
 
 
 class KeyProvider(ABC):

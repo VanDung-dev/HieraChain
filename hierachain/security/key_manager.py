@@ -10,12 +10,13 @@ import warnings
 from collections.abc import Mapping, MutableMapping
 from typing import TypedDict, cast
 
-from hierachain.adapters.database.auth_state import (
+from hierachain.config.secure_logging import SecureLogger
+from hierachain.core.cache import AdvancedCache
+from hierachain.security.auth_stores import (
     RedisRevocationStore,
     SQLiteRevocationStore,
     _key_digest,
 )
-from hierachain.core.cache import AdvancedCache
 from hierachain.security.key_cache import KeyCacheManager
 from hierachain.security.key_records import (
     build_key_record,
@@ -26,7 +27,6 @@ from hierachain.security.key_records import (
 )
 from hierachain.security.key_revocation import RevocationPolicy
 from hierachain.security.key_store import HashedKeyStorage, KeyStorage, RedisKeyBackend
-from hierachain.security.secure_logging import SecureLogger
 
 logger = SecureLogger("hierachain.security.key_manager")
 
@@ -88,8 +88,10 @@ class KeyManager:
         self.cache_ttl: int = 300  # 5 minutes default TTL
 
         self._revocation_policy: RevocationPolicy = RevocationPolicy(self.revoked_keys, revocation_store)
-        self._storage_helper: KeyStorage = KeyStorage(self)
-        self._cache_helper: KeyCacheManager = KeyCacheManager(self)
+        self._storage_helper: KeyStorage = KeyStorage(self.storage)
+        self._cache_helper: KeyCacheManager = KeyCacheManager(
+            lambda: self.key_cache, lambda: self.permission_cache, lambda: self.cache_ttl
+        )
 
     def is_valid(self, api_key: str | None) -> bool:
         """

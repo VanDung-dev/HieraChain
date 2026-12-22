@@ -4,14 +4,11 @@ API key lookup over hashed in-memory or Redis-like backends.
 
 import json
 from collections.abc import Iterator, Mapping, MutableMapping
-from typing import TYPE_CHECKING, Protocol, cast
+from typing import Protocol, cast
 
-from hierachain.adapters.database.auth_state import _key_digest
-from hierachain.security.secure_logging import SecureLogger
-from hierachain.serialization import dumps_json, loads_json
-
-if TYPE_CHECKING:
-    from hierachain.security.key_manager import KeyManager
+from hierachain.config.secure_logging import SecureLogger
+from hierachain.config.serialization import dumps_json, loads_json
+from hierachain.core.cryptographic import _key_digest
 
 logger = SecureLogger("hierachain.security.key_store")
 
@@ -57,8 +54,8 @@ class KeyStorage:
     Handles API key storage operations.
     Supports both Redis-like (with set/get methods) and dict-like storage backends.
     """
-    def __init__(self, key_manager: "KeyManager") -> None:
-        self.km: 'KeyManager' = key_manager
+    def __init__(self, storage: Mapping[str, object] | RedisKeyBackend) -> None:
+        self.storage = storage
 
     def get(self, api_key: str) -> object:
         """
@@ -71,13 +68,13 @@ class KeyStorage:
             The stored value, or None if no key data was found
         """
         # Check if Redis-like storage (has set/get methods)
-        if not (hasattr(self.km.storage, 'set') and hasattr(self.km.storage, 'get')):
+        if not (hasattr(self.storage, 'set') and hasattr(self.storage, 'get')):
             # Dict-like storage (in-memory fallback)
-            return self.km.storage.get(api_key)
+            return self.storage.get(api_key)
 
         # Redis-like storage
         try:
-            data = self.km.storage.get(f"api_key:{_key_digest(api_key)}")
+            data = self.storage.get(f"api_key:{_key_digest(api_key)}")
             if isinstance(data, (str, bytes, bytearray)):
                 return loads_json(data)
             return None
@@ -97,7 +94,7 @@ class KeyStorage:
             api_key: The API key
             data: Key data to store
         """
-        storage = self.km.storage
+        storage = self.storage
         if hasattr(storage, "set") and hasattr(storage, "get"):
             # Redis-like storage
             try:

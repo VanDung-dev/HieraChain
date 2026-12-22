@@ -14,9 +14,9 @@ from collections.abc import Mapping
 from dataclasses import dataclass
 from typing import TypedDict
 
+from hierachain.config.secure_logging import get_security_logger
+from hierachain.config.serialization import dumps_canonical_json
 from hierachain.config.settings import settings
-from hierachain.security.secure_logging import get_security_logger
-from hierachain.serialization import dumps_canonical_json
 
 logger = get_security_logger()
 
