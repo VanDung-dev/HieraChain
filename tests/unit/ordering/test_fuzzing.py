@@ -6,7 +6,6 @@ input must be accounted for by its returned event id.
 """
 
 import shutil
-import time
 import uuid
 from collections.abc import Iterator, Mapping
 from pathlib import Path
@@ -27,6 +26,7 @@ from hierachain.consensus.ordering.types import (
     OrderingStatus,
     PendingEvent,
 )
+from tests.support.clock import FIXED_NOW, ManualClock
 
 
 def _pending_ids(service: OrderingService) -> set[str]:
@@ -37,7 +37,7 @@ def _pending_ids(service: OrderingService) -> set[str]:
 
 
 @pytest.fixture
-def ordering_service() -> Iterator[OrderingService]:
+def ordering_service(manual_clock: ManualClock) -> Iterator[OrderingService]:
     data_dir = Path.cwd() / "data" / f"test_fuzzing_{uuid.uuid4().hex}"
     journal_dir = data_dir / "journal"
     journal_dir.mkdir(parents=True)
@@ -47,7 +47,7 @@ def ordering_service() -> Iterator[OrderingService]:
         is_leader=True,
         weight=1.0,
         status=OrderingStatus.ACTIVE,
-        last_heartbeat=time.time(),
+        last_heartbeat=FIXED_NOW,
     )
     config = {
         "storage_dir": str(journal_dir),
@@ -86,7 +86,7 @@ def test_receive_event_rejects_reserved_system_event_types(
     ordering_service: OrderingService, reserved_event: str
 ) -> None:
     before = _pending_ids(ordering_service)
-    event = {"entity_id": "e1", "event": reserved_event, "timestamp": time.time()}
+    event = {"entity_id": "e1", "event": reserved_event, "timestamp": FIXED_NOW}
     with pytest.raises(ValueError, match="reserved"):
         ordering_service.receive_event(event, "fuzz-channel", "fuzz-org")
     assert _pending_ids(ordering_service) == before
@@ -98,13 +98,13 @@ def test_receive_event_internal_flag_only_admits_internal_event_types(
     before = _pending_ids(ordering_service)
     with pytest.raises(ValueError, match="reserved"):
         ordering_service.receive_event(
-            {"entity_id": "e1", "event": "consensus_finalization", "timestamp": time.time()},
+            {"entity_id": "e1", "event": "consensus_finalization", "timestamp": FIXED_NOW},
             "fuzz-channel", "fuzz-org", internal=True,
         )
     assert _pending_ids(ordering_service) == before
 
     event_id = ordering_service.receive_event(
-        {"entity_id": "e1", "event": "proof_submitted", "timestamp": time.time()},
+        {"entity_id": "e1", "event": "proof_submitted", "timestamp": FIXED_NOW},
         "fuzz-channel", "fuzz-org", internal=True,
     )
     assert _pending_ids(ordering_service) == before | {event_id}
@@ -115,8 +115,8 @@ def test_receive_event_rejects_reserved_admitted_at_field(ordering_service: Orde
     event = {
         "entity_id": "e1",
         "event": "production_start",
-        "timestamp": time.time(),
-        JOURNAL_ADMITTED_AT: time.time(),
+        "timestamp": FIXED_NOW,
+        JOURNAL_ADMITTED_AT: FIXED_NOW,
     }
     with pytest.raises(ValueError, match="Reserved field"):
         ordering_service.receive_event(event, "fuzz-channel", "fuzz-org")
@@ -128,7 +128,7 @@ def test_receive_event_rejects_non_string_event_id(ordering_service: OrderingSer
     event = {
         "entity_id": "e1",
         "event": "production_start",
-        "timestamp": time.time(),
+        "timestamp": FIXED_NOW,
         "event_id": 12345,
     }
     with pytest.raises(ValueError, match="event_id"):
@@ -137,7 +137,7 @@ def test_receive_event_rejects_non_string_event_id(ordering_service: OrderingSer
 
 
 def test_certifier_rejects_events_missing_required_fields() -> None:
-    now = time.time()
+    now = FIXED_NOW
     cases = [
         {},
         {"event": "production_start", "timestamp": now},

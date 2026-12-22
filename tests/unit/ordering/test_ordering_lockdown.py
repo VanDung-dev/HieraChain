@@ -2,7 +2,6 @@
 
 import asyncio
 import threading
-import time
 from collections.abc import Iterator
 from pathlib import Path
 
@@ -11,6 +10,7 @@ import pytest
 from hierachain.consensus.ordering.service import OrderingService
 from hierachain.consensus.ordering.types import OrderingPausedError, OrderingStatus, PendingEvent
 from hierachain.core.block import Block
+from tests.support.clock import FIXED_NOW, ManualClock
 
 
 @pytest.fixture
@@ -25,7 +25,7 @@ def service(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[Orderin
 
 
 def _block() -> Block:
-    return Block(0, [{"entity_id": "item", "event": "created", "timestamp": time.time()}])
+    return Block(0, [{"entity_id": "item", "event": "created", "timestamp": FIXED_NOW}])
 
 
 def test_lockdown_blocks_commit_and_preserves_status(service: OrderingService) -> None:
@@ -83,14 +83,25 @@ def test_lockdown_waits_for_inflight_commit_and_blocks_following_commit(service:
     assert service.blocks_created == 1
 
 
-def test_cut_batch_waits_for_resume_without_losing_events(service: OrderingService) -> None:
+def test_cut_batch_waits_for_resume_without_losing_events(
+    service: OrderingService, monkeypatch: pytest.MonkeyPatch,
+) -> None:
     events = _block().to_event_list()
     assert service.journal.log_event(events[0])
+    attempted = threading.Event()
+    original_commit = service.processor.block_manager.commit_block
+
+    def observe_commit(block: Block) -> None:
+        attempted.set()
+        original_commit(block)
+
+    monkeypatch.setattr(service.processor.block_manager, "commit_block", observe_commit)
     assert service.lockdown("cut batch regression")
+
     async def exercise() -> None:
         task = asyncio.create_task(service.processor.block_manager.create_block_async(events))
         try:
-            await asyncio.sleep(0.1)
+            assert await asyncio.to_thread(attempted.wait, 2)
             assert not task.done()
             assert service.blocks_created == 0
             assert service.resume()
@@ -99,6 +110,7 @@ def test_cut_batch_waits_for_resume_without_losing_events(service: OrderingServi
             if not task.done():
                 task.cancel()
                 await asyncio.gather(task, return_exceptions=True)
+
     asyncio.run(exercise())
     restored = service.storage_handler.get_blocks_from_db(0)
     assert restored[0].to_event_list() == events
@@ -125,15 +137,22 @@ def test_recovery_completion_does_not_override_lockdown(service: OrderingService
     assert service.status is OrderingStatus.LOCKDOWN
 
 
-def test_live_processor_preserves_queued_event_until_resume(service: OrderingService) -> None:
+def test_live_processor_preserves_queued_event_until_resume(
+    service: OrderingService, manual_clock: ManualClock,
+) -> None:
     collected = threading.Event()
     release = threading.Event()
+    looping = threading.Event()
     original_collect = service.processor._collect_next_event
+
     async def collect(batch: list[PendingEvent]) -> None:
         await original_collect(batch)
         if batch and not collected.is_set():
             collected.set()
             assert await asyncio.to_thread(release.wait, 3)
+            assert service.loop is not None
+            service.loop.call_soon(looping.set)
+
     setattr(service.processor, "_collect_next_event", collect)
     service.processor.batch_size = 1
     service.block_builder.block_size = 1
@@ -144,12 +163,12 @@ def test_live_processor_preserves_queued_event_until_resume(service: OrderingSer
     try:
         assert service.wait_for_active(timeout=3)
         event_id = service.receive_event(
-            {"entity_id": "queued-item", "event": "created", "timestamp": time.time()}, "c", "org",
+            {"entity_id": "queued-item", "event": "created", "timestamp": FIXED_NOW}, "c", "org",
         )
         assert collected.wait(3)
         assert service.lockdown("queued event regression")
         release.set()
-        time.sleep(0.1)
+        assert looping.wait(3)
         assert service.status is OrderingStatus.LOCKDOWN
         assert service.storage_handler.storage.get_block_by_index(0, "lockdown") is None
         assert service.resume()

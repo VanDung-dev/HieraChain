@@ -10,9 +10,9 @@ from typing import BinaryIO, cast
 import pytest
 
 import hierachain.journal.journal as journal_module
-from hierachain.journal.journal import TransactionJournal
 from hierachain.hierarchical.transaction_manager import CrossChainTransactionManager
 from hierachain.hierarchical.types import CrossChainTransaction
+from hierachain.journal.journal import TransactionJournal
 
 
 def _record(index: int) -> dict[str, object]:

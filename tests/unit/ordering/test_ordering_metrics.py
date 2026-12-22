@@ -1,12 +1,9 @@
 """Committed metrics must follow persisted block membership."""
 
 import asyncio
-import time
 from pathlib import Path
 
 import pytest
-
-from hierachain.core.block import Block
 
 from hierachain.consensus.ordering.service import OrderingService
 from hierachain.consensus.ordering.types import (
@@ -14,6 +11,8 @@ from hierachain.consensus.ordering.types import (
     OrderingStatus,
     PendingEvent,
 )
+from hierachain.core.block import Block
+from tests.support.clock import FIXED_NOW
 
 
 def test_commit_metrics_preserve_events_waiting_for_the_next_block(
@@ -30,9 +29,10 @@ def test_commit_metrics_preserve_events_waiting_for_the_next_block(
         service.status = OrderingStatus.ACTIVE
         batch = [PendingEvent(
             event_id=f"event-{i}", channel_id="metrics", submitter_org="org",
-            received_at=time.time(), status=EventStatus.PENDING,
+            received_at=FIXED_NOW, status=EventStatus.PENDING,
             event_data={"event_id": f"event-{i}", "entity_id": f"entity-{i}",
-                        "event": "created", "timestamp": time.time()},
+                        "event": "created", "timestamp": FIXED_NOW},
+            admitted_at=FIXED_NOW,
         ) for i in range(3)]
         service.pending_events.update({event.event_id: event for event in batch})
         asyncio.run(service.processor.process_batch(batch))

@@ -2,7 +2,6 @@
 
 import asyncio
 import threading
-import time
 from pathlib import Path
 from queue import Queue
 from types import SimpleNamespace
@@ -15,8 +14,8 @@ from hierachain.adapters.database.sql_types import SQLRow, StoredBlock
 from hierachain.adapters.database.sqlite_adapter import SQLiteAdapter
 from hierachain.consensus.ordering.block_builder import BlockBuilder
 from hierachain.consensus.ordering.certifier import EventCertifier
-from hierachain.consensus.ordering.metrics import OrderingMetrics
 from hierachain.consensus.ordering.lifecycle import OrderingLifecycleHost
+from hierachain.consensus.ordering.metrics import OrderingMetrics
 from hierachain.consensus.ordering.processor import OrderingProcessor
 from hierachain.consensus.ordering.storage import OrderingStorageHandler
 from hierachain.consensus.ordering.types import (
@@ -25,9 +24,10 @@ from hierachain.consensus.ordering.types import (
     PendingEvent,
 )
 from hierachain.core.block import Block
-from hierachain.security.identity_loader import load_node_identity
-from hierachain.security.verify.block_verifier import sign_block
+from hierachain.core.block_verifier import sign_block
+from hierachain.core.identity_loader import load_node_identity
 from hierachain.security.zk_prover import ZKProver
+from tests.support.clock import FIXED_NOW
 
 
 def _make_processor(
@@ -89,7 +89,7 @@ def test_callable_validation_rule_reports_its_class_name() -> None:
     certifier.add_validation_rule(RejectEvent())
     event = PendingEvent(
         event_id="event-1", event_data=_journal_event(), channel_id="channel-1",
-        submitter_org="test-org", received_at=time.time(), status=EventStatus.PENDING,
+        submitter_org="test-org", received_at=FIXED_NOW, status=EventStatus.PENDING,
     )
 
     result = certifier.validate(event)
@@ -147,7 +147,7 @@ def test_stale_journal_event_is_persisted_before_service_activates(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     event_data = _journal_event()
-    event_data["timestamp"] = time.time() - 301
+    event_data["timestamp"] = FIXED_NOW - 301
     service, processor, storage_handler = _make_processor(
         tmp_path, [event_data], block_size=2
     )
@@ -182,7 +182,7 @@ def test_replay_keeps_uncommitted_events_before_a_committed_block_marker(
         {
             "entity_id": "SYSTEM",
             "event": "$SYSTEM_BLOCK_CUT",
-            "timestamp": time.time(),
+            "timestamp": FIXED_NOW,
             "details": {"block_index": 0},
         },
     ]
@@ -372,14 +372,15 @@ def test_runtime_processing_failure_stops_without_retrying(
 ) -> None:
     service, processor, storage_handler = _make_processor(tmp_path, [])
     event_data = _journal_event()
-    event_data["timestamp"] = time.time()
+    event_data["timestamp"] = FIXED_NOW
     pending_event = PendingEvent(
         event_id="event-1",
         event_data=event_data,
         channel_id="channel-1",
         submitter_org="test",
-        received_at=1.0,
+        received_at=FIXED_NOW,
         status=EventStatus.PENDING,
+        admitted_at=FIXED_NOW,
     )
     initialize = processor._initialize_service
 
@@ -418,14 +419,15 @@ def test_runtime_stale_event_is_rejected(tmp_path: Path) -> None:
     service, processor, storage_handler = _make_processor(tmp_path, [])
     service.rejections = SimpleNamespace(record=lambda _event: None)
     event_data = _journal_event()
-    event_data["timestamp"] = time.time() - 301
+    event_data["timestamp"] = FIXED_NOW - 301
     pending_event = PendingEvent(
         event_id="event-1",
         event_data=event_data,
         channel_id="channel-1",
         submitter_org="client",
-        received_at=time.time(),
+        received_at=FIXED_NOW,
         status=EventStatus.PENDING,
+        admitted_at=FIXED_NOW,
     )
     service.status = OrderingStatus.ACTIVE
 
@@ -437,7 +439,7 @@ def test_runtime_stale_event_is_rejected(tmp_path: Path) -> None:
 
 
 def test_replay_timestamp_override_still_rejects_future_and_nonfinite_values() -> None:
-    for index, timestamp in enumerate((time.time() + 301, float("inf"), float("nan"))):
+    for index, timestamp in enumerate((FIXED_NOW + 301, float("inf"), float("nan"))):
         event_data = _journal_event()
         event_data["event_id"] = f"event-{index}"
         event_data["timestamp"] = timestamp
@@ -446,8 +448,9 @@ def test_replay_timestamp_override_still_rejects_future_and_nonfinite_values() -
             event_data=event_data,
             channel_id="channel-1",
             submitter_org="recovery",
-            received_at=time.time(),
+            received_at=FIXED_NOW,
             status=EventStatus.PENDING,
+            admitted_at=FIXED_NOW,
         )
 
         result = EventCertifier().validate(
@@ -463,7 +466,7 @@ def test_stale_replay_still_runs_signature_and_optional_zk_checks(
     event_data = _journal_event()
     event_data.update(
         {
-            "timestamp": time.time() - 301,
+            "timestamp": FIXED_NOW - 301,
             "sender": "public-key",
             "signature": "signature",
             "details": {"payload": "signed-payload"},
@@ -475,8 +478,9 @@ def test_stale_replay_still_runs_signature_and_optional_zk_checks(
         event_data=event_data,
         channel_id="channel-1",
         submitter_org="recovery",
-        received_at=time.time(),
+        received_at=FIXED_NOW,
         status=EventStatus.PENDING,
+        admitted_at=FIXED_NOW,
     )
     checks: list[str] = []
 
@@ -517,7 +521,7 @@ def test_ordering_reports_actual_zk_verification(
     monkeypatch.setattr(certifier_module.settings, "ZK_PROOF_REQUIRED_FOR_MAINCHAIN", required_on_main_chain)
     monkeypatch.setattr(certifier_module.settings, "ZK_MODE", "mock")
 
-    now = time.time()
+    now = FIXED_NOW
     event_data = _journal_event()
     event_data["timestamp"] = now
     if proof_status != "missing":
@@ -531,6 +535,7 @@ def test_ordering_reports_actual_zk_verification(
     event = PendingEvent(
         event_id="event-1", event_data=event_data, channel_id="channel-1", submitter_org="test-org",
         received_at=now, status=EventStatus.PENDING,
+        admitted_at=now,
     )
 
     result = EventCertifier().validate(event)

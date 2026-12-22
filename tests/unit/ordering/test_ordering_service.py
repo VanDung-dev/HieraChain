@@ -18,9 +18,15 @@ from hierachain.consensus import OrderingNode, OrderingService, OrderingStatus
 from hierachain.consensus.ordering.types import EventStatusSnapshot
 from hierachain.core.block import Block
 from hierachain.journal.journal import TransactionJournal
-
+from tests.support.clock import FIXED_NOW, TickingClock
 
 _POLL_EVENT = threading.Event()
+_POLL_INTERVAL = 0.05
+
+
+@pytest.fixture(autouse=True)
+def _deterministic_clock(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(time, "time", TickingClock())
 
 
 def _pause(seconds: float) -> None:
@@ -28,11 +34,10 @@ def _pause(seconds: float) -> None:
 
 
 def _wait_until(condition: Callable[[], bool], timeout: float = 10.0) -> bool:
-    deadline = time.monotonic() + timeout
-    while time.monotonic() < deadline:
+    for _ in range(max(1, int(timeout / _POLL_INTERVAL))):
         if condition():
             return True
-        _pause(0.05)
+        _pause(_POLL_INTERVAL)
     return bool(condition())
 
 
@@ -56,7 +61,7 @@ def create_test_node() -> OrderingNode:
         is_leader=True,
         weight=1.0,
         status=OrderingStatus.ACTIVE,
-        last_heartbeat=time.time()
+        last_heartbeat=FIXED_NOW
     )
 
 # Keep legacy 'node' for backward compatibility, but it may have stale heartbeat
@@ -189,7 +194,7 @@ def test_receive_valid_event() -> None:
         event = {
             "entity_id": "TEST-001",
             "event": "test_event",
-            "timestamp": time.time()
+            "timestamp": FIXED_NOW
         }
 
         event_id = service.receive_event(event, "test-channel", "test-org")
@@ -230,22 +235,15 @@ def _submit_test_events(service: OrderingService, count: int) -> list[str]:
         event = {
             "entity_id": f"TEST-{i:03d}",
             "event": "test_event",
-            "timestamp": time.time(),
+            "timestamp": FIXED_NOW,
         }
         event_id = service.receive_event(event, "test-channel", "test-org")
         event_ids.append(event_id)
     return event_ids
 
 
-def _wait_for_block(service: OrderingService, timeout: float = 3.0, interval: float = 0.2) -> Block | None:
-    start_wait = time.time()
-    block: Block | None = None
-    while time.time() - start_wait < timeout:
-        block = service.get_next_block()
-        if block:
-            break
-        time.sleep(interval)
-    return block
+def _wait_for_block(service: OrderingService, timeout: float = 3.0) -> Block | None:
+    return service.get_next_block(timeout=timeout)
 
 
 def _cleanup_ordering_service(service: OrderingService | None, temp_dir: str | None) -> None:
@@ -289,7 +287,7 @@ def test_timeout_block_creation() -> None:
         event = {
             "entity_id": "TEST-001",
             "event": "test_event",
-            "timestamp": time.time()
+            "timestamp": FIXED_NOW
         }
         event_id = service.receive_event(event, "test-channel", "test-org")
 
@@ -369,7 +367,7 @@ def test_custom_validation_rule() -> None:
         event = {
             "entity_id": "TEST-001",
             "event": "test_event",
-            "timestamp": time.time()
+            "timestamp": FIXED_NOW
         }
         event_id = service.receive_event(event, "test-channel", "test-org")
 
@@ -407,7 +405,7 @@ def test_concurrent_event_processing() -> None:
             event = {
                 "entity_id": f"TEST-{i:03d}",
                 "event": f"test_event_{i}",
-                "timestamp": time.time()
+                "timestamp": FIXED_NOW
             }
             event_id = service.receive_event(event, "test-channel", "test-org")
             event_ids.append(event_id)
@@ -445,7 +443,7 @@ def test_unhealthy_node() -> None:
             is_leader=False,
             weight=1.0,
             status=OrderingStatus.ACTIVE,
-            last_heartbeat=time.time() - 60  # 60 seconds old
+            last_heartbeat=FIXED_NOW - 60  # 60 seconds old
         )
 
         # Create a healthy node
@@ -455,7 +453,7 @@ def test_unhealthy_node() -> None:
             is_leader=True,
             weight=1.0,
             status=OrderingStatus.ACTIVE,
-            last_heartbeat=time.time()
+            last_heartbeat=FIXED_NOW
         )
 
         config = get_test_config(temp_dir)
@@ -542,7 +540,7 @@ def test_system_error_handling() -> None:
         normal_event = {
             "entity_id": "NORMAL-001",
             "event": "normal_event",
-            "timestamp": time.time()
+            "timestamp": FIXED_NOW
         }
         normal_event_id = service.receive_event(
             normal_event, "test-channel", "test-org"
@@ -552,20 +550,20 @@ def test_system_error_handling() -> None:
         faulty_event = {
             "entity_id": "FAULTY-001",
             "event": "faulty_event",
-            "timestamp": time.time()
+            "timestamp": FIXED_NOW
         }
         faulty_event_id = service.receive_event(
             faulty_event, "test-channel", "test-org"
         )
 
         # Wait for processing
-        timeout = 10.0
-        start_time = time.time()
-        while time.time() - start_time < timeout:
-            status = service.get_event_status(faulty_event_id)
-            if service.status == OrderingStatus.ACTIVE and status and status.get("status") == "rejected":
-                break
-            _pause(0.2)
+        assert _wait_until(
+            lambda: (
+                service.status == OrderingStatus.ACTIVE
+                and (service.get_event_status(faulty_event_id) or {}).get("status") == "rejected"
+            ),
+            timeout=10.0,
+        )
 
         # Check that normal event was processed
         normal_status = service.get_event_status(normal_event_id)
@@ -608,7 +606,7 @@ def test_large_volume_performance() -> None:
             event = {
                 "entity_id": f"LARGE-{i:03d}",
                 "event": f"large_event_{i}",
-                "timestamp": time.time()
+                "timestamp": FIXED_NOW
             }
             event_id = service.receive_event(event, "test-channel", "test-org")
             event_ids.append(event_id)
@@ -630,23 +628,14 @@ def test_large_volume_performance() -> None:
             for evt in blk.to_event_list():
                 block_entity_ids.add(evt.get("entity_id"))
 
-        found_count: int = 0
-        for i in range(100):
-            if f"LARGE-{i:03d}" in block_entity_ids:
-                found_count += 1
-
         assert len(blocks) > 0, f"No blocks created! Blocks: {len(blocks)}"
-        # Poll until the sampled events are committed instead of trusting one fixed sleep.
-        deadline = time.time() + 15.0
-        while time.time() < deadline:
+
+        def _sampled_events_committed() -> bool:
             probe = {evt.get("entity_id") for blk in blocks for evt in blk.to_event_list()}
-            if sum(1 for i in range(100) if f"LARGE-{i:03d}" in probe) >= 100:
-                break
-            _pause(0.2)
-            nxt: Block | None = service.get_next_block()
-            while nxt is not None:
-                blocks.append(nxt)
-                nxt = service.get_next_block()
+            return sum(1 for i in range(100) if f"LARGE-{i:03d}" in probe) >= 100
+
+        assert _wait_until(_sampled_events_committed, timeout=15.0)
+        found_count = sum(1 for i in range(100) if f"LARGE-{i:03d}" in block_entity_ids)
         assert found_count == 100, (
             f"Expected all 100 sampled events to be committed, found {found_count}"
         )
@@ -696,7 +685,7 @@ def test_malformed_event_data() -> None:
         future_event = {
             "entity_id": "TEST-002",
             "event": "future_event",
-            "timestamp": time.time() + 7200  # 2 hours in the future
+            "timestamp": FIXED_NOW + 7200  # 2 hours in the future
         }
         event_id = service.receive_event(future_event, "test-channel", "test-org")
         assert _wait_until(lambda: (service.get_event_status(event_id) or {}).get("status") == "rejected")
@@ -730,7 +719,7 @@ def test_concurrent_edge_cases() -> None:
 
         # Send events in quick succession to test race conditions
         event_ids = []
-        start_time = time.time()
+        start_time = FIXED_NOW
         for i in range(10):
             event = {
                 "entity_id": f"EDGE-{i:03d}",
@@ -794,7 +783,7 @@ def test_cleanup_on_service_stop() -> None:
             event = {
                 "entity_id": f"CLEANUP-{i:03d}",
                 "event": f"cleanup_event_{i}",
-                "timestamp": time.time()
+                "timestamp": FIXED_NOW
             }
             service.receive_event(event, "test-channel", "test-org")
 
@@ -845,7 +834,7 @@ def test_complex_event_data() -> None:
         complex_event = {
             "entity_id": "COMPLEX-001",
             "event": "complex_operation",
-            "timestamp": time.time(),
+            "timestamp": FIXED_NOW,
             "payload": {
                 "nested_data": {
                     "items": [
@@ -909,7 +898,7 @@ def test_binary_data_handling() -> None:
         event = {
             "entity_id": "BINARY-001",
             "event": "binary_data_event",
-            "timestamp": time.time(),
+            "timestamp": FIXED_NOW,
             "binary_payload": binary_data.hex(),  # Convert to hex for JSON serialization
             "data_size": len(binary_data)
         }
@@ -958,14 +947,14 @@ def test_large_payload_handling() -> None:
         event1 = {
             "entity_id": "LARGE-001",
             "event": "large_payload_event",
-            "timestamp": time.time(),
+            "timestamp": FIXED_NOW,
             "payload": large_payload
         }
         
         event2 = {
             "entity_id": "LARGE-002",
             "event": "large_payload_event",
-            "timestamp": time.time(),
+            "timestamp": FIXED_NOW,
             "payload": large_payload
         }
 
@@ -1017,7 +1006,7 @@ def test_very_small_block_size() -> None:
         event = {
             "entity_id": "SMALLBLOCK-001",
             "event": "small_block_test",
-            "timestamp": time.time()
+            "timestamp": FIXED_NOW
         }
 
         blocks_before = service.blocks_created
@@ -1063,26 +1052,22 @@ def test_very_large_block_size() -> None:
             event = {
                 "entity_id": f"LARGEBLOCK-{i:03d}",
                 "event": f"large_block_test_{i}",
-                "timestamp": time.time()
+                "timestamp": FIXED_NOW
             }
             event_id = service.receive_event(event, "test-channel", "test-org")
             event_ids.append(event_id)
 
         # Wait for events to be processed (certified)
-        # We poll for status instead of a fixed sleep for robustness
-        timeout = 5.0
-        start_wait = time.time()
-        status: EventStatusSnapshot | None = None
-        while time.time() - start_wait < timeout:
-            all_certified: bool = True
-            for event_id in event_ids:
-                status = service.get_event_status(event_id)
-                if not status or status["status"] != "certified":
-                    all_certified = False
-                    break
-            if all_certified:
-                break
-            _pause(0.2)
+        def _all_certified() -> bool:
+            statuses: list[EventStatusSnapshot | None] = [
+                service.get_event_status(event_id) for event_id in event_ids
+            ]
+            return all(
+                status is not None and status["status"] == "certified"
+                for status in statuses
+            )
+
+        assert _wait_until(_all_certified, timeout=5.0)
 
         # With such a large block size, events should be certified but no block created yet
         for event_id in event_ids:
@@ -1120,7 +1105,7 @@ def test_service_recovery_after_crash() -> None:
             event = {
                 "entity_id": f"CRASH-{i:03d}",
                 "event": f"crash_test_{i}",
-                "timestamp": time.time()
+                "timestamp": FIXED_NOW
             }
             event_id = service.receive_event(event, "test-channel", "test-org")
             event_ids.append(event_id)
@@ -1136,21 +1121,18 @@ def test_service_recovery_after_crash() -> None:
         recovery_event = {
             "entity_id": "RECOVERY-001",
             "event": "recovery_test",
-            "timestamp": time.time()
+            "timestamp": FIXED_NOW
         }
 
         recovery_event_id = new_service.receive_event(recovery_event, "test-channel", "test-org")
         
         # Wait for event to be processed
-        timeout = 5.0
-        start_wait = time.time()
-        status: EventStatusSnapshot | None = None
-        while time.time() - start_wait < timeout:
-            status = new_service.get_event_status(recovery_event_id)
-            if status and status["status"] in ["certified", "ordered"]:
-                break
-            _pause(0.1)
-
+        assert _wait_until(
+            lambda: (new_service.get_event_status(recovery_event_id) or {}).get("status")
+            in {"certified", "ordered"},
+            timeout=5.0,
+        )
+        status = new_service.get_event_status(recovery_event_id)
         assert status is not None
         assert status["status"] in ["certified", "ordered"]
     finally:

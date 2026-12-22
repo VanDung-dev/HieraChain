@@ -36,13 +36,19 @@ from hierachain.consensus.ordering.types import (
     PendingEvent,
 )
 from hierachain.core.block import Block
+from hierachain.core.cryptographic import KeyPair
 from hierachain.domains.chains.domain_chain import DomainChain
 from hierachain.domains.chains.tx_manager import TransactionManager
 from hierachain.hierarchical.sub_chain.base import SubChain
 from hierachain.security.key_manager import KeyManager
-from hierachain.security.security_utils import KeyPair
 from hierachain.security.verify.api_key_verifier import APIKeyVerifier
+from tests.support.clock import FIXED_NOW, TickingClock
 from tests.support.infra import require_event_status
+
+
+@pytest.fixture(autouse=True)
+def _deterministic_clock(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(time, "time", TickingClock())
 
 
 @pytest.fixture
@@ -65,7 +71,7 @@ def service(
 
 
 def _capacity_marker() -> PendingEvent:
-    return PendingEvent("test-capacity", {}, "p2", "org", time.time(), EventStatus.PENDING)
+    return PendingEvent("test-capacity", {}, "p2", "org", FIXED_NOW, EventStatus.PENDING)
 
 
 def test_full_queue_rejects_before_journal_write(service: OrderingService) -> None:
@@ -73,7 +79,7 @@ def test_full_queue_rejects_before_journal_write(service: OrderingService) -> No
     service.event_pool.put(_capacity_marker())
     with pytest.raises(OrderingBackpressureError) as error:
         service.receive_event(
-            {"entity_id": "item", "event": "created", "timestamp": time.time()},
+            {"entity_id": "item", "event": "created", "timestamp": FIXED_NOW},
             "p2",
             "org",
         )
@@ -114,7 +120,7 @@ def test_authenticated_http_backpressure_and_retry_broadcast(
         "entity_id": "item",
         "event_type": "created",
         "details": {},
-        "timestamp": time.time(),
+        "timestamp": FIXED_NOW,
     }
     if explicit_id:
         body["event_id"] = "retry-event"
@@ -175,7 +181,7 @@ def test_shutdown_during_block_spacing_reopens_and_recovers_pending_event(
     })
     try:
         assert service.wait_for_active()
-        event = {"entity_id": "first", "event": "created", "timestamp": time.time()}
+        event = {"entity_id": "first", "event": "created", "timestamp": FIXED_NOW}
         service.receive_event(event, "p2", "org")
         first = service.get_next_block(timeout=5)
         assert first is not None
@@ -248,7 +254,7 @@ def test_durable_reconcile_retries_same_id_without_another_append(
         "channel_id": "p2",
         "entity_id": "item",
         "event": "created",
-        "timestamp": time.time(),
+        "timestamp": FIXED_NOW,
     }
     assert service.journal.log_event(row)
     service.event_pool = Queue(maxsize=1)
@@ -466,10 +472,10 @@ def test_rejected_results_do_not_remain_in_pending_or_grow_history(
     for index in range(32):
         event = PendingEvent(
             str(index),
-            {"entity_id": "", "event": "created", "timestamp": time.time()},
+            {"entity_id": "", "event": "created", "timestamp": FIXED_NOW},
             "p2",
             "org",
-            time.time(),
+            FIXED_NOW,
             EventStatus.PENDING,
         )
         service.pending_events[event.event_id] = event
@@ -499,7 +505,7 @@ def test_evicted_certification_uses_persisted_event_status(
                 "event_id": "old-event",
                 "entity_id": "item",
                 "event": "created",
-                "timestamp": time.time(),
+                "timestamp": FIXED_NOW,
             }
         ],
     )
@@ -512,16 +518,16 @@ def test_evicted_certification_uses_persisted_event_status(
 def test_restart_preserves_durable_rejections_and_recovers_pending_events(service: OrderingService) -> None:
     signer = KeyPair.generate()
     stale_event = {
-        "event_id": "stale-event", "entity_id": "item", "event": "created", "timestamp": time.time() - 301,
+        "event_id": "stale-event", "entity_id": "item", "event": "created", "timestamp": FIXED_NOW - 301,
     }
     invalid_signature = {
-        "event_id": "invalid-signature", "entity_id": "item", "event": "created", "timestamp": time.time(),
+        "event_id": "invalid-signature", "entity_id": "item", "event": "created", "timestamp": FIXED_NOW,
         "sender": signer.public_key, "signature": signer.sign(b"different content"), "details": {"payload": "expected"},
     }
     for event in (stale_event, invalid_signature):
         service.receive_event(event, "p2", "org")
     asyncio.run(service.processor.process_batch([service.event_pool.get_nowait() for _ in range(2)]))
-    service.receive_event({**stale_event, "event_id": "durable-pending", "timestamp": time.time()}, "p2", "org")
+    service.receive_event({**stale_event, "event_id": "durable-pending", "timestamp": FIXED_NOW}, "p2", "org")
     service.shutdown()
 
     restarted = OrderingService(dict(service.config))
@@ -549,15 +555,20 @@ def test_acknowledged_event_recovers_once_after_process_exit(
 ) -> None:
     monkeypatch.chdir(tmp_path)
     config = {"db_url": "sqlite:///ordering.db", "chain_name": "p2", "storage_dir": "p2-journal"}
-    event = {"event_id": "before-exit", "entity_id": "item", "event": "created", "timestamp": time.time()}
+    event = {"event_id": "before-exit", "entity_id": "item", "event": "created", "timestamp": FIXED_NOW}
     result = subprocess.run(
         [sys.executable, "-c", """
 import json
 import os
 import sys
 
+import time
+
 from hierachain.consensus.ordering.service import OrderingService
 from hierachain.consensus.ordering.types import OrderingStatus
+from tests.support.clock import ManualClock
+
+time.time = ManualClock()
 
 OrderingService._start_processing_thread = lambda self: None
 service = OrderingService(json.loads(sys.argv[1]))
@@ -602,7 +613,7 @@ def test_rejection_write_failure_keeps_event_unresolved(
     service: OrderingService, monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     event_id = service.receive_event(
-        {"event_id": "stale-event", "entity_id": "item", "event": "created", "timestamp": time.time() - 301},
+        {"event_id": "stale-event", "entity_id": "item", "event": "created", "timestamp": FIXED_NOW - 301},
         "p2", "org",
     )
     monkeypatch.setattr(service.rejections.journal, "log_event", lambda _event: False)
@@ -620,7 +631,7 @@ def test_rejection_write_failure_keeps_event_unresolved(
 
 
 def test_watchdog_rebuilds_from_journal_and_discards_live_queue_and_batch(service: OrderingService) -> None:
-    first = {"event_id": "first", "entity_id": "item", "event": "created", "timestamp": time.time()}
+    first = {"event_id": "first", "entity_id": "item", "event": "created", "timestamp": FIXED_NOW}
     second = {**first, "event_id": "second"}
     service.receive_event(first, "p2", "org")
     service.receive_event(second, "p2", "org")
@@ -646,7 +657,7 @@ def test_watchdog_rebuilds_from_journal_and_discards_live_queue_and_batch(servic
 def test_watchdog_retries_identical_block_after_losing_save_confirmation(
     service: OrderingService, monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    event = {"entity_id": "item", "event": "created", "timestamp": time.time()}
+    event = {"entity_id": "item", "event": "created", "timestamp": FIXED_NOW}
     event_id = service.receive_event(event, "p2", "org")
     adapter = service.storage_handler.storage
     real_save = adapter.save_block
@@ -686,7 +697,7 @@ def test_watchdog_retries_identical_block_after_losing_save_confirmation(
 def test_generated_event_id_is_deduplicated_across_commit(
     service: OrderingService, monkeypatch: pytest.MonkeyPatch, commit_during_retry: bool,
 ) -> None:
-    event = {"entity_id": "item", "event": "created", "timestamp": time.time()}
+    event = {"entity_id": "item", "event": "created", "timestamp": FIXED_NOW}
 
     def commit() -> None:
         asyncio.run(service.processor.process_single_event(service.event_pool.get_nowait()))
@@ -719,7 +730,7 @@ def test_generated_event_id_is_deduplicated_across_commit(
 
 
 def test_recovery_uses_original_admission_time_without_a_prior_decision(service: OrderingService) -> None:
-    admitted = time.time() - 1000
+    admitted = FIXED_NOW - 1000
     good = {"event_id": "old-good", "entity_id": "item", "event": "created", "timestamp": admitted}
     bad = {**good, "event_id": "old-bad", "timestamp": admitted - 301}
     for event in (bad, good):
@@ -734,7 +745,7 @@ def test_recovery_uses_original_admission_time_without_a_prior_decision(service:
 
 def test_replay_validation_dependency_failure_leaves_event_unresolved(service: OrderingService) -> None:
     service.receive_event({
-        "event_id": "dependency-failure", "entity_id": "item", "event": "created", "timestamp": time.time(),
+        "event_id": "dependency-failure", "entity_id": "item", "event": "created", "timestamp": FIXED_NOW,
     }, "p2", "org")
 
     def unavailable(_event: dict[str, object]) -> bool:
@@ -752,7 +763,7 @@ def test_batch_verifier_failure_does_not_record_a_terminal_rejection(
 ) -> None:
     signer = KeyPair.generate()
     event_id = service.receive_event({
-        "entity_id": "item", "event": "created", "timestamp": time.time(),
+        "entity_id": "item", "event": "created", "timestamp": FIXED_NOW,
         "sender": signer.public_key, "signature": signer.sign(b"expected"), "details": {"payload": "expected"},
     }, "p2", "org")
 
@@ -772,7 +783,7 @@ def test_participant_tail_reads_new_markers_and_keeps_pending_on_missing_write(
 ) -> None:
     for index in range(100):
         assert service.journal.log_event(
-            {"entity_id": str(index), "event": "seed", "timestamp": time.time()}
+            {"entity_id": str(index), "event": "seed", "timestamp": FIXED_NOW}
         )
     chain = DomainChain.__new__(DomainChain)
     chain.name = "p2"
@@ -824,7 +835,7 @@ def test_builder_poison_event_is_tombstoned_and_skipped_on_replay(
     from unittest.mock import Mock
 
     event_id = service.receive_event(
-        {"entity_id": "item", "event": "created", "timestamp": time.time()},
+        {"entity_id": "item", "event": "created", "timestamp": FIXED_NOW},
         "p2", "org",
     )
     pending = service.event_pool.get_nowait()

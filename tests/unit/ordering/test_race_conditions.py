@@ -2,8 +2,9 @@
 Unit tests for race condition prevention.
 """
 
-import time
 from concurrent.futures import ThreadPoolExecutor
+
+from tests.support.clock import FIXED_NOW
 
 
 def test_block_builder_shared_batch_is_thread_safe() -> None:
@@ -20,7 +21,7 @@ def test_block_builder_shared_batch_is_thread_safe() -> None:
                     event_data={"event": "probe", "entity_id": f"entity-{index}"},
                     channel_id="test-channel",
                     submitter_org="test-org",
-                    received_at=time.time(),
+                    received_at=FIXED_NOW,
                     status=EventStatus.PENDING,
                 )
             )

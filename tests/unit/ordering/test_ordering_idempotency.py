@@ -22,7 +22,7 @@ from hierachain.consensus.ordering.types import (
     PendingEvent,
 )
 from hierachain.consensus.ordering.utils import _verify_canonical_event
-from hierachain.security.security_utils import KeyPair
+from hierachain.core.cryptographic import KeyPair
 from hierachain.security.verify.signature_verifier import SignatureVerifier
 
 

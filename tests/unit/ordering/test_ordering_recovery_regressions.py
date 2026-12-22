@@ -4,10 +4,10 @@ import asyncio
 import struct
 import threading
 import zlib
+from collections.abc import Iterator
 from pathlib import Path
 from queue import Queue
 from types import SimpleNamespace
-from collections.abc import Iterator
 from typing import BinaryIO, cast
 
 import pytest
@@ -15,6 +15,7 @@ import pytest
 import hierachain.consensus.ordering.lifecycle as lifecycle_module
 import hierachain.consensus.ordering.service as service_module
 import hierachain.journal.journal as journal_module
+from hierachain.config.serialization import dumps_json, loads_json
 from hierachain.consensus.ordering.block_builder import BlockBuilder
 from hierachain.consensus.ordering.lifecycle import OrderingLifecycleHost
 from hierachain.consensus.ordering.processor import OrderingProcessor
@@ -22,7 +23,6 @@ from hierachain.consensus.ordering.recovery import OrderingRecovery
 from hierachain.consensus.ordering.types import OrderingStatus
 from hierachain.consensus.ordering.utils import make_serializable
 from hierachain.hierarchical.transaction_manager import CrossChainTransactionManager
-from hierachain.serialization import dumps_json, loads_json
 
 
 @pytest.mark.parametrize(("timeout", "active"), [(None, True), (5.0, False)])
