@@ -12,7 +12,7 @@ import logging
 import os
 from copy import deepcopy
 
-from hierachain.serialization import dumps_json
+from hierachain.config.serialization import dumps_json
 
 
 class _JsonFormatter(logging.Formatter):

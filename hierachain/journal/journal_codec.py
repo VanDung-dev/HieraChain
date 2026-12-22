@@ -7,9 +7,9 @@ from typing import BinaryIO, TypedDict, cast
 
 import pyarrow as pa
 
+from hierachain.config.serialization import dumps_json, loads_json
 from hierachain.journal.journal_constants import _JOURNAL_DATA_MARKER
 from hierachain.journal.journal_io import _read_next_batch
-from hierachain.serialization import dumps_json, loads_json
 
 logger = logging.getLogger(__name__)
 

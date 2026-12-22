@@ -3,7 +3,7 @@ from __future__ import annotations
 import hashlib
 from typing import TypedDict
 
-from hierachain.serialization import dumps_canonical_json
+from hierachain.config.serialization import dumps_canonical_json
 
 BLOCK_CONTRACT_VERSION = 1
 

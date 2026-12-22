@@ -374,8 +374,6 @@ def validate_ledger_runtime(configuration: Settings, consensus_type: str) -> Non
         raise ValueError(f"Unsupported consensus type: {consensus_type!r}")
     if configuration.env != "production":
         return
-    if consensus_type == "proof_of_federation":
-        raise RuntimeError("Production ledger runtime requires proof_of_authority")
     if configuration.ENABLE_ZK_PROOFS or configuration.ZK_PROOF_REQUIRED_FOR_MAINCHAIN:
         raise RuntimeError("Production ZK proving and verification are unavailable")
     if configuration.STORAGE_BACKEND == "memory":

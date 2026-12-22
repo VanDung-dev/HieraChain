@@ -17,9 +17,9 @@ from dataclasses import dataclass
 from enum import Enum
 from typing import TYPE_CHECKING, Protocol
 
-from hierachain.security.secure_logging import get_security_logger
-from hierachain.security.security_utils import KeyPair
-from hierachain.serialization import dumps_canonical_json
+from hierachain.config.secure_logging import get_security_logger
+from hierachain.config.serialization import dumps_canonical_json
+from hierachain.core.cryptographic import KeyPair
 
 if TYPE_CHECKING:
     from hierachain.core.block import Block
@@ -555,6 +555,5 @@ def sign_block(block: Block, creator_id: str, signing_keypair: KeyPair) -> None:
         raise ValueError("Block signer or structure missing")
     if block.merkle_root != block.calculate_merkle_root():
         raise ValueError("Cannot sign a block with an invalid Merkle root")
-    block.creator_id = creator_id
-    block.hash = block.calculate_hash()
-    block.signature = signing_keypair.sign(BlockVerifier._get_signable_content(block))
+    block.adopt_creator(creator_id)
+    block.attach_signature(signing_keypair.sign(BlockVerifier._get_signable_content(block)))

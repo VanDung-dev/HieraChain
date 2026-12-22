@@ -34,6 +34,13 @@ class CacheEntry(Generic[_Value]):
     access_count: int = 0
     ttl: float | None = None
 
+    def update(self, value: _Value, ttl: float | None) -> None:
+        now = time.time()
+        self.value = value
+        self.access_time = now
+        self.creation_time = now
+        self.ttl = ttl
+
     @property
     def is_expired(self) -> bool:
         if self.ttl is None:
@@ -94,10 +101,7 @@ class AdvancedCache(MutableMapping[str, _Value]):
                     self._evict()
             if key in self.cache:
                 entry: CacheEntry[_Value] = self.cache[key]
-                entry.value = value
-                entry.access_time = time.time()
-                entry.creation_time = time.time()
-                entry.ttl = ttl
+                entry.update(value, ttl)
                 self._update_access(key)
             else:
                 entry = CacheEntry(key=key, value=value, ttl=ttl)

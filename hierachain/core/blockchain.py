@@ -18,13 +18,13 @@ from copy import deepcopy
 from itertools import islice
 from typing import TypedDict, cast
 
+from hierachain.config.serialization import dumps_canonical_json
 from hierachain.core.block import Block, BlockSnapshot
+from hierachain.core.block_verifier import get_block_verifier, sign_block
 from hierachain.core.event_contract import validate_storable_event
 from hierachain.core.event_query import EventPageRow, IndexedEvent, select_event_page
+from hierachain.core.identity_loader import NodeIdentity, block_signer, require_block_identity
 from hierachain.core.utils import validate_event_structure
-from hierachain.security.identity_loader import NodeIdentity, block_signer, require_block_identity
-from hierachain.security.verify.block_verifier import get_block_verifier, sign_block
-from hierachain.serialization import dumps_canonical_json
 
 logger = logging.getLogger(__name__)
 
@@ -124,11 +124,7 @@ class Blockchain:
     def _index_block_events(self, block: Block) -> None:
         """Update counters and indexing for all events in the given block."""
         with self.lock:
-            events = (
-                block.to_event_list()
-                if hasattr(block, "to_event_list")
-                else block.events
-            )
+            events = block.to_event_list()
             self.total_events += len(events)
             seen_types: set[str] = set()
             for event_index, event in enumerate(events):

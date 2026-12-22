@@ -16,9 +16,9 @@ from typing import TypeVar, cast
 import pyarrow as pa
 import pyarrow.compute as pc
 
+from hierachain.config.serialization import loads_json, require_json_object, require_json_string
 from hierachain.core.block_contract import BlockHeader, calculate_block_hash
 from hierachain.core.merkle_tree import MerkleTree, serialize_event_payload
-from hierachain.serialization import loads_json, require_json_object, require_json_string
 
 logger = logging.getLogger(__name__)
 _Value = TypeVar("_Value")
@@ -90,6 +90,40 @@ class Block:
     def events(self) -> pa.Table:
         """Access events as an Arrow Table."""
         return self._events
+
+    def event_count(self) -> int:
+        return self._events.num_rows
+
+    def short_hash(self, length: int = 16) -> str:
+        if not self.hash:
+            return "None"
+        return self.hash[:length]
+
+    def filter_events(self, filter_expr: pc.Expression) -> list[dict[str, object]]:
+        return table_to_list_of_dicts(self._events.filter(filter_expr))
+
+    def concat_event_table(self, extra: pa.Table) -> pa.Table:
+        return pa.concat_tables([self._events, extra])
+
+    def update_ordering_position(self, index: int, previous_hash: str, creator_id: str) -> None:
+        self.index = index
+        self.previous_hash = previous_hash
+        self.creator_id = creator_id
+        self.hash = self.calculate_hash()
+
+    def refresh_header(self, timestamp: float | None = None) -> None:
+        if timestamp is not None:
+            self.timestamp = timestamp
+        self.hash = self.calculate_hash()
+
+    def adopt_creator(self, creator_id: str | None) -> None:
+        self.creator_id = creator_id
+        self.hash = self.calculate_hash()
+
+    def attach_signature(self, signature: str) -> None:
+        if not isinstance(signature, str) or not signature:
+            raise ValueError("Block signature must be a non-empty string")
+        self.signature = signature
 
     def calculate_merkle_root(self) -> str:
         """Calculate the Merkle Root of the block's events."""
@@ -214,7 +248,7 @@ class Block:
         decoders and the Merkle root is recomputed from events (never
         trusted from storage) before comparing with the stored values.
         """
-        from hierachain.serialization import (
+        from hierachain.config.serialization import (
             require_json_float,
             require_json_int,
             require_json_list,

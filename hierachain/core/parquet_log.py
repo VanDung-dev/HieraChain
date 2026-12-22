@@ -19,7 +19,7 @@ from typing import SupportsFloat, SupportsIndex, TypedDict, cast
 import pyarrow as pa
 import pyarrow.parquet as pq
 
-from hierachain.serialization import dumps_json
+from hierachain.config.serialization import dumps_json
 
 _lock = threading.Lock()
 _SCHEMA = pa.schema([("timestamp", pa.float64()), ("data", pa.string())])

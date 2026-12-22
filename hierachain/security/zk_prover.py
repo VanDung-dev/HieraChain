@@ -17,8 +17,8 @@ from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, NotRequired, TypedDict
 
+from hierachain.config.serialization import dumps_canonical_json
 from hierachain.config.settings import settings
-from hierachain.serialization import dumps_canonical_json
 
 if TYPE_CHECKING:
     from hierachain.security.verify.zk_verifier import ZKPublicInputFields

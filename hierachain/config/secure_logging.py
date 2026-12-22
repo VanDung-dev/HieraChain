@@ -11,7 +11,7 @@ from collections.abc import Mapping
 from datetime import datetime, timezone
 
 # Characters that can be used for log injection
-from hierachain.serialization import dumps_json
+from hierachain.config.serialization import dumps_json
 
 LOG_INJECTION_CHARS = {
     "\n": "\\n",

@@ -3,7 +3,7 @@ from hashlib import sha256
 from typing import TypedDict
 from uuid import uuid4
 
-from hierachain.serialization import dumps_canonical_json
+from hierachain.config.serialization import dumps_canonical_json
 
 MAX_EVENT_ID_LENGTH = 255
 

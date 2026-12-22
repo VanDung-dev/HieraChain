@@ -9,7 +9,7 @@ import hashlib
 from collections.abc import Mapping, Sequence
 from typing import TypeVar
 
-from hierachain.serialization import dumps_canonical_json
+from hierachain.config.serialization import dumps_canonical_json
 
 _Value = TypeVar("_Value")
 

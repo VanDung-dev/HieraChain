@@ -9,9 +9,9 @@ from collections.abc import Mapping
 from cryptography.hazmat.primitives import serialization
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PublicKey
 
+from hierachain.config.serialization import loads_json, require_json_object, require_json_string
 from hierachain.config.settings import settings
-from hierachain.security.security_utils import CryptoError, KeyPair
-from hierachain.serialization import loads_json, require_json_object, require_json_string
+from hierachain.core.cryptographic import CryptoError, KeyPair
 
 logger = logging.getLogger(__name__)
 
