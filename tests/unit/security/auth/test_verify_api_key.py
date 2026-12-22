@@ -103,7 +103,9 @@ async def test_verify_api_key_missing_key(default_config: AuthConfig, mock_reque
 
 
 @pytest.mark.asyncio
-async def test_verify_api_key_invalid_key(mock_key_manager: Mock, default_config: AuthConfig, mock_request: Mock) -> None:
+async def test_verify_api_key_invalid_key(
+    mock_key_manager: Mock, default_config: AuthConfig, mock_request: Mock
+) -> None:
     """Test verification with invalid API key"""
     mock_key_manager.is_valid.return_value = False
     verify_key = APIKeyVerifier(default_config)
@@ -119,7 +121,9 @@ async def test_verify_api_key_invalid_key(mock_key_manager: Mock, default_config
 
 
 @pytest.mark.asyncio
-async def test_verify_api_key_revoked_key(mock_key_manager: Mock, default_config: AuthConfig, mock_request: Mock) -> None:
+async def test_verify_api_key_revoked_key(
+    mock_key_manager: Mock, default_config: AuthConfig, mock_request: Mock
+) -> None:
     """Test verification with revoked API key"""
     mock_key_manager.is_valid.return_value = True
     mock_key_manager.is_revoked.return_value = True
@@ -150,7 +154,9 @@ async def test_verify_api_key_disabled(disabled_config: AuthConfig, mock_request
 
 
 @pytest.mark.asyncio
-async def test_verify_api_key_cache_enabled(mock_key_manager: Mock, default_config: AuthConfig, benchmark: BenchmarkFixture, mock_request: Mock) -> None:
+async def test_verify_api_key_cache_enabled(
+    mock_key_manager: Mock, default_config: AuthConfig, benchmark: BenchmarkFixture, mock_request: Mock
+) -> None:
     """Test that caching is used when enabled"""
     verify_key = APIKeyVerifier(default_config)
     verify_key.key_manager = mock_key_manager

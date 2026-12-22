@@ -17,11 +17,13 @@ _Value = TypeVar("_Value")
 
 
 @overload
-def make_serializable(obj: dict[str, _Value]) -> dict[str, object]: ...
+def make_serializable(obj: dict[str, _Value]) -> dict[str, object]:
+    ...
 
 
 @overload
-def make_serializable(obj: object) -> object: ...
+def make_serializable(obj: object) -> object:
+    ...
 
 
 def make_serializable(obj: object) -> object:

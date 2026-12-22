@@ -318,7 +318,9 @@ def test_revoke_key() -> None:
     
     # Check that key is removed from cache if it was there
     with pytest.MonkeyPatch.context() as monkeypatch:
-        monkeypatch.setattr(km, "key_cache", {_key_digest(test_key): {'data': {}, 'cached_at': _FIXED_TIMESTAMP, 'ttl': 300}})
+        monkeypatch.setattr(
+            km, "key_cache", {_key_digest(test_key): {'data': {}, 'cached_at': _FIXED_TIMESTAMP, 'ttl': 300}}
+        )
         km.revoke_key(test_key)
         assert _key_digest(test_key) not in km.key_cache
 

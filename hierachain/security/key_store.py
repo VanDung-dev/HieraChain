@@ -14,9 +14,11 @@ logger = SecureLogger("hierachain.security.key_store")
 
 
 class RedisKeyBackend(Protocol):
-    def get(self, key: str, /) -> object: ...
+    def get(self, key: str, /) -> object:
+        ...
 
-    def set(self, key: str, value: str, /) -> object: ...
+    def set(self, key: str, value: str, /) -> object:
+        ...
 
 
 class HashedKeyStorage(MutableMapping[str, object]):

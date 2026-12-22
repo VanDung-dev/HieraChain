@@ -26,16 +26,19 @@ from hierachain.domains.utils.lifecycle import (
 
 
 class _TraceChain(Protocol):
-    def get_entity_history(self, entity_id: str) -> list[dict[str, object]]: ...
+    def get_entity_history(self, entity_id: str) -> list[dict[str, object]]:
+        ...
 
 
 class _TraceHost(Protocol):
     """Thin structural host contract used by EntityTracer."""
 
     @property
-    def sub_chains(self) -> Mapping[str, _TraceChain]: ...
+    def sub_chains(self) -> Mapping[str, _TraceChain]:
+        ...
 
-    def get_sub_chain(self, name: str) -> _TraceChain | None: ...
+    def get_sub_chain(self, name: str) -> _TraceChain | None:
+        ...
 
     def trace_entity_across_chains(
         self, entity_id: str

@@ -323,7 +323,9 @@ def test_subchain_snapshots_nested_event_before_ordering_and_local_retention() -
     chain.lock = threading.RLock()
     received: list[dict[str, object]] = []
 
-    def receive_event_result(event_data: dict[str, object], channel_id: str, submitter_org: str, **_kwargs: object) -> EventAdmission:
+    def receive_event_result(
+        event_data: dict[str, object], channel_id: str, submitter_org: str, **_kwargs: object
+    ) -> EventAdmission:
         assert channel_id == "p2"
         assert submitter_org == "p2"
         received.append(event_data)

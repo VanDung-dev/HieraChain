@@ -39,7 +39,9 @@ def client(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> Iterator[tuple[Te
         manager.transaction_manager.journal.close()
 
 
-def test_subchain_registration_conflict_is_not_reported_as_created(client: tuple[TestClient, HierarchyManager], monkeypatch: pytest.MonkeyPatch) -> None:
+def test_subchain_registration_conflict_is_not_reported_as_created(
+    client: tuple[TestClient, HierarchyManager], monkeypatch: pytest.MonkeyPatch
+) -> None:
     http, manager = client
 
     def race(*args: object, **kwargs: object) -> None:
@@ -52,7 +54,9 @@ def test_subchain_registration_conflict_is_not_reported_as_created(client: tuple
     assert manager.get_sub_chain("conflicting") is None
 
 
-def test_failed_subchain_registration_stops_started_worker(client: tuple[TestClient, HierarchyManager], monkeypatch: pytest.MonkeyPatch) -> None:
+def test_failed_subchain_registration_stops_started_worker(
+    client: tuple[TestClient, HierarchyManager], monkeypatch: pytest.MonkeyPatch
+) -> None:
     http, manager = client
     attempted = []
 

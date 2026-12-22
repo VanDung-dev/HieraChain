@@ -27,7 +27,8 @@ class EntityState(TypedDict):
 
 
 class _EventBlock(Protocol):
-    def to_event_list(self) -> Iterable[Mapping[str, object]]: ...
+    def to_event_list(self) -> Iterable[Mapping[str, object]]:
+        ...
 
 
 class WorldState:

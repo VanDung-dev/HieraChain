@@ -275,11 +275,13 @@ def validate_no_cryptocurrency_terms(data: object) -> bool:
 
 
 @overload
-def get_block_events(block: Block) -> list[dict[str, object]]: ...
+def get_block_events(block: Block) -> list[dict[str, object]]:
+    ...
 
 
 @overload
-def get_block_events(block: object) -> Sequence[object]: ...
+def get_block_events(block: object) -> Sequence[object]:
+    ...
 
 
 def get_block_events(block: object) -> Sequence[object]:

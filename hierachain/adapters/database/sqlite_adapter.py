@@ -35,7 +35,9 @@ class SQLiteAdapter(SQLBase):
             )
         self._memory_uri: str | None = None
         self._keeper_connection: sqlite3.Connection | None = None
-        self._connection_guard: RLock | nullcontext[None] = threading.RLock() if database_path == ":memory:" else nullcontext()
+        self._connection_guard: RLock | nullcontext[None] = (
+            threading.RLock() if database_path == ":memory:" else nullcontext()
+        )
         if database_path == ":memory:":
             self._memory_uri = f"file:hierachain-{uuid.uuid4().hex}?mode=memory&cache=shared"
             self._keeper_connection = sqlite3.connect(self._memory_uri, uri=True, check_same_thread=False)

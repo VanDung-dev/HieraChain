@@ -72,10 +72,12 @@ class AdvancedCache(MutableMapping[str, _Value]):
         self.evictions: int = 0
 
     @overload
-    def get(self, key: object, default: None = None) -> _Value | None: ...
+    def get(self, key: object, default: None = None) -> _Value | None:
+        ...
 
     @overload
-    def get(self, key: object, default: _Default) -> _Value | _Default: ...
+    def get(self, key: object, default: _Default) -> _Value | _Default:
+        ...
 
     def get(self, key: object, default: _Default | None = None) -> _Value | _Default | None:
         key = str(key)

@@ -129,7 +129,13 @@ def _fake_kubo(store: dict[str, bytes], pins: set[str], counter: list[int]) -> o
         def _route(self, path: str) -> str:
             return path.split("?", 1)[0]
 
-        def post(self, path: str, params: dict[str, str] | None = None, files: dict[str, tuple[str | None, bytes]] | None = None, **kwargs: object) -> Response:
+        def post(
+            self,
+            path: str,
+            params: dict[str, str] | None = None,
+            files: dict[str, tuple[str | None, bytes]] | None = None,
+            **kwargs: object,
+        ) -> Response:
             params = params or {}
             route = self._route(path)
             if route == "/api/v0/version":

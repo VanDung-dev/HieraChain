@@ -89,7 +89,12 @@ def test_stress_key_guard_reads_fixture_from_dotenv(tmp_path: Path, fixture_kind
     result = subprocess.run(
         ["bash", "-c", f"source {shlex.quote(str(COMMON))}; require_hospital_api_keys; check_hospital_api_keys"],
         cwd=tmp_path,
-        env={**os.environ, "PATH": f"{tmp_path}:{os.environ['PATH']}", "HRC_API_KEYS_SOURCE_FILE": "", "HRC_API_KEY": ""},
+        env={
+            **os.environ,
+            "PATH": f"{tmp_path}:{os.environ['PATH']}",
+            "HRC_API_KEYS_SOURCE_FILE": "",
+            "HRC_API_KEY": "",
+        },
         capture_output=True, text=True, timeout=10, check=False,
     )
     assert (result.returncode == 0) == (fixture_kind == "valid")

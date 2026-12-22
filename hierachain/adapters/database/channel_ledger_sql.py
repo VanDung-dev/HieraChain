@@ -10,7 +10,8 @@ from hierachain.config.serialization import dumps_json, loads_json
 
 
 class SchemaCursor(Protocol):
-    def execute(self, query: str, /) -> object: ...
+    def execute(self, query: str, /) -> object:
+        ...
 
 
 def create_channel_ledger_tables(cursor: SchemaCursor) -> None:

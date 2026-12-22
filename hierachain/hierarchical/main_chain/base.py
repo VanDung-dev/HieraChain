@@ -31,7 +31,7 @@ from hierachain.core.utils import (
     sanitize_metadata_for_main_chain,
     validate_proof_metadata,
 )
-from hierachain.security.verify.zk_verifier import ZKVerifier
+from hierachain.security.verify.zk_verifier import ZKVerificationError, ZKVerifier
 
 if TYPE_CHECKING:
     from hierachain.cluster.cross_level_sync import SyncStorage
@@ -847,7 +847,9 @@ class MainChain(Blockchain):
         """Record a proof on the Main Chain."""
         with self.lock:
             anchored_index = sanitized_metadata.get("latest_block_index")
-            existing = find_proof_at_index(self, sub_chain_name, anchored_index) if type(anchored_index) is int else None
+            existing = (
+                find_proof_at_index(self, sub_chain_name, anchored_index) if type(anchored_index) is int else None
+            )
             if existing is not None:
                 details = cast(Mapping[str, object], existing["details"])
                 metadata = cast(Mapping[str, object], existing["metadata"])
@@ -857,7 +859,9 @@ class MainChain(Blockchain):
                 ):
                     return True
                 if not allow_replacement:
-                    raise ProofAnchorConflict(f"MainChain already anchors a different block at SubChain index {anchored_index}")
+                    raise ProofAnchorConflict(
+                        f"MainChain already anchors a different block at SubChain index {anchored_index}"
+                    )
             elif self._proof_already_recorded(sub_chain_name, proof_hash):
                 return True
             proof_id = f"PROOF-{self.proof_sequence + 1}"

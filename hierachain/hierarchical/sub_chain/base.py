@@ -18,7 +18,6 @@ from typing import TYPE_CHECKING, Iterable, Sequence, TypedDict, cast
 
 if TYPE_CHECKING:
     from hierachain.hierarchical.main_chain.base import MainChain
-    from hierachain.network.remote_anchor import RemoteMainChainClient
 
 from hierachain.cluster.cross_level_sync_types import ProofAnchorConflict
 from hierachain.config.settings import settings, validate_ledger_runtime
@@ -1366,7 +1365,9 @@ class SubChain(Blockchain):
                 type(index) is int and 0 <= index < len(self.chain)
                 and self.chain[index].hash == proof_hash and (index, proof_hash) not in completed
             ):
-                SubChain._queue_proof_acknowledgement(self, main_chain, self.chain[index], proof.get("zk_proof") is not None)
+                SubChain._queue_proof_acknowledgement(
+                    self, main_chain, self.chain[index], proof.get("zk_proof") is not None
+                )
 
     def _connect_sub_chain_to_main(self, main_chain: MainChain) -> bool:
         """Connect a Sub-Chain to the Main Chain."""

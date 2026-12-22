@@ -142,7 +142,9 @@ def test_watchdog_still_counts_failures_that_return_to_active(
 def test_add_event_holds_chain_lock_while_publishing() -> None:
     lock_states: list[bool] = []
 
-    def receive_event_result(*, event_data: dict[str, object], channel_id: str, submitter_org: str, **_kwargs: object) -> EventAdmission:
+    def receive_event_result(
+        *, event_data: dict[str, object], channel_id: str, submitter_org: str, **_kwargs: object
+    ) -> EventAdmission:
         lock_states.append(getattr(fake.lock, "_is_owned", lambda: False)())
         return EventAdmission("event-1", True)
 

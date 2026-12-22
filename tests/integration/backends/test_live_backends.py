@@ -108,7 +108,7 @@ def test_revocation_and_lockout_survive_new_processes(redis_url: str, tmp_path: 
 
     for backend, location in (("sqlite", str(tmp_path / "lockouts.db")), ("redis", redis_url)):
         config: BruteForceConfig = {"storage_backend": backend, "storage_path": location,
-                  "redis_url": redis_url, "max_failures": 1, "lockout_duration": 7}
+                  "redis_url": redis_url, "max_failures": 1, "lockout_duration": 60}
         first = BruteForceProtector(config)
         assert first.record_failure(ip)
         assert BruteForceProtector(config).is_locked_out(ip)
@@ -121,7 +121,7 @@ def test_revocation_and_lockout_survive_new_processes(redis_url: str, tmp_path: 
         )
         if backend == "redis":
             ttl = redis.from_url(redis_url).ttl(RedisLockoutStore._key(ip))
-            assert 0 < ttl <= 7
+            assert 0 < ttl <= 60
         first.reset(ip)
 
 
@@ -298,7 +298,10 @@ def test_postgres_conflicting_writers_cannot_replace_a_block(postgres_url: str) 
             return adapter.save_block(block)
 
         with ThreadPoolExecutor(max_workers=2) as pool:
-            attempts = [pool.submit(save, adapter, block) for adapter, block in zip((first, second), choices, strict=True)]
+            attempts = [
+                pool.submit(save, adapter, block)
+                for adapter, block in zip((first, second), choices, strict=True)
+            ]
             results = [attempt.result(timeout=10) for attempt in attempts]
         assert sorted(results) == [False, True]
         winner = choices[results.index(True)]

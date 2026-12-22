@@ -17,7 +17,9 @@ from hierachain.journal import TransactionJournal
 _FIXED_TIMESTAMP = 1_700_000_000.0
 
 
-def test_journal_rejects_unsupported_locking_before_creating_files(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+def test_journal_rejects_unsupported_locking_before_creating_files(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
     from hierachain.journal import journal as journal_module
 
     monkeypatch.chdir(tmp_path)
@@ -27,7 +29,9 @@ def test_journal_rejects_unsupported_locking_before_creating_files(monkeypatch: 
     assert not (tmp_path / "data").exists()
 
 
-def test_writer_lease_is_distinct_from_an_active_lock_extension(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+def test_writer_lease_is_distinct_from_an_active_lock_extension(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
     monkeypatch.chdir(tmp_path)
     journal = TransactionJournal(storage_dir="journal", active_log_name="events.lock")
     try:
@@ -41,7 +45,9 @@ def test_writer_lease_is_distinct_from_an_active_lock_extension(monkeypatch: pyt
         journal.close()
 
 
-def test_journal_writer_lease_blocks_other_process_and_releases_on_close(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+def test_journal_writer_lease_blocks_other_process_and_releases_on_close(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
     monkeypatch.chdir(tmp_path)
     journal = TransactionJournal(storage_dir="journal", active_log_name="events.arrow")
     repository = Path(__file__).resolve().parents[3]
@@ -75,7 +81,9 @@ finally:
 
 
 @pytest.mark.parametrize("read_method", ["replay", "read_since"])
-def test_legacy_parquet_archive_symlink_is_rejected(monkeypatch: pytest.MonkeyPatch, tmp_path: Path, read_method: str) -> None:
+def test_legacy_parquet_archive_symlink_is_rejected(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, read_method: str
+) -> None:
     monkeypatch.chdir(tmp_path)
     journal = TransactionJournal(storage_dir="journal", active_log_name="events.arrow")
     outside = tmp_path / "outside.parquet"
@@ -91,7 +99,9 @@ def test_legacy_parquet_archive_symlink_is_rejected(monkeypatch: pytest.MonkeyPa
         journal.close()
 
 
-def test_directory_entries_are_fsynced_on_creation_and_rotation(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+def test_directory_entries_are_fsynced_on_creation_and_rotation(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
     monkeypatch.chdir(tmp_path)
     fsynced = []
     real_fsync = os.fsync

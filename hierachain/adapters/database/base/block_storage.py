@@ -103,7 +103,8 @@ class SQLBlockStorage(_SQLBaseCore):
             and existing["merkle_root"] == metadata.get("merkle_root", "")
             and existing["creator_id"] == metadata.get("creator_id")
             and existing["signature"] == metadata.get("signature")
-            and dumps_json(existing["events"], sort_keys=True) == dumps_json(block_data.get("events", []), sort_keys=True)
+            and dumps_json(existing["events"], sort_keys=True)
+            == dumps_json(block_data.get("events", []), sort_keys=True)
         )
     @staticmethod
     def _block_metadata(block_data: Mapping[str, object]) -> dict[str, object]:

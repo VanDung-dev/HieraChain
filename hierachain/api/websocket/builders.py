@@ -93,6 +93,8 @@ class WebSocketMessageBuilder:
 # Module-level builder functions for backward compatibility
 
 
-def build_event_message(chain_name: str, event_data: Mapping[str, object], event_type: str | None = None) -> dict[str, object]:
+def build_event_message(
+    chain_name: str, event_data: Mapping[str, object], event_type: str | None = None
+) -> dict[str, object]:
     """Build event message."""
     return WebSocketMessageBuilder.build_event(chain_name, event_data, event_type)

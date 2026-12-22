@@ -142,19 +142,23 @@ def sanitize_list(data: Sequence[object], context: str = "general") -> list[obje
 
 
 @overload
-def sanitize_for_output(data: str, context: str = "general") -> str: ...
+def sanitize_for_output(data: str, context: str = "general") -> str:
+    ...
 
 
 @overload
-def sanitize_for_output(data: dict[_Key, _Value], context: str = "general") -> dict[_Key | str, object]: ...
+def sanitize_for_output(data: dict[_Key, _Value], context: str = "general") -> dict[_Key | str, object]:
+    ...
 
 
 @overload
-def sanitize_for_output(data: list[_Value], context: str = "general") -> list[object]: ...
+def sanitize_for_output(data: list[_Value], context: str = "general") -> list[object]:
+    ...
 
 
 @overload
-def sanitize_for_output(data: object, context: str = "general") -> object: ...
+def sanitize_for_output(data: object, context: str = "general") -> object:
+    ...
 
 
 def sanitize_for_output(data: object, context: str = "general") -> object:

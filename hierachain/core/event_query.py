@@ -30,7 +30,8 @@ class IndexedEvent(TypedDict):
 
 class IndexedBlock(Protocol):
     @property
-    def index(self) -> int: ...
+    def index(self) -> int:
+        ...
 
 
 def _matches_event(

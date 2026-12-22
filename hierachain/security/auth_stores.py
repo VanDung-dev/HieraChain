@@ -161,7 +161,9 @@ class RedisLockoutStore:
     def __init__(self, url: str) -> None:
         import redis
 
-        self.client: redis.Redis = redis.from_url(url, decode_responses=True, socket_connect_timeout=2, socket_timeout=2)
+        self.client: redis.Redis = redis.from_url(
+            url, decode_responses=True, socket_connect_timeout=2, socket_timeout=2
+        )
 
     @staticmethod
     def _key(ip: str) -> str:

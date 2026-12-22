@@ -7,9 +7,11 @@ from typing import Protocol
 
 
 class RevocationStore(Protocol):
-    def is_revoked(self, api_key: str) -> bool: ...
+    def is_revoked(self, api_key: str) -> bool:
+        ...
 
-    def revoke(self, api_key: str) -> None: ...
+    def revoke(self, api_key: str) -> None:
+        ...
 
 
 class RevocationPolicy:

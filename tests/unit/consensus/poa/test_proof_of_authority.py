@@ -299,7 +299,9 @@ def _create_genesis_block() -> Block:
     )
 
 
-def _generate_realistic_blocks(poa: ProofOfAuthority, genesis_block: Block, num_blocks: int, interval: float) -> list[Block]:
+def _generate_realistic_blocks(
+    poa: ProofOfAuthority, genesis_block: Block, num_blocks: int, interval: float
+) -> list[Block]:
     blocks = [genesis_block]
     current_timestamp: float = genesis_block.timestamp
     event_types = [

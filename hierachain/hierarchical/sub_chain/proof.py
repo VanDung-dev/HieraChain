@@ -29,7 +29,9 @@ def _submit_proof_for_sub_chain(
     *,
     allow_replacement: bool = False,
 ) -> bool:
-    return SubChain._submit_proof_for_sub_chain(sub_chain, main_chain, metadata_filter, zk_proof, allow_replacement=allow_replacement)
+    return SubChain._submit_proof_for_sub_chain(
+        sub_chain, main_chain, metadata_filter, zk_proof, allow_replacement=allow_replacement
+    )
 
 def _queue_remote_acknowledgement(
     sub_chain: SubChain, main_chain_name: str, block: Block, zk_proof_included: bool,

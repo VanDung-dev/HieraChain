@@ -43,9 +43,11 @@ class _HierarchyManagerView(Protocol):
     chain_access: dict[str, dict[str, list[str]]]
     _registry_lock: object
 
-    def get_channel(self, channel_id: str) -> Channel | None: ...
+    def get_channel(self, channel_id: str) -> Channel | None:
+        ...
 
-    def get_sub_chain(self, name: str) -> object | None: ...
+    def get_sub_chain(self, name: str) -> object | None:
+        ...
 
 
 class FederationConflict(ValueError):
@@ -232,7 +234,8 @@ class Federation:
             index=state.index, previous=state.head, recorded_at=now, payload=payload,
         )
         signed = SignedFederationRecord(
-            record=record, signature=identity.signing_keypair.sign(dumps_canonical_json(record.model_dump(mode="json"))),
+            record=record,
+            signature=identity.signing_keypair.sign(dumps_canonical_json(record.model_dump(mode="json"))),
         )
         try:
             if not channel.append_federation_event({
@@ -328,13 +331,18 @@ class Federation:
             channel, _, state = self._load()
             self._require_recipient(state, grant_id, user_id)
             outcome = state.status(grant_id, self._clock())
-            grant, publication = outcome.grant.record.payload, outcome.publication.record.payload
+            grant = outcome.grant.record.payload
+            publication = outcome.publication.record.payload
             assert isinstance(grant, Grant) and isinstance(publication, Publication)
             if outcome.status != "active":
                 raise FederationConflict(outcome.status)
             if request.operation not in grant.operations or request.artifact_digest != publication.artifact_digest:
                 raise PermissionError("Operation or artifact is outside the signed grant")
-            decision = UseDecision(grant=outcome.grant.digest(), publication=outcome.publication.digest(), request=request)
+            decision = UseDecision(
+                grant=outcome.grant.digest(),
+                publication=outcome.publication.digest(),
+                request=request,
+            )
             signature = channel.ledger.node_identity.signing_keypair.sign(
                 dumps_canonical_json(decision.model_dump(mode="json")),
             )

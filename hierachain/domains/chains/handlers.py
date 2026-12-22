@@ -2,10 +2,17 @@
 
 from __future__ import annotations
 
+from typing import TYPE_CHECKING, Any
+
 from hierachain.domains.events.base_event import BaseEvent
 
 
 class DomainEventHandlersMixin:
+    entity_registry: dict[str, dict[str, Any]]
+
+    if TYPE_CHECKING:
+        def _ensure_resource_list(self, entity_id: str, list_name: str) -> list[str]:
+            ...
     def _handle_operation_start(self, event: BaseEvent) -> None:
         """Handle operation start events."""
         entity_id = event.entity_id

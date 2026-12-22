@@ -197,7 +197,7 @@ def test_receive_valid_event() -> None:
             "timestamp": FIXED_NOW
         }
 
-        event_id = service.receive_event(event, "test-channel", "test-org")
+        service.receive_event(event, "test-channel", "test-org")
         assert event_id is not None
 
         # Check event status

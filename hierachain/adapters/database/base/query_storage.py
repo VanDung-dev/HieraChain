@@ -29,9 +29,11 @@ _Row = TypeVar("_Row")
 
 
 class SQLReadCursor(Protocol[_Row_co]):
-    def execute(self, query: str, params: tuple[str, ...], /) -> object: ...
+    def execute(self, query: str, params: tuple[str, ...], /) -> object:
+        ...
 
-    def fetchone(self) -> _Row_co | None: ...
+    def fetchone(self) -> _Row_co | None:
+        ...
 
 
 

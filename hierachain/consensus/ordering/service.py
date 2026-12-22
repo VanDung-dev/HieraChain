@@ -37,6 +37,7 @@ from hierachain.consensus.ordering.types import (
     OrderingUnavailableError,
     PendingEvent,
 )
+from hierachain.consensus.ordering.types import OrderingLifecycleHost
 from hierachain.consensus.ordering.utils import dump_forensic_data, generate_event_id, make_serializable
 from hierachain.core.block import Block
 from hierachain.core.event_contract import validate_event_id, validate_storable_event
@@ -116,7 +117,7 @@ class OrderingMaintenance:
                 self.service.event_pool.get_nowait()
                 self.service.event_pool.task_done()
                 count += 1
-            except queue.Empty:
+            except Empty:
                 break
         
         self.service.pending_events.clear()
@@ -159,7 +160,9 @@ class OrderingService(OrderingLifecycleMixin):
         self._status: OrderingStatus = OrderingStatus.MAINTENANCE
         _activation = config.get("activation_timeout")
         self._activation_timeout: float | None = (
-            float(_activation) if isinstance(_activation, (int, float)) and not isinstance(_activation, bool) and _activation > 0 else None
+            float(_activation)
+            if isinstance(_activation, (int, float)) and not isinstance(_activation, bool) and _activation > 0
+            else None
         )
         self._recovering: bool = False
         self.should_stop: threading.Event = threading.Event()
@@ -227,7 +230,9 @@ class OrderingService(OrderingLifecycleMixin):
     def _open_journals(self) -> None:
         storage_dir = cast(str, self.config.get("storage_dir", "journal"))
         node_id = self.nodes[0].node_id if self.nodes else "unknown"
-        self.journal: EventJournal = EventJournal(storage_dir=storage_dir, active_log_name=f"node_{node_id}_journal.arrow")
+        self.journal: EventJournal = EventJournal(
+            storage_dir=storage_dir, active_log_name=f"node_{node_id}_journal.arrow"
+        )
         try:
             self.rejections: OrderingRejections = OrderingRejections(EventJournal(
                 storage_dir=storage_dir, active_log_name=f"node_{node_id}_rejections.arrow",

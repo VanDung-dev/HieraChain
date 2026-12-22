@@ -13,7 +13,8 @@ JournalCursor: TypeAlias = tuple[int, int]
 
 
 class JournalTailReader(Protocol):
-    def read_since(self, cursor: JournalCursor | None = None) -> tuple[list[JournalRecord], JournalCursor]: ...
+    def read_since(self, cursor: JournalCursor | None = None) -> tuple[list[JournalRecord], JournalCursor]:
+        ...
 
 
 class JournalEventLookup:

@@ -32,17 +32,21 @@ logger = logging.getLogger(__name__)
 
 class _BlockTip(Protocol):
     @property
-    def index(self) -> int: ...
+    def index(self) -> int:
+        ...
 
     @property
-    def hash(self) -> str: ...
+    def hash(self) -> str:
+        ...
 
     @property
-    def merkle_root(self) -> str: ...
+    def merkle_root(self) -> str:
+        ...
 
 
 class _BlockHistory(Protocol):
-    def get_chain(self) -> Sequence[_BlockTip]: ...
+    def get_chain(self) -> Sequence[_BlockTip]:
+        ...
 
 
 @runtime_checkable
@@ -68,14 +72,17 @@ class _SyncSubChain(ProofChain[ProofBlock], Protocol):
 
 
 class _ProofVerifier(Protocol):
-    def verify(self, proof: bytes, public_inputs: dict[str, object], /) -> object: ...
+    def verify(self, proof: bytes, public_inputs: dict[str, object], /) -> object:
+        ...
 
 
 @runtime_checkable
 class SyncStorage(Protocol):
-    def save_block(self, block_data: dict[str, object]) -> bool: ...
+    def save_block(self, block_data: dict[str, object]) -> bool:
+        ...
 
-    def get_block_by_index(self, index: int, chain_name: str | None = None) -> Mapping[str, object] | None: ...
+    def get_block_by_index(self, index: int, chain_name: str | None = None) -> Mapping[str, object] | None:
+        ...
 
 
 class _SyncCounters(TypedDict):
@@ -98,17 +105,20 @@ class SyncStats(_SyncCounters):
 
 @runtime_checkable
 class _StateRooted(Protocol):
-    def get_state_root(self) -> str: ...
+    def get_state_root(self) -> str:
+        ...
 
 
 @runtime_checkable
 class _BlockCounter(Protocol):
-    def get_block_count(self) -> int: ...
+    def get_block_count(self) -> int:
+        ...
 
 
 @runtime_checkable
 class _BlockRange(Protocol):
-    def get_blocks(self, from_idx: int, to_idx: int) -> Sequence[_BlockTip]: ...
+    def get_blocks(self, from_idx: int, to_idx: int) -> Sequence[_BlockTip]:
+        ...
 
 
 def _get_state_root(chain: object) -> str:

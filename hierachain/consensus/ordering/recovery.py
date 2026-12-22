@@ -33,9 +33,11 @@ if TYPE_CHECKING:
 class ReplayProcessor(Protocol):
     block_manager: object
 
-    def _reject_event(self, event: PendingEvent, *, persist: bool) -> None: ...
+    def _reject_event(self, event: PendingEvent, *, persist: bool) -> None:
+        ...
 
-    async def process_replayed_event(self, pending_event: PendingEvent) -> None: ...
+    async def process_replayed_event(self, pending_event: PendingEvent) -> None:
+        ...
 
 logger = logging.getLogger(__name__)
 

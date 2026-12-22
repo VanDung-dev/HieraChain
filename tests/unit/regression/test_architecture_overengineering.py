@@ -27,7 +27,9 @@ class _OrderingStub:
         self.pending_events: dict[str, dict[str, object]] = {}
         self.event_pool: Queue[dict[str, object]] = Queue()
 
-    def receive_event_result(self, event_data: dict[str, object], channel_id: str, submitter_org: str, **_kwargs: object) -> EventAdmission:
+    def receive_event_result(
+        self, event_data: dict[str, object], channel_id: str, submitter_org: str, **_kwargs: object
+    ) -> EventAdmission:
         self.pending_events[self.authoritative_id] = event_data.copy()
         self.event_pool.put(event_data.copy())
         return EventAdmission(self.authoritative_id, True)

@@ -17,9 +17,11 @@ logger = logging.getLogger(__name__)
 
 
 class WebSocketTransport(Protocol):
-    async def send_text(self, data: str, /) -> None: ...
+    async def send_text(self, data: str, /) -> None:
+        ...
 
-    async def close(self) -> None: ...
+    async def close(self) -> None:
+        ...
 
 
 @dataclass
