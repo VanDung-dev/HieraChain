@@ -5,13 +5,13 @@ from pathlib import Path
 import pytest
 
 from hierachain.adapters.database import SQLiteAdapter
+from hierachain.config.serialization import dumps_canonical_json
 from hierachain.core.block import Block
 from hierachain.core.block_contract import (
     BLOCK_CONTRACT_VERSION,
     calculate_block_hash,
     canonical_block_header,
 )
-from hierachain.serialization import dumps_canonical_json
 
 EVENTS: list[dict[str, object]] = [
     {

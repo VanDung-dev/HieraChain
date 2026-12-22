@@ -9,17 +9,18 @@ integrity and follows the project's architectural principles.
 
 import random
 import string
-import time
 
 import pytest
-from pytest_benchmark.fixture import BenchmarkFixture
 from cryptography.hazmat.primitives import serialization
 from cryptography.hazmat.primitives.asymmetric.ed25519 import (
     Ed25519PrivateKey,
 )
+from pytest_benchmark.fixture import BenchmarkFixture
 
 from hierachain.core import Block, Blockchain
-from hierachain.security.verify.block_verifier import BlockVerifier
+from hierachain.core.block_verifier import BlockVerifier
+
+_FIXED_TIMESTAMP = 1_700_000_000.0
 
 
 def _public_key_pem(private_key: Ed25519PrivateKey) -> bytes:
@@ -61,7 +62,7 @@ def test_event_adding() -> None:
     event = {
         "entity_id": "EVENT-001",
         "event": "test_operation",
-        "timestamp": time.time(),
+        "timestamp": _FIXED_TIMESTAMP,
         "details": {"value": "test"}
     }
 
@@ -81,12 +82,12 @@ def test_block_creation() -> None:
         {
             "entity_id": "BLOCK-001",
             "event": "operation_1",
-            "timestamp": time.time()
+            "timestamp": _FIXED_TIMESTAMP
         },
         {
             "entity_id": "BLOCK-002",
             "event": "operation_2",
-            "timestamp": time.time()
+            "timestamp": _FIXED_TIMESTAMP
         }
     ]
 
@@ -110,7 +111,7 @@ def test_block_adding_and_validation() -> None:
     chain.add_event({
         "entity_id": "VALIDATION-001",
         "event": "test_event",
-        "timestamp": time.time()
+        "timestamp": _FIXED_TIMESTAMP
     })
 
     block = chain.create_block()
@@ -211,17 +212,17 @@ def test_entity_event_retrieval() -> None:
         {
             "entity_id": "ENTITY-A",
             "event": "start_process",
-            "timestamp": time.time()
+            "timestamp": _FIXED_TIMESTAMP
         },
         {
             "entity_id": "ENTITY-B",
             "event": "start_process",
-            "timestamp": time.time()
+            "timestamp": _FIXED_TIMESTAMP
         },
         {
             "entity_id": "ENTITY-A",
             "event": "complete_process",
-            "timestamp": time.time()
+            "timestamp": _FIXED_TIMESTAMP
         }
     ]
 
@@ -248,7 +249,7 @@ def test_chain_statistics() -> None:
         chain.add_event({
             "entity_id": f"STATS-{i}",
             "event": "stat_event",
-            "timestamp": time.time()
+            "timestamp": _FIXED_TIMESTAMP
         })
 
     # Finalize block
@@ -273,7 +274,7 @@ def test_blockchain_with_malicious_blocks() -> None:
     chain.add_event({
         "entity_id": "LEGIT-001",
         "event": "legit_event",
-        "timestamp": time.time()
+        "timestamp": _FIXED_TIMESTAMP
     })
     chain.finalize_block()
 
@@ -283,7 +284,7 @@ def test_blockchain_with_malicious_blocks() -> None:
         events=[{
             "entity_id": "MALICIOUS-001",
             "event": "malicious_event",
-            "timestamp": time.time()
+            "timestamp": _FIXED_TIMESTAMP
         }],
         previous_hash="tampered_fake_hash"  # Intentionally wrong hash
     )
@@ -314,7 +315,7 @@ def test_blockchain_performance_with_large_number_of_events(benchmark: Benchmark
             local_chain.add_event({
                 "entity_id": f"PERF-{i}",
                 "event": f"perf_event_{i % 100}",
-                "timestamp": time.time(),
+                "timestamp": _FIXED_TIMESTAMP,
                 "details": {
                     "data": f"sample_data_{i}",
                     "value": random.random(),
@@ -351,7 +352,7 @@ def test_blockchain_event_processing_property(num_events: int) -> None:
         chain.add_event({
             "entity_id": f"PROP-{i}",
             "event": "property_test_event",
-            "timestamp": time.time()
+            "timestamp": _FIXED_TIMESTAMP
         })
 
     # Count events before finalizing
@@ -421,7 +422,7 @@ def test_blockchain_block_cache_integration() -> None:
             chain.add_event({
                 "entity_id": f"INT-{block_index}-{event_index}",
                 "event": f"int_event_{event_index}",
-                "timestamp": time.time(),
+                "timestamp": _FIXED_TIMESTAMP,
                 "details": {
                     "block": block_index,
                     "event": event_index

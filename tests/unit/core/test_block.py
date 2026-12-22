@@ -7,10 +7,11 @@ including block creation, hashing, event operations, and validation.
 
 import random
 import string
-import time
 from typing import cast
 
 from hierachain.core import Block, Blockchain
+
+_FIXED_TIMESTAMP = 1_700_000_000.0
 
 
 def test_block_with_multiple_events() -> None:
@@ -44,7 +45,7 @@ def test_block_creation_and_hashing() -> None:
         {
             "entity_id": "TEST-001",
             "event": "test_event",
-            "timestamp": time.time(),
+            "timestamp": _FIXED_TIMESTAMP,
             "details": {"data": "test"}
         }
     ]
@@ -69,7 +70,7 @@ def test_block_hash_consistency() -> None:
         {
             "entity_id": "TEST-002",
             "event": "another_test",
-            "timestamp": time.time(),
+            "timestamp": _FIXED_TIMESTAMP,
             "details": {"value": 42}
         }
     ]
@@ -92,19 +93,19 @@ def test_block_event_operations() -> None:
         {
             "entity_id": "ENTITY-001",
             "event": "production_start",
-            "timestamp": time.time(),
+            "timestamp": _FIXED_TIMESTAMP,
             "details": {"product": "A"}
         },
         {
             "entity_id": "ENTITY-002",
             "event": "production_start",
-            "timestamp": time.time(),
+            "timestamp": _FIXED_TIMESTAMP,
             "details": {"product": "B"}
         },
         {
             "entity_id": "ENTITY-001",
             "event": "quality_check",
-            "timestamp": time.time(),
+            "timestamp": _FIXED_TIMESTAMP,
             "details": {"result": "pass"}
         }
     ]
@@ -137,7 +138,7 @@ def test_block_structure_validation() -> None:
         {
             "entity_id": "VALID-001",
             "event": "test_event",
-            "timestamp": time.time()
+            "timestamp": _FIXED_TIMESTAMP
         }
     ]
 
@@ -193,7 +194,7 @@ def test_block_invalid_hash() -> None:
         {
             "entity_id": "HASH-TEST-001",
             "event": "hash_test_event",
-            "timestamp": time.time(),
+            "timestamp": _FIXED_TIMESTAMP,
             "details": {"data": "test"}
         }
     ]
@@ -242,7 +243,7 @@ def test_block_with_fuzzed_data() -> None:
         events.append({
             "entity_id": entity_id,
             "event": event_type,
-            "timestamp": time.time() + random.uniform(-1000000, 1000000),
+            "timestamp": _FIXED_TIMESTAMP + random.uniform(-1000000, 1000000),
             "details": details
         })
 

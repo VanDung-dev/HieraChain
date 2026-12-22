@@ -1,6 +1,6 @@
 """Regression coverage for public WorldState snapshots."""
 
-from hierachain.state.world_state import EntityState, WorldState
+from hierachain.hierarchical.world_state import EntityState, WorldState
 
 
 class _Block:

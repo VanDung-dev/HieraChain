@@ -1,10 +1,9 @@
-from types import SimpleNamespace
-from typing import Never, cast
-
-import pyarrow as pa
 from collections.abc import Callable
+from types import SimpleNamespace
+from typing import Never
 from typing import cast
 
+import pyarrow as pa
 import pytest
 
 from hierachain.core import event_query

@@ -1,15 +1,16 @@
 """Signed block persistence must serialize exactly the verified event snapshot."""
 
 import os
-import time
 from pathlib import Path
 
 import pytest
 
 from hierachain.consensus.ordering.storage import OrderingStorageHandler
 from hierachain.core.block import Block, calculate_merkle_from_list
-from hierachain.security.identity_loader import require_block_identity
-from hierachain.security.verify.block_verifier import sign_block
+from hierachain.core.block_verifier import sign_block
+from hierachain.core.identity_loader import require_block_identity
+
+_FIXED_TIMESTAMP = 1_700_000_000.0
 
 
 @pytest.mark.parametrize("precomputed", [False, True])
@@ -25,7 +26,7 @@ def test_input_and_export_mutations_cannot_corrupt_signed_persistence(
     identity, trusted = require_block_identity(None, None)
     name = f"ownership-{backend}-{precomputed}"
     store = OrderingStorageHandler({"db_url": url, "chain_name": name, "trusted_public_keys": trusted})
-    events = [{"entity_id": "item", "event": "created", "timestamp": time.time(),
+    events = [{"entity_id": "item", "event": "created", "timestamp": _FIXED_TIMESTAMP,
                "details": {"nested": {"value": "original"}}}]
     block = Block(0, events, previous_hash="0",
                   merkle_root=calculate_merkle_from_list(events) if precomputed else None)

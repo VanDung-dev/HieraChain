@@ -7,7 +7,6 @@ including hash generation, entity ID generation, and proof hash generation.
 
 import random
 import string
-import time
 from typing import cast
 
 from hypothesis import given
@@ -19,6 +18,8 @@ from hierachain.core import (
     generate_proof_hash,
     validate_proof_metadata,
 )
+
+_FIXED_TIMESTAMP = 1_700_000_000.0
 
 
 def test_generate_hash() -> None:
@@ -82,7 +83,7 @@ def test_validate_proof_metadata() -> None:
     valid_metadata = {
         "domain_type": "manufacturing",
         "operations_count": 5,
-        "timestamp": time.time()
+        "timestamp": _FIXED_TIMESTAMP
     }
     assert validate_proof_metadata(valid_metadata) is True
 
@@ -183,7 +184,7 @@ def test_validate_proof_metadata_edge_cases() -> None:
     valid_combinations = [
         {"domain_type": "test"},
         {"operations_count": 0},  # Zero count should be valid
-        {"timestamp": time.time()},
+        {"timestamp": _FIXED_TIMESTAMP},
         {"domain_type": "test", "operations_count": 10},
     ]
 
@@ -283,7 +284,7 @@ def test_utils_integration() -> None:
     event_data = {
         "entity_id": entity_id,
         "event": "integration_test",
-        "timestamp": time.time(),
+        "timestamp": _FIXED_TIMESTAMP,
         "details": {
             "test_type": "integration",
             "entity_reference": entity_id
