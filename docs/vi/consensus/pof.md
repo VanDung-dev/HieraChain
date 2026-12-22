@@ -1,6 +1,6 @@
 ---
 title: "Proof of Federation (PoF)"
-description: "Chia sẻ, hết hạn và thu hồi phiên bản phát hành từ Sub-Chain PoA dưới quyền của bên phát hành."
+description: "Luồng chia sẻ PoF dưới quyền bên phát hành: hết hạn và thu hồi phiên bản phát hành từ Sub-Chain PoA."
 ---
 
 # Proof of Federation (PoF)
@@ -39,6 +39,6 @@ Ví dụ, tổ chức A chia sẻ một trích đoạn đã mã hóa với B. B 
 
 Channel của bên phát hành lưu quyết định có chữ ký và digest. Dữ liệu lâm sàng và mã định danh bệnh nhân đi qua kênh trao đổi bảo mật riêng. PoF xác nhận bên phát hành công bố gói đã chọn từ một block nguồn cụ thể. Ứng dụng cần bằng chứng độc lập cho từng trường sử dụng một cơ chế cam kết riêng.
 
-## Tương thích đồng thuận cũ
+## Lớp liên kết PoF
 
-`hierachain.consensus.ProofOfFederation` giữ định dạng block luân phiên leader và bộ xác minh cho lịch sử cũ. Selector `proof_of_federation` cũ vẫn có trong môi trường phát triển và kiểm thử. Production dùng PoA làm đồng thuận của chain và bật luồng chia sẻ bằng `HRC_FEDERATION_CHANNEL`.
+Trang này mô tả luồng chia sẻ. [Lớp liên kết PoF trên PoA](./pof-linking.md) riêng biệt nối các node PoA qua endorsement của leader luân phiên và kiểm tra quorum được thêm trên các block đã ký bằng PoA của từng node. Production dùng PoA làm đồng thuận nội bộ của từng node và bật luồng chia sẻ này trên các Sub-Chain PoA bằng `HRC_FEDERATION_CHANNEL`.

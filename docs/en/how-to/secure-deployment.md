@@ -174,7 +174,7 @@ HSM, KMS and Vault are integrated externally through the application's `KeyProvi
 
 ### Configuration check
 
-Production startup rejects disabled authentication or missing/invalid API-key configuration, unknown environments, unsupported master-key sources and invalid storage configuration. Production also rejects the legacy PoF consensus selector, enabled P2P, and enabled or required ZK. Configure LDAP, HSM and SIEM integration in the host application or deployment.
+Production startup rejects disabled authentication or missing/invalid API-key configuration, unknown environments, unsupported master-key sources and invalid storage configuration. Production also rejects the `proof_of_federation` per-chain consensus selector ([PoF Linking Layer over PoA](../consensus/pof-linking.md)), enabled P2P, and enabled or required ZK. Configure LDAP, HSM and SIEM integration in the host application or deployment.
 
 ## Related
 

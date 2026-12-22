@@ -1,6 +1,6 @@
 ---
 title: "Đồng thuận & Sắp xếp (Consensus & Ordering)"
-description: "Hoàn tất block PoA, xác minh PoF cũ và ordering cục bộ trong HieraChain."
+description: "Hoàn tất block PoA, xác minh liên kết PoF và ordering cục bộ trong HieraChain."
 icon: material/sync
 ---
 
@@ -12,9 +12,9 @@ Phần này mô tả cơ chế consensus và Ordering Service mà HieraChain dù
 
 ## Kiến trúc & khái niệm
 
-* Đồng thuận cơ sở: `hierachain/consensus/base_consensus.py` định nghĩa giao diện block dùng cho PoA và bộ xác minh PoF cũ.
-* Proof of Authority (PoA): `hierachain/consensus/proof_of_authority.py` xử lý đồng thuận trong một organization, một MainChain quản lý các Sub-Chain nội bộ.
-* Đồng thuận block PoF cũ: `hierachain/consensus/proof_of_federation.py` xác minh leader theo lịch và chữ ký trên block trước bước hoàn tất. [Chia sẻ PoF](../consensus/pof.md) dùng channel riêng của bên phát hành và các Sub-Chain PoA.
+* Đồng thuận cơ sở: `hierachain/consensus/base_consensus.py` định nghĩa giao diện block dùng cho PoA và bộ xác minh liên kết PoF.
+* Proof of Authority (PoA): `hierachain/consensus/proof_of_authority.py` là đồng thuận nội bộ của từng node và chain, đảm nhiệm tạo và sắp xếp block cục bộ cùng việc ký của creator theo danh tính authority riêng của node.
+* Lớp liên kết PoF trên PoA: `hierachain/consensus/proof_of_federation.py` liên kết các node PoA bằng cách xác minh leader theo lịch và endorsement của leader trên block trước bước hoàn tất, được thêm trên chữ ký creator PoA của block ([Lớp liên kết PoF trên PoA](../consensus/pof-linking.md)). [Chia sẻ PoF](../consensus/pof.md) dùng channel riêng của bên phát hành và các Sub-Chain PoA.
 * Ordering Service: `hierachain/consensus/ordering/` sắp xếp event trước khi tạo block và gồm nhiều thành phần (Processor, Certifier, BlockBuilder).
 
 ### Luồng điển hình
@@ -48,8 +48,8 @@ sequenceDiagram
 
 Các biến trong `hierachain/config/settings.py`:
 
-* `HRC_MAINCHAIN_CONSENSUS` chọn đồng thuận MainChain và dùng `HRC_CONSENSUS_TYPE` khi chưa đặt biến chính. Mặc định là `proof_of_authority`. Môi trường phát triển và kiểm thử cũng hỗ trợ selector cũ `proof_of_federation`.
-* `HRC_BLOCK_INTERVAL` đặt giãn cách bổ sung cho block PoA. Cơ chế block cũ có cấu hình riêng trên instance.
+* `HRC_MAINCHAIN_CONSENSUS` chọn đồng thuận MainChain và dùng `HRC_CONSENSUS_TYPE` khi chưa đặt biến chính. Mặc định là `proof_of_authority`. Selector `proof_of_federation` theo từng chain cho loại đồng thuận riêng của chain cũng được hỗ trợ, kể cả ở production khi đáp ứng đủ yêu cầu sẵn sàng khởi động ([Lớp liên kết PoF trên PoA](../consensus/pof-linking.md)).
+* `HRC_BLOCK_INTERVAL` đặt giãn cách bổ sung cho block PoA. Triển khai liên kết PoF có cấu hình riêng trên instance.
 
 Ví dụ môi trường:
 
@@ -61,7 +61,7 @@ HRC_ZK_REQUIRED_MAINCHAIN=false
 ## Tính năng & hạn chế
 
 * PoA tin cậy các authority đã đăng ký. Throughput phụ thuộc vào gom lô, đồng bộ journal và storage.
-* Xác minh PoF cũ yêu cầu danh sách validator và khóa công khai khớp nhau. Luồng block thông thường xác minh chữ ký leader. Kiểm tra quorum là helper riêng.
+* Xác minh liên kết PoF yêu cầu danh sách validator và khóa công khai khớp nhau tại height của block. Luồng block thông thường xác minh endorsement của leader được thêm trên chữ ký creator PoA; kiểm tra quorum dùng thành viên có hiệu lực tại height đó. Xem [Lớp liên kết PoF trên PoA](../consensus/pof-linking.md).
 * Ordering giữ thứ tự event và việc gom batch ổn định trước khi đóng block.
 
 ## Liên quan

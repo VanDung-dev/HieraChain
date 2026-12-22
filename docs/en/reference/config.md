@@ -40,8 +40,10 @@ print(settings.AUTH_ENABLED)
 
 ### Consensus and blockchain
 
-* `HRC_CONSENSUS_TYPE` / `HRC_MAINCHAIN_CONSENSUS` (alias, default: `proof_of_authority`). Development and testing also accept the legacy block selector `proof_of_federation`.
+* `HRC_CONSENSUS_TYPE` / `HRC_MAINCHAIN_CONSENSUS` (alias, default: `proof_of_authority`). `proof_of_federation` is also accepted as a chain's own consensus type, including in production when its startup readiness requirements are met. [PoF Linking Layer over PoA](../consensus/pof-linking.md)
 * `HRC_FEDERATION_CHANNEL` (default: empty). Set to the durable issuer-only channel ID to enable PoF publication and access control. The sharing workflow uses PoA Sub-Chains. [PoF setup](../consensus/pof.md)
+* `HRC_POF_VALIDATORS` (PoF linking only): JSON object keyed by validator ID; each entry requires a unique Ed25519 `public_key` in hex and may set `base_url` and an optional per-peer `transport_token`. Missing or duplicate public keys are rejected. [PoF Linking Layer over PoA](../consensus/pof-linking.md)
+* `HRC_POF_TRANSPORT_TOKEN` (PoF linking only): fallback transport credential used when a validator entry has no `transport_token`; per-peer credentials are scoped to the receiving node's leader entry or the requesting leader entry. Plain-HTTP peer URLs are refused except loopback.
 * `HRC_BLOCK_INTERVAL` (default `0.0` seconds) sets additional PoA spacing. A positive interval makes validation require at least half that spacing. Sub-Chain ordering defaults to `block_size=50` and `batch_timeout=1.0` second.
 * Call `HierarchyManager.configure_auto_proof_submission(enabled, interval=60.0)` to control automatic proof submission. It is disabled by default.
 * `HRC_VALIDATOR_IDENTITY`: complete node identity file path (default: `validator_key.json`). It requires node/MSP IDs, signing private/public keys and transport private/public keys; the two-field `hrc key generate` output alone is insufficient. See [Quickstart](../getting-started/quickstart.md).

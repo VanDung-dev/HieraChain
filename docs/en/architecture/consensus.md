@@ -1,6 +1,6 @@
 ---
 title: "Consensus & Ordering"
-description: "PoA block finalization, legacy PoF verification and local ordering in HieraChain."
+description: "PoA block finalization, PoF linking verification and local ordering in HieraChain."
 icon: material/sync
 ---
 
@@ -12,9 +12,9 @@ This page describes the consensus mechanisms and the Ordering Service that Hiera
 
 ## Architecture and concepts
 
-* Base consensus: `hierachain/consensus/base_consensus.py` defines the block interface used by PoA and the legacy PoF verifier.
-* Proof of Authority (PoA): `hierachain/consensus/proof_of_authority.py` provides intra-organization consensus with a single MainChain that manages internal domain Sub-Chains.
-* Legacy PoF block consensus: `hierachain/consensus/proof_of_federation.py` verifies the scheduled leader and its signature over the pre-finalization block. [PoF sharing](../consensus/pof.md) uses a separate issuer channel over PoA Sub-Chains.
+* Base consensus: `hierachain/consensus/base_consensus.py` defines the block interface used by PoA and the PoF linking verifier.
+* Proof of Authority (PoA): `hierachain/consensus/proof_of_authority.py` is the internal consensus of each node and chain, covering local block creation, ordering and creator signing under the node's own authority identity.
+* PoF Linking Layer over PoA: `hierachain/consensus/proof_of_federation.py` links PoA nodes by verifying the scheduled leader and its endorsement over the pre-finalization block, added on top of the block's PoA creator signature ([PoF Linking Layer over PoA](../consensus/pof-linking.md)). [PoF sharing](../consensus/pof.md) uses a separate issuer channel over PoA Sub-Chains.
 * Ordering Service: `hierachain/consensus/ordering/` orders events before block creation and is built from several components (Processor, Certifier, BlockBuilder).
 
 ### Typical flow
@@ -48,8 +48,8 @@ sequenceDiagram
 
 Variables in `hierachain/config/settings.py`:
 
-* `HRC_MAINCHAIN_CONSENSUS` selects MainChain consensus and falls back to `HRC_CONSENSUS_TYPE`. `proof_of_authority` is the default. Development and testing also accept the legacy `proof_of_federation` selector.
-* `HRC_BLOCK_INTERVAL` sets additional PoA block spacing. The legacy block implementation keeps its own instance configuration.
+* `HRC_MAINCHAIN_CONSENSUS` selects MainChain consensus and falls back to `HRC_CONSENSUS_TYPE`. `proof_of_authority` is the default. The per-chain `proof_of_federation` selector for a chain's own consensus type is also accepted, including in production when its startup readiness requirements are met ([PoF Linking Layer over PoA](../consensus/pof-linking.md)).
+* `HRC_BLOCK_INTERVAL` sets additional PoA block spacing. The PoF linking implementation keeps its own instance configuration.
 
 Environment example:
 
@@ -61,7 +61,7 @@ HRC_ZK_REQUIRED_MAINCHAIN=false
 ## Features and limitations
 
 * PoA trusts registered authorities. Throughput depends on batching, journal synchronization and storage.
-* Legacy PoF verification requires matching validator membership and public keys. The normal block path verifies the leader signature. The quorum helper is separate.
+* PoF linking verification requires matching validator membership and public keys for the block height. The normal block path verifies the leader endorsement added on top of the PoA creator signature; quorum checks use the membership effective at that height. See [PoF Linking Layer over PoA](../consensus/pof-linking.md).
 * Ordering keeps event order and batching stable before a block is finalized.
 
 ## Related

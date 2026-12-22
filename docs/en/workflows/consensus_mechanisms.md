@@ -1,6 +1,6 @@
 ---
 title: "Consensus mechanisms"
-description: "PoA block production and legacy PoF block verification in HieraChain."
+description: "PoA block production and PoF linking verification in HieraChain."
 icon: material/sync
 ---
 
@@ -8,11 +8,11 @@ icon: material/sync
 
 ## Runtime selection
 
-MainChain selects `HRC_MAINCHAIN_CONSENSUS`, falling back to `HRC_CONSENSUS_TYPE`. MainChain and Sub-Chains default to PoA. The legacy `proof_of_federation` block selector is available in development and testing. The [PoF sharing workflow](../consensus/pof.md) operates over PoA Sub-Chains.
+MainChain selects `HRC_MAINCHAIN_CONSENSUS`, falling back to `HRC_CONSENSUS_TYPE`. MainChain and Sub-Chains default to PoA, the internal consensus of each node and chain. Selecting `proof_of_federation` as a chain's own consensus type is also allowed in production when its startup readiness requirements are met ([PoF Linking Layer over PoA](../consensus/pof-linking.md)). The [PoF sharing workflow](../consensus/pof.md) operates over PoA Sub-Chains.
 
 ## Implementation comparison
 
-| Aspect | PoA | Legacy PoF block consensus |
+| Aspect | PoA | PoF Linking Layer over PoA |
 |--------|-----|-----|
 | Hierarchical runtime | Default MainChain/Sub-Chain | Explicit federation selection |
 | Finalization signer | Registered authority | Registered validator; validation enforces scheduled leader when rotation is enabled |
@@ -29,15 +29,15 @@ The watchdog retries the same signed block before replaying the journal if stora
 
 Stopping Ordering interrupts the block-spacing wait and leaves the accepted event in the journal for replay. With durable storage attached, MainChain verifies the saved block before publishing it or removing its pending events. A retry after an unconfirmed write uses the same signed block.
 
-## Legacy PoF block verification
+## PoF linking verification
 
-`get_current_leader(index)` uses the sorted validator list and `index % count`. `validate_block()` checks structure, timestamp spacing, leader identity, the leader's signature over the reconstructed pre-finalization payload, and the shared optional ZK check. Despite its name, `_verify_block_quorum()` checks a single leader signature. `verify_quorum_signatures()` separately verifies distinct validator signatures with a default threshold of `floor(2n/3)+1`; ordinary block finalization/validation does not collect or enforce that quorum. No automatic leader failover is implemented by this class.
+`get_current_leader(index)` uses the sorted validator list and `index % count`. `validate_block()` checks structure, previous-hash linkage, height continuity, timestamp spacing with a maximum gap between block timestamps (3600 seconds by default), the minimum validator count, leader identity, the leader's signature over the reconstructed pre-finalization payload, and the shared optional ZK check. Quorum verification counts distinct valid endorsements with a threshold of `floor(2n/3)+1` over the membership effective at the block height, and the first endorsement must come from the height leader. One invalid endorsement no longer invalidates an otherwise valid quorum; forged endorsements are dropped during collection, and a second endorsement for a different block at the same height is refused. Finalizing without a valid leader/key/quorum pathway raises an error instead of producing an unsigned block. Endorsement signatures use a versioned message format, while verification still accepts legacy-format signatures for historical blocks. No automatic leader failover is implemented by this class.
 
-Register real validator public keys. If a caller omits `public_key` in `add_validator()`, the class generates a key unrelated to that remote validator; this is unsuitable for network provisioning.
+Register a valid Ed25519 public key for every validator. The key is mandatory and must be unique per federation; membership changes apply from an explicit height and do not rewrite earlier heights. See [PoF Linking Layer over PoA](../consensus/pof-linking.md) for selector and validator configuration.
 
 ## ZK boundary
 
-`HRC_ENABLE_ZK_PROOFS=false` disables the shared ZK check. If enabled, missing-proof handling also depends on `HRC_ZK_REQUIRED_MAINCHAIN`. The legacy PoF block verifier uses the same ZK settings. Mock proofs are forgeable development fixtures; `production` proving/verifying is unimplemented. Signed blocks and Merkle anchors remain separate integrity mechanisms.
+`HRC_ENABLE_ZK_PROOFS=false` disables the shared ZK check. If enabled, missing-proof handling also depends on `HRC_ZK_REQUIRED_MAINCHAIN`. The PoF linking verifier uses the same ZK settings. Mock proofs are forgeable development fixtures; `production` proving/verifying is unimplemented. Signed blocks and Merkle anchors remain separate integrity mechanisms.
 
 ## Configuration
 
@@ -48,9 +48,9 @@ HRC_ENABLE_ZK_PROOFS=false
 HRC_ZK_REQUIRED_MAINCHAIN=false
 ```
 
-The legacy PoF class defaults to a 5-second `block_interval` on its instance. `HRC_BLOCK_INTERVAL` controls PoA spacing.
+The PoF linking implementation defaults to a 5-second `block_interval` on its instance. `HRC_BLOCK_INTERVAL` controls PoA spacing.
 
 ## Related
 
-* [PoA](../consensus/poa.md) · [PoF](../consensus/pof.md)
+* [PoA](../consensus/poa.md) · [PoF sharing](../consensus/pof.md) · [PoF Linking Layer over PoA](../consensus/pof-linking.md)
 * [Event submission](event-submission.md) · [Proof anchoring](proof-anchoring.md)

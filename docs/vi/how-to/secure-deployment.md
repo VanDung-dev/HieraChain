@@ -174,7 +174,7 @@ HSM, KMS và Vault được tích hợp bên ngoài qua interface `KeyProvider` 
 
 ### Kiểm tra cấu hình
 
-Khi khởi động production, ứng dụng từ chối cấu hình tắt xác thực hoặc thiếu/sai API key, môi trường không hợp lệ, nguồn master key chưa hỗ trợ và cấu hình storage không hợp lệ. Production cũng từ chối bộ chọn đồng thuận PoF cũ, P2P đang bật và ZK đang bật hoặc bắt buộc. Cấu hình tích hợp LDAP, HSM và SIEM tại ứng dụng chủ hoặc môi trường triển khai.
+Khi khởi động production, ứng dụng từ chối cấu hình tắt xác thực hoặc thiếu/sai API key, môi trường không hợp lệ, nguồn master key chưa hỗ trợ và cấu hình storage không hợp lệ. Production cũng từ chối selector đồng thuận theo từng chain `proof_of_federation` ([Lớp liên kết PoF trên PoA](../consensus/pof-linking.md)), P2P đang bật và ZK đang bật hoặc bắt buộc. Cấu hình tích hợp LDAP, HSM và SIEM tại ứng dụng chủ hoặc môi trường triển khai.
 
 ## Liên quan
 

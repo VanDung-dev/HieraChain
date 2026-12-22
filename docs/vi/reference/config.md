@@ -40,8 +40,10 @@ print(settings.AUTH_ENABLED)
 
 ### Đồng thuận và blockchain
 
-* `HRC_CONSENSUS_TYPE` / `HRC_MAINCHAIN_CONSENSUS` (alias, mặc định: `proof_of_authority`). Môi trường phát triển và kiểm thử cũng chấp nhận selector block cũ `proof_of_federation`.
+* `HRC_CONSENSUS_TYPE` / `HRC_MAINCHAIN_CONSENSUS` (alias, mặc định: `proof_of_authority`). `proof_of_federation` cũng được chấp nhận làm loại đồng thuận riêng của chain, kể cả ở production khi đáp ứng đủ yêu cầu sẵn sàng khởi động. [Lớp liên kết PoF trên PoA](../consensus/pof-linking.md)
 * `HRC_FEDERATION_CHANNEL` (mặc định: rỗng). Đặt ID của channel lưu bền vững dành riêng cho bên phát hành để bật công bố và cấp quyền PoF. Luồng chia sẻ sử dụng các Sub-Chain PoA. [Thiết lập PoF](../consensus/pof.md)
+* `HRC_POF_VALIDATORS` (chỉ liên kết PoF): đối tượng JSON lấy validator ID làm khóa; mỗi mục yêu cầu một `public_key` Ed25519 duy nhất dạng hex và có thể đặt `base_url` cùng trường `transport_token` tùy chọn riêng theo peer. Khóa công khai thiếu hoặc trùng bị từ chối. [Lớp liên kết PoF trên PoA](../consensus/pof-linking.md)
+* `HRC_POF_TRANSPORT_TOKEN` (chỉ liên kết PoF): credential truyền tải dự phòng dùng khi mục validator không có `transport_token`; credential riêng theo peer chỉ có phạm vi cho mục leader của node nhận hoặc mục leader đang yêu cầu. URL peer dùng HTTP thường bị từ chối trừ loopback.
 * `HRC_BLOCK_INTERVAL` (mặc định `0.0` giây) đặt giãn cách bổ sung cho PoA. Khi interval dương, bước xác minh yêu cầu ít nhất nửa khoảng giãn cách này. Ordering của Sub-Chain mặc định dùng `block_size=50` và `batch_timeout=1.0` giây.
 * Gọi `HierarchyManager.configure_auto_proof_submission(enabled, interval=60.0)` để cấu hình gửi proof tự động. Tính năng mặc định tắt.
 * `HRC_VALIDATOR_IDENTITY`: đường dẫn tệp danh tính nút đầy đủ (mặc định: `validator_key.json`). Tệp phải có ID nút/MSP, khóa ký riêng/công khai và khóa truyền tải riêng/công khai; đầu ra hai trường của `hrc key generate` chưa đủ. Xem [Khởi động nhanh](../getting-started/quickstart.md).

@@ -1,6 +1,6 @@
 ---
 title: "Base Consensus Interface"
-description: "Abstract block consensus interface for PoA and legacy PoF, with shared event and ZK checks."
+description: "Abstract block consensus interface for PoA and the PoF linking implementation, with shared event and ZK checks."
 icon: material/puzzle-outline
 ---
 
@@ -8,7 +8,7 @@ icon: material/puzzle-outline
 
 ## Scope
 
-`BaseConsensus` defines the interface implemented by PoA and legacy PoF. The base class stores `name` and `config`; concrete implementations supply block validation and finalization.
+`BaseConsensus` defines the interface implemented by PoA and the PoF linking implementation. The base class stores `name` and `config`; concrete implementations supply block validation and finalization.
 
 ## Abstract methods
 
@@ -18,9 +18,9 @@ icon: material/puzzle-outline
 | `finalize_block(block)` | Return the block after protocol-specific finalization |
 | `can_create_block(authority_id=None)` | Return whether block creation is allowed |
 
-PoA and legacy PoF extend `finalize_block()` with an optional `authority_id`. The orderer's configured finalizer connects consensus to block creation; the ordering block manager signs and persists the finalized header separately.
+PoA and the PoF linking implementation extend `finalize_block()` with an optional `authority_id`. The orderer's configured finalizer connects consensus to block creation; the ordering block manager signs and persists the finalized header separately.
 
-`get_validator_count()` is a concrete helper that returns zero in the base class and is overridden by PoA and legacy PoF. There is no `get_consensus_info()` method in this interface.
+`get_validator_count()` is a concrete helper that returns zero in the base class and is overridden by PoA and the PoF linking implementation. There is no `get_consensus_info()` method in this interface.
 
 ## Event content validation
 
@@ -32,10 +32,11 @@ A failed check returns `False`. Callers must use that result; calling this helpe
 
 ## Shared ZK helper
 
-The module-level `_verify_block_zk_proof()` is called by PoA and legacy PoF block validation to check proofs attached to consensus events when `HRC_ENABLE_ZK_PROOFS` is enabled. `HRC_ZK_REQUIRED_MAINCHAIN` applies to proof submissions on the MainChain. Business events and ordinary SubChain blocks can proceed without a ZK proof. Development mocks check a commitment to the public inputs. Production proving and verification are unimplemented. The consensus protocols and block verifier check hashes and signatures.
+The module-level `_verify_block_zk_proof()` is called by PoA and PoF linking block validation to check proofs attached to consensus events when `HRC_ENABLE_ZK_PROOFS` is enabled. `HRC_ZK_REQUIRED_MAINCHAIN` applies to proof submissions on the MainChain. Business events and ordinary SubChain blocks can proceed without a ZK proof. Development mocks check a commitment to the public inputs. Production proving and verification are unimplemented. The consensus protocols and block verifier check hashes and signatures.
 
 ## Related
 
 * [PoA](./poa.md)
-* [PoF](./pof.md)
+* [PoF sharing](./pof.md)
+* [PoF Linking Layer over PoA](./pof-linking.md)
 * [Ordering Service](./ordering.md)

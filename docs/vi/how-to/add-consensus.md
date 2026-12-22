@@ -18,7 +18,7 @@ Dùng hướng dẫn này để cấu hình PoA hoặc tích hợp cơ chế đ�
     HRC_ZK_REQUIRED_MAINCHAIN=false
     ```
 
-Sub-Chain mặc định dùng PoA. Môi trường phát triển và kiểm thử có thể nạp PoF cũ qua `config={"consensus_type": "proof_of_federation"}` để xử lý lịch sử block hiện có.
+Sub-Chain mặc định dùng PoA. PoF cũng có thể được chọn làm loại đồng thuận riêng của chain qua `config={"consensus_type": "proof_of_federation"}`, kể cả ở production khi đáp ứng đủ yêu cầu sẵn sàng khởi động. Xem [Lớp liên kết PoF trên PoA](../consensus/pof-linking.md).
 
 2. Khởi động API server và xác minh luồng cơ bản hoạt động:
 
@@ -48,7 +48,7 @@ curl -s -X POST http://localhost:2661/api/ledger/chains/supply_chain/submit-proo
 
     * Base: `hierachain/consensus/base_consensus.py`
     * PoA: `hierachain/consensus/proof_of_authority.py`
-    * Legacy PoF: `hierachain/consensus/proof_of_federation.py`
+    * Lớp liên kết PoF: `hierachain/consensus/proof_of_federation.py`
 
 2. Tạo lớp mới kế thừa `BaseConsensus` (ví dụ):
 

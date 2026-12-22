@@ -69,6 +69,7 @@ nav = [
     { "Base Consensus" = "consensus/base_consensus.md" },
     { "Proof of Authority" = "consensus/poa.md" },
     { "Proof of Federation" = "consensus/pof.md" },
+    { "PoF Linking Layer over PoA" = "consensus/pof-linking.md" },
     { Ordering = "consensus/ordering.md" },
   ] },
   { Reference = [

@@ -1,6 +1,6 @@
 ---
 title: "Consensus Module"
-description: "PoA finalization, legacy PoF block verification and local event ordering."
+description: "PoA finalization, PoF linking verification and local event ordering."
 icon: material/handshake
 ---
 
@@ -8,7 +8,7 @@ icon: material/handshake
 
 ## Scope
 
-This module provides PoA consensus and local event ordering. It also retains the legacy rotating-leader PoF block implementation. Issuer-controlled sharing lives in the [hierarchical federation workflow](../consensus/pof.md).
+This module provides PoA consensus and local event ordering. It also provides the PoF linking layer over PoA nodes, with rotating-leader endorsements added on top of each block's PoA creator signature ([PoF Linking Layer over PoA](../consensus/pof-linking.md)). Issuer-controlled sharing lives in the [hierarchical federation workflow](../consensus/pof.md).
 
 ## Components
 
@@ -16,7 +16,7 @@ This module provides PoA consensus and local event ordering. It also retains the
 |:----------|:---------|:----------|
 | Ordering Service | Journals, queues, certifies and batches local events; signs and persists blocks before queueing them for the consumer | [Ordering](../consensus/ordering.md) |
 | PoA | Checks registered authority membership, block signatures and optional timestamp spacing | [PoA](../consensus/poa.md) |
-| Legacy PoF | Checks membership, the scheduled leader and its signature. Quorum verification is a separate helper. | [Legacy block verification](../workflows/consensus_mechanisms.md) |
+| PoF linking | Checks membership effective at the block height, the scheduled leader and its endorsement; quorum counts distinct valid endorsements over that membership. | [PoF Linking Layer over PoA](../consensus/pof-linking.md) |
 
 Ordering recovery uses a local durable journal. It does not elect a replicated orderer cluster or provide automatic service failover.
 
@@ -36,9 +36,9 @@ The submission ID acknowledges journal/queue acceptance. The consumer validates 
 
 ## Hierarchy configuration
 
-MainChain and Sub-Chains default to PoA. Set `HRC_MAINCHAIN_CONSENSUS` or its fallback `HRC_CONSENSUS_TYPE` for MainChain. Development and testing can select the legacy `proof_of_federation` implementation, including through a Sub-Chain's Python `config`.
+MainChain and Sub-Chains default to PoA. Set `HRC_MAINCHAIN_CONSENSUS` or its fallback `HRC_CONSENSUS_TYPE` for MainChain. PoF can also be selected as a chain's own consensus type through `proof_of_federation`, including through a Sub-Chain's Python `config` and including in production when its startup readiness requirements are met.
 
-Provision a complete signing identity and trusted block keys before creating chains. Legacy PoF verification also needs matching validator membership and public keys. See [Consensus mechanisms](../workflows/consensus_mechanisms.md) and [Quickstart](../getting-started/quickstart.md).
+Provision a complete signing identity and trusted block keys before creating chains. PoF linking verification also needs a mandatory, unique public key per validator, with membership effective from its configured height. See [PoF Linking Layer over PoA](../consensus/pof-linking.md), [Consensus mechanisms](../workflows/consensus_mechanisms.md) and [Quickstart](../getting-started/quickstart.md).
 
 ## Related
 

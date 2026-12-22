@@ -18,7 +18,7 @@ Use this guide to configure PoA or integrate a block consensus implementation th
     HRC_ZK_REQUIRED_MAINCHAIN=false
     ```
 
-Sub-Chains default to PoA. Development and testing can load legacy PoF with `config={"consensus_type": "proof_of_federation"}` for existing block histories.
+Sub-Chains default to PoA. PoF can also be selected as a chain's own consensus type with `config={"consensus_type": "proof_of_federation"}`, including in production when its startup readiness requirements are met. See [PoF Linking Layer over PoA](../consensus/pof-linking.md).
 
 2. Start API server and verify basic flow works:
 
@@ -48,7 +48,7 @@ curl -s -X POST http://localhost:2661/api/ledger/chains/supply_chain/submit-proo
 
     * Base: `hierachain/consensus/base_consensus.py`
     * PoA: `hierachain/consensus/proof_of_authority.py`
-    * Legacy PoF: `hierachain/consensus/proof_of_federation.py`
+    * PoF linking layer: `hierachain/consensus/proof_of_federation.py`
 
 2. Create new class extending `BaseConsensus` (example):
 

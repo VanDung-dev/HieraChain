@@ -1,6 +1,6 @@
 ---
 title: "Proof of Federation (PoF)"
-description: "Issuer-controlled sharing, expiration and revocation for versions published from PoA Sub-Chains."
+description: "Issuer-controlled PoF sharing workflow: expiration and revocation for versions published from PoA Sub-Chains."
 ---
 
 # Proof of Federation (PoF)
@@ -39,6 +39,6 @@ For example, organization A shares an encrypted extract with B. B can retain a c
 
 The issuer channel stores signed control records and their digests. Clinical data and patient identifiers belong in the separate protected transfer. PoF attests that the issuer published the selected artifact from a particular source block. Applications that need independent field-level inclusion proofs use a separate commitment scheme.
 
-## Legacy consensus compatibility
+## PoF linking layer
 
-`hierachain.consensus.ProofOfFederation` retains the rotating-leader block format and verifier for existing histories. The legacy `proof_of_federation` selector stays available in development and testing. Production uses PoA as the chain consensus and enables the sharing workflow through `HRC_FEDERATION_CHANNEL`.
+This page covers the sharing workflow. The separate [PoF Linking Layer over PoA](./pof-linking.md) connects PoA nodes through rotating-leader endorsements and quorum checks added on top of each node's PoA-signed blocks. Production uses PoA as the internal chain consensus of each node and enables this sharing workflow over PoA Sub-Chains through `HRC_FEDERATION_CHANNEL`.
