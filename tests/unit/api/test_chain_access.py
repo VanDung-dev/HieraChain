@@ -99,6 +99,37 @@ def test_rest_reads_writes_and_scope_intersection(setup: ChainAccessSetup) -> No
     assert add_event.call_count == 1
 
 
+def test_maintenance_run_requires_chain_management_and_invokes_manager(
+    setup: ChainAccessSetup, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    app, manager, headers = setup
+    calls: list[str] = []
+
+    def fake_maintenance() -> dict[str, object]:
+        calls.append("run")
+        fake_block = SimpleNamespace(
+            index=1, hash="abc123", to_event_list=lambda: [{"event": "x"}]
+        )
+        return {
+            "operations": [{"operation": "main_chain_finalization", "result": fake_block}],
+            "system_uptime": 1.0,
+        }
+
+    monkeypatch.setattr(manager, "execute_system_maintenance", fake_maintenance)
+    with TestClient(app) as client:
+        assert client.post("/api/admin/maintenance/run", headers=headers["alice"]).status_code == 403
+        assert calls == []
+        response = client.post("/api/admin/maintenance/run", headers=headers["platform"])
+        assert response.status_code == 200, response.text
+        assert response.json()["system_uptime"] == 1.0
+        assert response.json()["operations"][0]["result"] == {
+            "block_index": 1,
+            "block_hash": "abc123",
+            "events_count": 1,
+        }
+        assert calls == ["run"]
+
+
 def test_disabled_authentication_cannot_bypass_managed_chain(
     setup: ChainAccessSetup, monkeypatch: pytest.MonkeyPatch,
 ) -> None:

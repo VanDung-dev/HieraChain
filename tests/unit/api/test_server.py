@@ -41,7 +41,6 @@ def test_graphql_route_is_removed(monkeypatch: pytest.MonkeyPatch) -> None:
 
 
 @pytest.mark.parametrize(("setting", "value", "message"), [
-    ("MAINCHAIN_CONSENSUS", "proof_of_federation", "requires proof_of_authority"),
     ("ENABLE_ZK_PROOFS", True, "Production ZK proving and verification are unavailable"),
     ("ZK_PROOF_REQUIRED_FOR_MAINCHAIN", True, "Production ZK proving and verification are unavailable"),
 ])
@@ -57,6 +56,48 @@ def test_unsupported_production_modes_fail_before_api_key_loading(
     monkeypatch.setattr(instance, setting, value)
     with pytest.raises(RuntimeError, match=message):
         create_app()
+
+
+def test_pof_internal_endorsement_route_registered_in_production(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setenv("HRC_ENV", "production")
+    monkeypatch.setenv("HRC_AUTH_ENABLED", "true")
+    instance = get_settings()
+    monkeypatch.setattr(instance, "MAINCHAIN_CONSENSUS", "proof_of_authority")
+    monkeypatch.setattr(instance, "ENABLE_ZK_PROOFS", False)
+    monkeypatch.setattr(instance, "ZK_PROOF_REQUIRED_FOR_MAINCHAIN", False)
+    with patch.object(server, "_load_production_key_manager", return_value=KeyManager()):
+        app = create_app()
+    assert any(route.path == "/internal/pof/endorse" for route in app.routes)
+    assert any(route.path == "/internal/pof/append" for route in app.routes)
+    assert "/internal/pof/append" in server.EXEMPT_PATHS
+
+
+def test_run_server_passes_configured_ssl_files(monkeypatch: pytest.MonkeyPatch) -> None:
+    import sys
+    from types import SimpleNamespace
+
+    captured: dict[str, object] = {}
+
+    def fake_run(*_args: object, **kwargs: object) -> None:
+        captured.update(kwargs)
+
+    monkeypatch.setenv("HRC_ENV", "test")
+    monkeypatch.setenv("HRC_API_SSL_CERTFILE", "/run/tls/server.crt")
+    monkeypatch.setenv("HRC_API_SSL_KEYFILE", "/run/tls/server.key")
+    monkeypatch.setitem(sys.modules, "uvloop", SimpleNamespace(install=lambda: None))
+    monkeypatch.setitem(sys.modules, "uvicorn", SimpleNamespace(run=fake_run))
+    server.run_server()
+    assert captured["ssl_certfile"] == "/run/tls/server.crt"
+    assert captured["ssl_keyfile"] == "/run/tls/server.key"
+
+    monkeypatch.delenv("HRC_API_SSL_CERTFILE", raising=False)
+    monkeypatch.delenv("HRC_API_SSL_KEYFILE", raising=False)
+    captured.clear()
+    server.run_server()
+    assert captured["ssl_certfile"] is None
+    assert captured["ssl_keyfile"] is None
 
 
 def test_json_responses_preserve_http_and_validation_contracts(monkeypatch: pytest.MonkeyPatch) -> None:
