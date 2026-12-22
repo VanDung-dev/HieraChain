@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import time
-from typing import TYPE_CHECKING
+from typing import Any, Protocol
 
 from hierachain.consensus.ordering.idempotency import is_live_duplicate, is_stored_duplicate
 from hierachain.consensus.ordering.types import (
@@ -13,11 +13,19 @@ from hierachain.consensus.ordering.types import (
 )
 from hierachain.core.block import Block
 
-if TYPE_CHECKING:
-    from hierachain.consensus.ordering.service import OrderingService
+
+class AdmissionHost(Protocol):
+    enqueue_timeout: float
+    event_pool: Any
+    should_stop: Any
+    status: OrderingStatus
+    _commit_lock: Any
+    journal: Any
+    pending_events: dict[str, PendingEvent]
+    storage_handler: Any
 
 
-def _is_duplicate(service: OrderingService, event: PendingEvent, checked_tip: Block | None) -> bool:
+def _is_duplicate(service: AdmissionHost, event: PendingEvent, checked_tip: Block | None) -> bool:
     if is_live_duplicate(service, event):
         return True
     may_have_ordered = getattr(service.storage_handler, "may_have_ordered_event", None)
@@ -27,7 +35,7 @@ def _is_duplicate(service: OrderingService, event: PendingEvent, checked_tip: Bl
 
 
 def enqueue_event(
-    service: OrderingService,
+    service: AdmissionHost,
     event: PendingEvent,
     journal_data: dict[str, object] | None = None,
     *,

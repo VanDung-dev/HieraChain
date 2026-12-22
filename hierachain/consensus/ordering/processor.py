@@ -12,17 +12,18 @@ from typing import TYPE_CHECKING, cast
 
 from hierachain.consensus.ordering.block_manager import OrderingBlockManager
 from hierachain.consensus.ordering.recovery import OrderingRecovery
+from hierachain.consensus.ordering.storage import clear_processed_events, record_processed_event
+from hierachain.consensus.ordering.types import OrderingLifecycleHost
 from hierachain.consensus.ordering.types import (
     REJECTED_EVENT,
     EventStatus,
     OrderingStatus,
     PendingEvent,
 )
-from hierachain.security.security_utils import verify_batch_signatures
+from hierachain.core.cryptographic import verify_batch_signatures
 
 if TYPE_CHECKING:
     from hierachain.consensus.ordering.block_builder import BlockBuilder
-    from hierachain.consensus.ordering.lifecycle import OrderingLifecycleHost
     from hierachain.consensus.ordering.metrics import OrderingMetrics
     from hierachain.consensus.ordering.storage import OrderingStorageHandler
 
@@ -95,7 +96,7 @@ def _handle_certified_event(
     pending_event.status = EventStatus.CERTIFIED
     metrics.record_certified()
     raw_block_data = block_builder.add_event(pending_event)
-    storage_handler.processed_events[pending_event.event_id] = pending_event
+    record_processed_event(storage_handler, pending_event)
     _remove_pending(pending_events, pending_event.event_id)
 
     return raw_block_data
@@ -104,8 +105,8 @@ def _handle_certified_event(
 class OrderingProcessor:
     """Collects, certifies and processes events using service-owned dependencies."""
 
-    def __init__(self, service: "OrderingLifecycleHost") -> None:
-        self.service: 'OrderingLifecycleHost' = service
+    def __init__(self, service: OrderingLifecycleHost) -> None:
+        self.service: OrderingLifecycleHost = service
         
         # Internal components
         self.block_manager: OrderingBlockManager = OrderingBlockManager(service)
@@ -185,7 +186,7 @@ class OrderingProcessor:
             self.service.pending_events.clear()
             pool.not_full.notify_all()
         self.service.block_builder.force_create_block()
-        self.service.storage_handler.processed_events.clear()
+        clear_processed_events(self.service.storage_handler)
 
     def _drain_event_pool(self, batch: list[PendingEvent]) -> None:
         """Drain ready events from the queue synchronously up to batch_size."""

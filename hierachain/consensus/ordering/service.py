@@ -22,11 +22,10 @@ from hierachain.consensus.ordering.block_builder import BlockBuilder
 from hierachain.consensus.ordering.certifier import EventCertifier
 from hierachain.consensus.ordering.journal_lookup import JournalEventLookup
 from hierachain.consensus.ordering.lifecycle import OrderingLifecycleMixin
-from hierachain.consensus.ordering.maintenance import OrderingMaintenance
 from hierachain.consensus.ordering.metrics import OrderingMetrics, OrderingStatistics
 from hierachain.consensus.ordering.processor import OrderingProcessor
-from hierachain.consensus.ordering.rejections import OrderingRejections
-from hierachain.consensus.ordering.storage import OrderingStorageHandler
+from hierachain.consensus.ordering.storage import OrderingRejections, OrderingStorageHandler, has_processed_event, \
+    latest_block_of, processed_event
 from hierachain.consensus.ordering.types import (
     JOURNAL_ADMITTED_AT,
     is_reserved_event_type,
@@ -38,13 +37,13 @@ from hierachain.consensus.ordering.types import (
     OrderingUnavailableError,
     PendingEvent,
 )
-from hierachain.consensus.ordering.utils import generate_event_id, make_serializable
+from hierachain.consensus.ordering.utils import dump_forensic_data, generate_event_id, make_serializable
 from hierachain.core.block import Block
 from hierachain.core.event_contract import validate_event_id, validate_storable_event
 from hierachain.journal.journal import EventJournal
 
 if TYPE_CHECKING:
-    from hierachain.security.identity_loader import NodeIdentity
+    from hierachain.core.identity_loader import NodeIdentity
 
 logger = logging.getLogger(__name__)
 
@@ -68,6 +67,61 @@ class OrderingServiceStatus(TypedDict):
     blocks_created: int
     configuration: dict[str, object]
     statistics: OrderingStatistics
+
+
+class OrderingMaintenance:
+    """Handles emergency and maintenance operations for the ordering service"""
+
+    def __init__(self, service: OrderingLifecycleHost) -> None:
+        self.service: OrderingLifecycleHost = service
+        self._status_lock: RLock = service._commit_lock
+
+    def lockdown(self, reason: str = "Unspecified maintenance") -> bool:
+        """Wait for an in-flight commit, then freeze ordering until resumed."""
+        with self._status_lock:
+            if self.service.should_stop.is_set():
+                return False
+            if self.service.status == OrderingStatus.LOCKDOWN:
+                return True
+
+            logger.critical("SYSTEM LOCKDOWN INITIATED: %s", reason)
+            self.service.status = OrderingStatus.LOCKDOWN
+
+            # Capture current state for forensic analysis
+            dump_forensic_data(self.service.pending_events, self.service.event_pool)
+            return True
+
+    def resume(self) -> bool:
+        """Attempt to resume operations from lockdown/maintenance"""
+        with self._status_lock:
+            if self.service.should_stop.is_set():
+                return False
+            if self.service._recovering:
+                if self.service.status == OrderingStatus.LOCKDOWN:
+                    self.service.status = OrderingStatus.MAINTENANCE
+                    return True
+                return False
+            if self.service.status == OrderingStatus.ACTIVE:
+                return True
+
+            logger.info("Resuming ordering operations...")
+            self.service.status = OrderingStatus.ACTIVE
+            return True
+
+    def flush_pool(self) -> int:
+        """Clear all pending events from the pool (emergency use only)"""
+        count: int = 0
+        while not self.service.event_pool.empty():
+            try:
+                self.service.event_pool.get_nowait()
+                self.service.event_pool.task_done()
+                count += 1
+            except queue.Empty:
+                break
+        
+        self.service.pending_events.clear()
+        logger.warning("Event pool flushed. %d events discarded.", count)
+        return count
 
 
 class OrderingService(OrderingLifecycleMixin):
@@ -94,7 +148,7 @@ class OrderingService(OrderingLifecycleMixin):
             raise ValueError("enqueue_timeout must be between 0 and 60 seconds")
         self.block_finalizer: Callable[[Block, Block | None], Block] | None = block_finalizer
         self.nodes: list[OrderingNode] = nodes or []
-        from hierachain.security.identity_loader import require_block_identity
+        from hierachain.core.identity_loader import require_block_identity
 
         self.node_identity, self.trusted_public_keys = require_block_identity(
             node_identity, cast(dict[str, bytes] | None, config.get("trusted_public_keys")),
@@ -133,7 +187,7 @@ class OrderingService(OrderingLifecycleMixin):
         except Exception:
             self.storage_handler.close()
             raise
-        self.storage_handler.last_block = persisted_blocks[-1] if persisted_blocks else None
+        self.storage_handler.restore_verified_history(persisted_blocks)
         self.storage_handler.index_verified_events(persisted_blocks)
         self.blocks_created: int = len(persisted_blocks)
         self._bootstrap_blocks: list[Block] | None = persisted_blocks if retain_bootstrap else None
@@ -204,7 +258,7 @@ class OrderingService(OrderingLifecycleMixin):
             self._open_journals()
             try:
                 persisted_blocks = self._read_verified_history()
-                confirmed_tip = self.storage_handler.last_block
+                confirmed_tip = latest_block_of(self.storage_handler)
                 confirmed_count = self.blocks_created
                 if confirmed_tip is not None and (
                     len(persisted_blocks) < confirmed_count
@@ -218,8 +272,7 @@ class OrderingService(OrderingLifecycleMixin):
                     or extra[0].hash != self._unconfirmed_block.hash
                 ):
                     raise ValueError("Unexpected block after the last confirmed ordering block")
-                self.storage_handler.last_block = persisted_blocks[confirmed_count - 1] if confirmed_count else None
-                self.storage_handler.block_history.clear()
+                self.storage_handler.restore_verified_history(persisted_blocks, confirmed_count)
                 self.storage_handler.index_verified_events(persisted_blocks)
                 self._recovery_blocks = persisted_blocks
             except Exception:
@@ -268,7 +321,7 @@ class OrderingService(OrderingLifecycleMixin):
             supplied_event_id = self._journal_lookup.resolve_secure_id(supplied_event_id, channel_id)
             enriched_data["event_id"] = supplied_event_id
         event_id = supplied_event_id or generate_event_id(enriched_data, channel_id)
-        checked_tip = self.storage_handler.last_block
+        checked_tip = latest_block_of(self.storage_handler)
         if supplied_event_id is None:
             if self.storage_handler.may_have_ordered_event(event_id) and idempotency.is_stored_duplicate(
                 self, event_id, channel_id, enriched_data
@@ -341,7 +394,7 @@ class OrderingService(OrderingLifecycleMixin):
         return admission.enqueue_event(self, event, journal_data, checked_tip=checked_tip)
 
     def is_event_in_flight(self, event_id: str) -> bool:
-        return event_id in self.pending_events or event_id in self.storage_handler.processed_events
+        return event_id in self.pending_events or has_processed_event(self.storage_handler, event_id)
 
     def reconcile_journal_event(self, event_data: Mapping[str, object]) -> str:
         """Requeue a durable journal event without appending a second copy."""
@@ -359,7 +412,7 @@ class OrderingService(OrderingLifecycleMixin):
         ):
             raise ValueError("journal event must contain event_id and channel_id")
 
-        checked_tip = self.storage_handler.last_block
+        checked_tip = latest_block_of(self.storage_handler)
         existing_kind, journal_row = self._find_stable_event(
             event_id, channel_id, snapshot
         )
@@ -423,11 +476,17 @@ class OrderingService(OrderingLifecycleMixin):
 
     @property
     def block_history(self) -> deque[Block]:
-        return self.storage_handler.block_history
+        return deque(self.storage_handler.history_blocks(), maxlen=self.storage_handler.block_history.maxlen)
 
     @block_history.setter
     def block_history(self, value: deque[Block]) -> None:
-        self.storage_handler.block_history = value
+        self.storage_handler.replace_block_history(value)
+
+    def signal_stop(self) -> None:
+        self.should_stop.set()
+
+    def persisted_blocks(self, start_index: int = 0) -> list[Block]:
+        return self.storage_handler.get_blocks_from_db(start_index)
 
     def get_statistics(self) -> OrderingStatistics:
         """Get current service metrics"""
@@ -519,7 +578,7 @@ class OrderingService(OrderingLifecycleMixin):
             }
 
         # Check processed events in storage handler
-        processed = self.storage_handler.processed_events.get(event_id)
+        processed = processed_event(self.storage_handler, event_id)
         if processed is not None:
             return {
                 "event_id": event_id,

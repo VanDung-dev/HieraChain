@@ -2,10 +2,16 @@
 Ordering storage handler for the HieraChain ordering service.
 """
 
+import asyncio
+import threading
 import time
+from _thread import LockType, RLock
 from dataclasses import dataclass
 from enum import Enum
-from typing import Literal, NamedTuple, NotRequired, TypedDict
+from queue import Queue
+from typing import Any, Literal, NamedTuple, NotRequired, Protocol, TypedDict
+
+from hierachain.core.block import Block
 
 JOURNAL_ADMITTED_AT = "_ordering_admitted_at"
 BLOCK_CUT_EVENT = "$SYSTEM_BLOCK_CUT"
@@ -138,3 +144,47 @@ class OrderingNode:
     def is_healthy(self, timeout: float = 30.0) -> bool:
         """Check if node is healthy based on heartbeat"""
         return (time.time() - self.last_heartbeat) < timeout
+
+
+class ProcessorHandle(Protocol):
+    async def run_async(self) -> None: ...
+
+
+class OrderingLifecycleHost(Protocol):
+    config: dict[str, object]
+    should_stop: threading.Event
+    processor: Any
+    processing_thread: threading.Thread | None
+    loop: asyncio.AbstractEventLoop
+    event_pool: Queue[PendingEvent]
+    commit_queue: Queue[Block]
+    storage_handler: Any
+    journal: Any
+    rejections: Any
+    block_builder: Any
+    certifier: Any
+    metrics: Any
+    pending_events: dict[str, PendingEvent]
+    node_identity: Any
+    blocks_created: int
+    enqueue_timeout: float
+    _unconfirmed_block: Block | None
+    _bootstrap_blocks: list[Block] | None
+    _journal_lookup: Any
+    _recovery_blocks: list[Block] | None
+    _status: OrderingStatus
+    _recovering: bool
+    _commit_lock: RLock
+    _lifecycle_lock: LockType
+
+    @property
+    def status(self) -> OrderingStatus: ...
+
+    @status.setter
+    def status(self, value: OrderingStatus) -> None: ...
+
+    def _reopen_resources(self) -> None: ...
+
+    def _close_journals(self) -> None: ...
+
+    def compact_journal(self) -> int: ...

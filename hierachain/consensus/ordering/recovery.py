@@ -6,7 +6,7 @@ ordering service.
 import logging
 import time
 from hashlib import sha256
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Protocol
 
 from hierachain.adapters.database.postgres_adapter import PostgresAdapter
 from hierachain.consensus.ordering.idempotency import (
@@ -21,15 +21,21 @@ from hierachain.consensus.ordering.types import (
     EventStatus,
     PendingEvent,
 )
+from hierachain.consensus.ordering.types import OrderingLifecycleHost
 from hierachain.consensus.ordering.utils import generate_event_id, make_serializable
 from hierachain.core.event_contract import EventStorageError, validate_storable_event
 
 if TYPE_CHECKING:
-    from hierachain.consensus.ordering.block_manager import OrderingBlockManager
-    from hierachain.consensus.ordering.lifecycle import OrderingLifecycleHost
-    from hierachain.consensus.ordering.processor import OrderingProcessor
-    from hierachain.consensus.ordering.rejections import OrderingRejections
+    from hierachain.consensus.ordering.storage import OrderingRejections
     from hierachain.journal.journal import EventJournal
+
+
+class ReplayProcessor(Protocol):
+    block_manager: object
+
+    def _reject_event(self, event: PendingEvent, *, persist: bool) -> None: ...
+
+    async def process_replayed_event(self, pending_event: PendingEvent) -> None: ...
 
 logger = logging.getLogger(__name__)
 
@@ -72,11 +78,11 @@ def _extract_block_index(event_data: dict[str, object]) -> int | None:
 
 class OrderingRecovery:
     """Handles state recovery from the event journal"""
-    def __init__(self, service: "OrderingLifecycleHost", processor: "OrderingProcessor") -> None:
+    def __init__(self, service: OrderingLifecycleHost, processor: ReplayProcessor) -> None:
         self.service: OrderingLifecycleHost = service
-        self.processor: OrderingProcessor = processor
+        self.processor: ReplayProcessor = processor
         self.journal: EventJournal = service.journal
-        self.block_manager: OrderingBlockManager = processor.block_manager
+        self.block_manager = processor.block_manager
         self.rejections: OrderingRejections | None = getattr(service, "rejections", None)
         self._committed_fingerprints: dict[str, bytes] = {}
         self._replayed_fingerprints: dict[str, tuple[str, bytes]] = {}

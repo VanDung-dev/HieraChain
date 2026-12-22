@@ -6,67 +6,18 @@ import asyncio
 import logging
 import threading
 import time
-from _thread import LockType, RLock
-from queue import Queue
-from typing import TYPE_CHECKING, Protocol, SupportsIndex, SupportsInt, cast
+from typing import TYPE_CHECKING, SupportsIndex, SupportsInt, cast
 
 from hierachain.consensus.ordering.processor import OrderingProcessor
-from hierachain.consensus.ordering.types import OrderingStatus, PendingEvent
+from hierachain.consensus.ordering.types import OrderingLifecycleHost
+from hierachain.consensus.ordering.types import OrderingStatus
 
 if TYPE_CHECKING:
-    from hierachain.consensus.ordering.block_builder import BlockBuilder
-    from hierachain.consensus.ordering.certifier import EventCertifier
-    from hierachain.consensus.ordering.journal_lookup import JournalEventLookup
-    from hierachain.consensus.ordering.metrics import OrderingMetrics
-    from hierachain.consensus.ordering.rejections import OrderingRejections
-    from hierachain.consensus.ordering.storage import OrderingStorageHandler
-    from hierachain.core.block import Block
-    from hierachain.journal.journal import EventJournal
-    from hierachain.security.identity_loader import NodeIdentity
+    pass
 
 logger = logging.getLogger(__name__)
 
 _ACTIVATION_TIMEOUT_DEFAULT = -1.0
-
-
-class OrderingLifecycleHost(Protocol):
-    config: dict[str, object]
-    should_stop: threading.Event
-    processor: OrderingProcessor
-    processing_thread: threading.Thread | None
-    loop: asyncio.AbstractEventLoop
-    event_pool: Queue[PendingEvent]
-    commit_queue: Queue[Block]
-    storage_handler: OrderingStorageHandler
-    journal: EventJournal
-    rejections: OrderingRejections
-    block_builder: BlockBuilder
-    certifier: EventCertifier
-    metrics: OrderingMetrics
-    pending_events: dict[str, PendingEvent]
-    node_identity: NodeIdentity
-    blocks_created: int
-    enqueue_timeout: float
-    _unconfirmed_block: Block | None
-    _bootstrap_blocks: list[Block] | None
-    _journal_lookup: JournalEventLookup
-    _recovery_blocks: list[Block] | None
-    _status: OrderingStatus
-    _recovering: bool
-    _commit_lock: RLock
-    _lifecycle_lock: LockType
-
-    @property
-    def status(self) -> OrderingStatus: ...
-
-    @status.setter
-    def status(self, value: OrderingStatus) -> None: ...
-
-    def _reopen_resources(self) -> None: ...
-
-    def _close_journals(self) -> None: ...
-
-    def compact_journal(self) -> int: ...
 
 
 class OrderingLifecycleMixin(OrderingLifecycleHost):

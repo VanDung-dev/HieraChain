@@ -11,13 +11,13 @@ from queue import Queue
 from typing import TYPE_CHECKING, SupportsFloat, SupportsIndex
 
 from hierachain.consensus.ordering.types import BLOCK_CUT_EVENT, OrderingPausedError, OrderingStatus
+from hierachain.consensus.ordering.types import OrderingLifecycleHost
 from hierachain.core.block import Block
-from hierachain.security.identity_loader import block_signer
-from hierachain.security.verify.block_verifier import sign_block
+from hierachain.core.block_verifier import sign_block
+from hierachain.core.identity_loader import block_signer
 
 if TYPE_CHECKING:
     from hierachain.consensus.ordering.block_builder import BlockBuilder
-    from hierachain.consensus.ordering.lifecycle import OrderingLifecycleHost
     from hierachain.consensus.ordering.metrics import OrderingMetrics
     from hierachain.consensus.ordering.storage import OrderingStorageHandler
     from hierachain.journal.journal import EventJournal
@@ -38,7 +38,7 @@ def _configured_block_spacing(config: Mapping[str, object]) -> float:
 
 class OrderingBlockManager:
     """Manages block creation, hashing, and committing to storage"""
-    def __init__(self, service: "OrderingLifecycleHost") -> None:
+    def __init__(self, service: OrderingLifecycleHost) -> None:
         self.service: OrderingLifecycleHost = service
         self.storage_handler: OrderingStorageHandler = service.storage_handler
         self.block_builder: BlockBuilder = service.block_builder
@@ -97,11 +97,12 @@ class OrderingBlockManager:
             self._require_commit_allowed()
             try:
                 previous_block = self.storage_handler.last_block
-                block.index = self.service.blocks_created
-                block.previous_hash = previous_block.hash if previous_block else "0"
                 key_id, keypair = block_signer(self.service.node_identity)
-                block.creator_id = key_id
-                block.hash = block.calculate_hash()
+                block.update_ordering_position(
+                    self.service.blocks_created,
+                    previous_block.hash if previous_block else "0",
+                    key_id,
+                )
                 finalizer = getattr(self.service, "block_finalizer", None)
                 if finalizer is not None:
                     block = finalizer(block, previous_block)

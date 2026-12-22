@@ -7,7 +7,7 @@ from __future__ import annotations
 import logging
 import time
 from collections import deque
-from collections.abc import Iterable, Mapping, Sequence
+from collections.abc import Iterable, Mapping
 from contextlib import closing
 from typing import TYPE_CHECKING, cast
 
@@ -15,10 +15,11 @@ from hierachain.adapters.database.base.sql_adapter import SQLBase
 from hierachain.adapters.database.sqlite_adapter import SQLiteAdapter
 from hierachain.config.settings import settings
 from hierachain.config.storage import resolve_storage
-from hierachain.consensus.ordering.types import PendingEvent
-from hierachain.core.block import Block, convert_events_to_arrow
-from hierachain.security.identity_loader import load_trusted_block_keys
-from hierachain.security.verify.block_verifier import get_block_verifier
+from hierachain.consensus.ordering.types import REJECTED_EVENT, PendingEvent
+from hierachain.core.block import Block
+from hierachain.core.block_verifier import get_block_verifier
+from hierachain.core.identity_loader import load_trusted_block_keys
+from hierachain.journal.journal import EventJournal
 
 if TYPE_CHECKING:
     from hierachain.adapters.database.postgres_adapter import PostgresAdapter
@@ -47,6 +48,45 @@ def _block_from_dict(
     if not get_block_verifier().verify_block_signature(block, public_key=public_key).is_valid:
         raise ValueError(f"Block signature invalid or untrusted: index={block.index}")
     return block
+
+
+def latest_block_of(handler: object) -> Block | None:
+    getter = getattr(handler, "latest_block", None)
+    return cast(Block | None, getter()) if callable(getter) else getattr(handler, "last_block", None)
+
+
+def record_processed_event(handler: object, event: PendingEvent) -> None:
+    recorder = getattr(handler, "record_processed", None)
+    if callable(recorder):
+        recorder(event)
+        return
+    processed = getattr(handler, "processed_events")
+    processed[event.event_id] = event
+
+
+def processed_event(handler: object, event_id: str) -> PendingEvent | None:
+    getter = getattr(handler, "get_processed", None)
+    if callable(getter):
+        return cast(PendingEvent | None, getter(event_id))
+    processed = getattr(handler, "processed_events")
+    return cast(PendingEvent | None, processed.get(event_id))
+
+
+def has_processed_event(handler: object, event_id: str) -> bool:
+    checker = getattr(handler, "has_processed", None)
+    if callable(checker):
+        return bool(checker(event_id))
+    processed = getattr(handler, "processed_events")
+    return event_id in processed
+
+
+def clear_processed_events(handler: object) -> None:
+    clearer = getattr(handler, "clear_processed", None)
+    if callable(clearer):
+        clearer()
+        return
+    processed = getattr(handler, "processed_events")
+    processed.clear()
 
 
 class OrderingStorageHandler:
@@ -95,6 +135,35 @@ class OrderingStorageHandler:
             raise
         self.storage = storage
         self._memory_snapshot = None
+
+    def restore_verified_history(self, blocks: list[Block], confirmed_count: int | None = None) -> None:
+        count = len(blocks) if confirmed_count is None else confirmed_count
+        self.last_block = blocks[count - 1] if count and count <= len(blocks) else None
+        self.block_history.clear()
+
+    def latest_block(self) -> Block | None:
+        return self.last_block
+
+    def clear_block_history(self) -> None:
+        self.block_history.clear()
+
+    def history_blocks(self) -> list[Block]:
+        return list(self.block_history)
+
+    def replace_block_history(self, blocks: deque[Block]) -> None:
+        self.block_history = blocks
+
+    def record_processed(self, event: PendingEvent) -> None:
+        self.processed_events[event.event_id] = event
+
+    def get_processed(self, event_id: str) -> PendingEvent | None:
+        return self.processed_events.get(event_id)
+
+    def has_processed(self, event_id: str) -> bool:
+        return event_id in self.processed_events
+
+    def clear_processed(self) -> None:
+        self.processed_events.clear()
 
     def index_verified_events(self, blocks: list[Block]) -> None:
         if self._ordered_event_ids is not None:
@@ -210,3 +279,48 @@ class OrderingStorageHandler:
                     self._memory_snapshot = snapshot
         finally:
             self.storage.close()
+
+
+class OrderingRejections:
+    def __init__(self, journal: EventJournal) -> None:
+        self.journal: EventJournal = journal
+        self._channels_by_event: dict[str, str] = {}
+
+    def restore(self) -> None:
+        channels_by_event: dict[str, str] = {}
+        for record in self.journal.replay():
+            event_id = record.get("entity_id")
+            channel_id = record.get("channel_id")
+            if (
+                record.get("event") != REJECTED_EVENT
+                or not isinstance(event_id, str) or not event_id
+                or not isinstance(channel_id, str)
+                or channels_by_event.get(event_id, channel_id) != channel_id
+            ):
+                raise ValueError("Invalid ordering rejection journal record")
+            channels_by_event[event_id] = channel_id
+        self._channels_by_event = channels_by_event
+
+    def contains(self, event_id: str, channel_id: str | None = None) -> bool:
+        stored_channel = self._channels_by_event.get(event_id)
+        if stored_channel is None:
+            return False
+        if channel_id is not None and stored_channel != channel_id:
+            raise ValueError(f"Event ID {event_id} is already bound to a different channel")
+        return True
+
+    def record(self, event: PendingEvent) -> None:
+        if self.contains(event.event_id, event.channel_id):
+            return
+        result = self.journal.log_event({
+            "entity_id": event.event_id,
+            "event": REJECTED_EVENT,
+            "timestamp": time.time(),
+            "channel_id": event.channel_id,
+        })
+        if result is not True:
+            raise RuntimeError(f"Could not persist rejection for event {event.event_id}")
+        self._channels_by_event[event.event_id] = event.channel_id
+
+    def close(self) -> None:
+        self.journal.close()

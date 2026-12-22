@@ -6,6 +6,7 @@ from collections.abc import Callable, Iterable, Mapping
 from math import isfinite
 from typing import TYPE_CHECKING, Protocol
 
+from hierachain.consensus.ordering.storage import processed_event
 from hierachain.consensus.ordering.types import JOURNAL_ADMITTED_AT, PendingEvent
 from hierachain.consensus.ordering.utils import _verify_canonical_event, generate_event_id, make_serializable
 from hierachain.core.event_contract import EventConflictError, canonical_event_content, secure_event_id
@@ -14,7 +15,7 @@ from hierachain.core.proof_contract import is_proof_acknowledgement
 if TYPE_CHECKING:
     from hierachain.consensus.ordering.block_builder import BlockBuilder
     from hierachain.consensus.ordering.journal_lookup import JournalCursor, JournalEventLookup, JournalRecord
-    from hierachain.consensus.ordering.rejections import OrderingRejections
+    from hierachain.consensus.ordering.storage import OrderingRejections
 
 
 class _EventReader(Protocol):
@@ -138,7 +139,7 @@ def _live_event_kind(
         )
         found_kind = found_kind or "batch"
 
-    processed = service.storage_handler.processed_events.get(event_id)
+    processed = processed_event(service.storage_handler, event_id)
     if processed is not None:
         assert_same_event(
             event_id, channel_id, processed.channel_id,

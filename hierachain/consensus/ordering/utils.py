@@ -9,8 +9,8 @@ from collections.abc import Mapping
 from queue import Queue
 from typing import TypeVar, overload
 
+from hierachain.config.serialization import dumps_json
 from hierachain.consensus.ordering.types import CertificationResult, PendingEvent
-from hierachain.serialization import dumps_json
 
 logger = logging.getLogger(__name__)
 _Value = TypeVar("_Value")
@@ -91,7 +91,7 @@ def verify_event_signature(event: PendingEvent, certification: CertificationResu
         certification["validation_errors"].append("Invalid signature")
         return
 
-    from hierachain.security.security_utils import verify_signature
+    from hierachain.core.cryptographic import verify_signature
 
     try:
         verified: bool = verify_signature(
