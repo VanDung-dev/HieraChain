@@ -57,7 +57,7 @@ RUN python3 -m venv /app/.venv && \
 COPY docker/dist/hierachain-*.whl /tmp/
 COPY --from=source /app/runtime-constraints.txt /tmp/runtime-constraints.txt
 RUN /app/.venv/bin/pip install --no-cache-dir --constraint /tmp/runtime-constraints.txt \
-      /tmp/hierachain-*.whl pytest pytest-html pytest-asyncio && \
+      /tmp/hierachain-*.whl pytest pytest-html pytest-asyncio requests && \
     /app/.venv/bin/pip check && \
     rm /tmp/hierachain-*.whl /tmp/runtime-constraints.txt
 
