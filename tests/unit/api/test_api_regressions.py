@@ -1,8 +1,8 @@
 """Authenticated HTTP regressions for P2 API behavior."""
 
 from collections.abc import Iterator
-from typing import cast
 from pathlib import Path
+from typing import cast
 
 import pytest
 from fastapi import FastAPI

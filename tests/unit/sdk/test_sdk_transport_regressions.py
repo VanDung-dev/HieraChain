@@ -9,11 +9,11 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import httpx
 import pytest
 
+from hierachain.config.serialization import loads_json
 from hierachain.sdk.async_client import HieraChainAsyncClient
 from hierachain.sdk.client import HieraChainClient
 from hierachain.sdk.exceptions import HieraChainAPIError, ServiceUnavailableError
 from hierachain.sdk.types import EventResult, HieraChainClientConfig
-from hierachain.serialization import loads_json
 
 
 def test_sync_client_maps_503_response_to_service_unavailable() -> None:

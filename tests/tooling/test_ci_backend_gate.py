@@ -2,11 +2,11 @@
 
 from pathlib import Path
 from types import SimpleNamespace
+from typing import cast
 from unittest.mock import Mock
 
 import pytest
 from _pytest.main import Session
-from typing import cast
 
 from hierachain.adapters.database.redis_adapter import RedisStorageError
 from tests.conftest import pytest_sessionfinish

@@ -10,13 +10,13 @@ from unittest.mock import Mock
 
 import pytest
 
+from hierachain.config.serialization import loads_json
 from hierachain.consensus.ordering.service import OrderingService
 from hierachain.core.block import Block
 from hierachain.domains.chains.domain_chain import DomainChain
 from hierachain.domains.chains.metrics import OperationMetricsTracker
 from hierachain.domains.chains.tx_manager import TransactionManager
 from hierachain.domains.events.event_creators import create_resource_allocation
-from hierachain.serialization import loads_json
 
 
 def _chain() -> DomainChain:

@@ -11,11 +11,11 @@ from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 from hierachain.adapters.database.sqlite_adapter import SQLiteAdapter
 from hierachain.cli.key import key_group
 from hierachain.cli.verify import verify_group
+from hierachain.config.serialization import dumps_json, loads_json
 from hierachain.config.settings import settings
 from hierachain.core.block import Block
-from hierachain.security.verify.block_verifier import BlockVerifier
+from hierachain.core.block_verifier import BlockVerifier
 from hierachain.security.verify.signature_verifier import SignatureVerifier
-from hierachain.serialization import dumps_json, loads_json
 
 
 def test_key_file_is_private_and_not_overwritten(tmp_path: Path) -> None:

@@ -15,9 +15,9 @@ from hierachain.api.admin.endpoints import router
 from hierachain.api.ledger.depds import get_hierarchy_manager
 from hierachain.config.settings import get_settings
 from hierachain.consensus.ordering.types import EventAdmission, OrderingBackpressureError, OrderingUnavailableError
+from hierachain.core.cryptographic import KeyPair
 from hierachain.core.utils import validate_event_structure
 from hierachain.hierarchical.sub_chain import SubChain
-from hierachain.security.security_utils import KeyPair
 from hierachain.security.verify.api_key_verifier import require_chain_access
 from hierachain.security.verify.signature_verifier import SignatureVerifier
 

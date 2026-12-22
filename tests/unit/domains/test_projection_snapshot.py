@@ -9,7 +9,7 @@ import pytest
 
 from hierachain.core.block import Block
 from hierachain.hierarchical.hierarchy_manager.base import HierarchyManager
-from hierachain.state.world_state import WorldState
+from hierachain.hierarchical.world_state import WorldState
 
 
 def _block(index: int, previous_hash: str, quantity: int) -> Block:

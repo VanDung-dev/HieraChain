@@ -17,6 +17,8 @@ from hierachain.api.internal import anchor_router
 from hierachain.api.ledger.depds import get_hierarchy_manager
 from hierachain.config.settings import settings
 from hierachain.core.block import Block
+from hierachain.core.block_verifier import sign_block
+from hierachain.core.cryptographic import KeyPair
 from hierachain.hierarchical.hierarchy_manager import HierarchyManager
 from hierachain.network.remote_anchor import (
     RemoteMainChainClient,
@@ -25,8 +27,6 @@ from hierachain.network.remote_anchor import (
     load_anchor_receipt,
     verify_anchor_signature,
 )
-from hierachain.security.security_utils import KeyPair
-from hierachain.security.verify.block_verifier import sign_block
 
 
 def _pem(public_key_hex: str) -> bytes:

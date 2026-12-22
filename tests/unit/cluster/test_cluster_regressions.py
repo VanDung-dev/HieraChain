@@ -11,7 +11,6 @@ from hierachain.cluster import (
     ConflictResolutionStrategy,
     CrossLevelSyncManager,
     CrossLevelSyncStatus,
-    SyncConflict,
 )
 from hierachain.cluster import cross_level_sync as sync_module
 from hierachain.core.proof_contract import ProofMainChain
