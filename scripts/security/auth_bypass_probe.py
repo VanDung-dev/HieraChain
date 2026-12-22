@@ -12,9 +12,10 @@ Tests various methods to bypass API authentication:
 
 import asyncio
 import time
-import httpx
-from .base_probe import BaseProbe, ProbeResult, parse_args
 
+import httpx
+
+from .base_probe import BaseProbe, ProbeResult, parse_args
 
 # Protected endpoints to test (both Ledger and business)
 PROTECTED_ENDPOINTS = [

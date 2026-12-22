@@ -2,9 +2,11 @@
 Probe script to test JSON parsing vulnerabilities (Nested JSON / Billion Laughs).
 """
 
-import sys
-import httpx
 import asyncio
+import sys
+
+import httpx
+
 from .base_probe import BaseProbe, parse_args, run_probe, ProbeResult
 
 

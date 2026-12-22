@@ -4,10 +4,12 @@ Simulates a full workflow: Create Channel -> Create Private Collection -> (Futur
 Checks for logical errors, state inconsistencies, or order-dependent vulnerabilities.
 """
 
-import sys
-import httpx
 import asyncio
+import sys
 import time
+
+import httpx
+
 from .base_probe import BaseProbe, parse_args, run_probe, ProbeResult
 
 

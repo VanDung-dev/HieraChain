@@ -6,7 +6,9 @@ Checks for stack traces, internal paths, and raw exception messages.
 import asyncio
 import re
 import sys
+
 import httpx
+
 from .base_probe import BaseProbe, parse_args, run_probe, ProbeResult
 
 

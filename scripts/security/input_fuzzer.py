@@ -12,10 +12,11 @@ Fuzzes API endpoints with potentially dangerous inputs:
 
 import asyncio
 import time
-import httpx
 from typing import Any
-from .base_probe import BaseProbe, ProbeResult, parse_args, run_probe
 
+import httpx
+
+from .base_probe import BaseProbe, ProbeResult, parse_args, run_probe
 
 # Fuzz payloads by category
 FUZZ_PAYLOADS = {

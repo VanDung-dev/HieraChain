@@ -3,12 +3,14 @@ Stress test script to verify Rate Limiting (DoS protection).
 Sends a high volume of requests to trigger 429 Too Many Requests.
 """
 
-import asyncio
 import argparse
+import asyncio
 import sys
 import time
-import httpx
 from collections import Counter
+
+import httpx
+
 from .base_probe import BaseProbe, ProbeResult
 
 

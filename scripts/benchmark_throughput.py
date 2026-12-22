@@ -8,10 +8,10 @@ import os
 import time
 from typing import TypedDict
 
+from hierachain.config.serialization import dumps_json
 from hierachain.consensus import OrderingNode, OrderingService, OrderingStatus
 from hierachain.core.block import Block
-from hierachain.security.security_utils import KeyPair
-from hierachain.serialization import dumps_json
+from hierachain.core.cryptographic import KeyPair
 
 logger = logging.getLogger(__name__)
 

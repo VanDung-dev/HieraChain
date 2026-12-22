@@ -5,9 +5,10 @@ WARNING: Run only against local/isolated environments.
 
 import socket
 import ssl
-import time
 import sys
+import time
 from urllib.parse import urlparse
+
 from .base_probe import parse_args
 
 

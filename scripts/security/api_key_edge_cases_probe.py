@@ -10,7 +10,9 @@ This script verifies:
 
 import asyncio
 import sys
+
 import httpx
+
 from .base_probe import BaseProbe, parse_args, run_probe, ProbeResult
 
 
