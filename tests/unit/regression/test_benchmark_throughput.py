@@ -1,7 +1,6 @@
 """Benchmark workloads exercise signatures and count only committed events."""
 
 import asyncio
-import time
 from pathlib import Path
 
 import pytest
@@ -10,6 +9,7 @@ from hierachain.consensus.ordering.certifier import EventCertifier
 from hierachain.consensus.ordering.processor import _extract_verification_items
 from hierachain.consensus.ordering.types import EventStatus, PendingEvent
 from scripts import benchmark_throughput as benchmark
+from tests.support.clock import FIXED_NOW
 
 
 def test_signed_workload_and_committed_measurement(
@@ -19,7 +19,7 @@ def test_signed_workload_and_committed_measurement(
     monkeypatch.setenv("HRC_BENCHMARK_DB_URL", "sqlite:///:memory:")
     monkeypatch.setenv("HRC_BENCHMARK_JOURNAL_DIR", str(tmp_path / "data" / "journal"))
     event = benchmark.generate_events(1)[0]
-    pending = PendingEvent("signed", event, "default", "org1", time.time(), EventStatus.PENDING)
+    pending = PendingEvent("signed", event, "default", "org1", FIXED_NOW, EventStatus.PENDING)
     assert len(_extract_verification_items([pending])[0]) == 1
     assert EventCertifier().validate(pending)["valid"]
     details = event["details"]
@@ -36,7 +36,7 @@ def test_signed_workload_and_committed_measurement(
     assert p95 is not None and p99 is not None and 0 <= p95 <= p99
 
     def invalid_events(count: int) -> list[dict[str, object]]:
-        return [{"entity_id": "", "event": "created", "timestamp": time.time()} for _ in range(count)]
+        return [{"entity_id": "", "event": "created", "timestamp": FIXED_NOW} for _ in range(count)]
 
     monkeypatch.setattr(benchmark, "generate_events", invalid_events)
     with pytest.raises(RuntimeError, match="Benchmark incomplete"):

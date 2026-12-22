@@ -1,7 +1,6 @@
 from collections.abc import Iterator
 from dataclasses import dataclass
 from hashlib import sha256
-from time import time
 from uuid import UUID, uuid4
 
 import pytest
@@ -13,15 +12,16 @@ from hierachain.api.business.router import business_router
 from hierachain.api.ledger.depds import get_hierarchy_manager
 from hierachain.api.ledger.router import ledger_router
 from hierachain.config.settings import settings
+from hierachain.core.cryptographic import KeyPair
 from hierachain.hierarchical.federation import Federation
 from hierachain.hierarchical.federation_records import Grant, Publication, SignedFederationRecord, receipt_message
 from hierachain.hierarchical.hierarchy_manager import HierarchyManager
 from hierachain.sdk import FederatedCopy, HieraChainAPIError, HieraChainClient, ServiceUnavailableError
 from hierachain.security.key_manager import KeyManager
-from hierachain.security.security_utils import KeyPair
 from hierachain.security.verify.api_key_verifier import APIKeyVerifier
 
 ROOT = "/api/business/federation"
+_FIXED_SNAPSHOT_TIME = 1_700_000_000
 ARTIFACT = b"encrypted test artifact"
 DIGEST = sha256(ARTIFACT).hexdigest()
 
@@ -82,7 +82,7 @@ def harness(isolated_chain_storage: None, monkeypatch: pytest.MonkeyPatch) -> It
         app.include_router(business_router)
         app.include_router(ledger_router)
         app.dependency_overrides[get_hierarchy_manager] = lambda: manager
-        snapshot_time = [int(time())]
+        snapshot_time = [_FIXED_SNAPSHOT_TIME]
         manager.federation = Federation(manager, lambda: snapshot_time[0])
         with TestClient(app) as client:
             response = client.post(f"{ROOT}/publications", headers=org_keys["issuer"], json={

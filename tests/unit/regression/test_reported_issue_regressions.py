@@ -2,19 +2,19 @@
 
 from __future__ import annotations
 
-from typing import cast
-
 import json
 import os
 import re
 import subprocess
 import sys
-import time
 from pathlib import Path
 from types import SimpleNamespace
+from typing import cast
 
 import pytest
 from starlette.requests import HTTPConnection
+
+from tests.support.clock import FIXED_NOW
 
 
 @pytest.mark.parametrize("failure", ["consensus", "storage"])
@@ -41,7 +41,7 @@ def test_hc001_failed_block_save_does_not_advance_state(
         else:
             save.return_value = False
         block = Block(
-            index=0, events=[{"entity_id": "E1", "event": "updated", "timestamp": time.time()}],
+            index=0, events=[{"entity_id": "E1", "event": "updated", "timestamp": FIXED_NOW}],
             previous_hash="",
         )
         with pytest.raises((ValueError, RuntimeError), match="Consensus rejected|Storage adapter rejected"):
@@ -83,7 +83,7 @@ def test_hc002_database_contains_finalized_block_after_ordering_commit(
         for index in range(3):
             service.processor.block_manager.commit_block(Block(
                 index=0, previous_hash="",
-                events=[{"entity_id": f"E{index}", "event": "updated", "timestamp": time.time()}],
+                events=[{"entity_id": f"E{index}", "event": "updated", "timestamp": FIXED_NOW}],
             ))
         persisted = storage.get_blocks_from_db(0)
         snapshots = [block.to_dict() for block in persisted]

@@ -9,7 +9,7 @@ import pytest
 
 from hierachain.core.block import Block
 from hierachain.core.cache import AdvancedCache
-from hierachain.security.secure_logging import (
+from hierachain.config.secure_logging import (
     SecureLogger,
     log_user_action,
     sanitize_for_log,

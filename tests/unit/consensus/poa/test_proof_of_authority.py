@@ -6,13 +6,13 @@ including authority management, block validation, and event validation.
 """
 
 import hashlib
-import time
 from collections.abc import Iterator
 
-from hierachain.consensus import ProofOfAuthority
 from pytest_benchmark.fixture import BenchmarkFixture
 
+from hierachain.consensus import ProofOfAuthority
 from hierachain.core import Block
+from tests.support.clock import FIXED_NOW
 
 
 def test_poa_authority_management() -> None:
@@ -50,7 +50,7 @@ def test_poa_block_validation() -> None:
     poa.add_authority(authority_id)
 
     # Set genesis time
-    genesis_time = time.time() - 20
+    genesis_time = FIXED_NOW - 20
 
     # Create a valid previous block
     previous_block = Block(
@@ -107,7 +107,7 @@ def test_poa_event_validation() -> None:
     valid_event = {
         "entity_id": "VALID-001",
         "event": "operation_start",
-        "timestamp": time.time(),
+        "timestamp": FIXED_NOW,
         "details": {"process": "assembly"}
     }
     assert poa.validate_event_for_consensus(valid_event) is True
@@ -116,7 +116,7 @@ def test_poa_event_validation() -> None:
     invalid_event = {
         "entity_id": "INVALID-001",
         "event": "transaction",
-        "timestamp": time.time(),
+        "timestamp": FIXED_NOW,
         "details": {"amount": 100}
     }
     assert poa.validate_event_for_consensus(invalid_event) is False
@@ -125,7 +125,7 @@ def test_poa_event_validation() -> None:
     invalid_event2 = {
         "entity_id": "INVALID-002",
         "event": "mining",
-        "timestamp": time.time()
+        "timestamp": FIXED_NOW
     }
     assert poa.validate_event_for_consensus(invalid_event2) is False
 
@@ -133,7 +133,7 @@ def test_poa_event_validation() -> None:
     valid_custom_event = {
         "entity_id": "CUSTOM-001",
         "event": "quality_inspection",
-        "timestamp": time.time(),
+        "timestamp": FIXED_NOW,
         "details": {"result": "pass"}
     }
     assert poa.validate_event_for_consensus(valid_custom_event) is True
@@ -153,7 +153,7 @@ def test_network_unstable_conditions() -> None:
         events=[{
             "entity_id": "GENESIS-001",
             "event": "genesis",
-            "timestamp": time.time()
+            "timestamp": FIXED_NOW
         }],
         previous_hash="0" * 64
     )
@@ -162,7 +162,7 @@ def test_network_unstable_conditions() -> None:
     events = [{
         "entity_id": "NETWORK-TEST-001",
         "event": "data_operation",
-        "timestamp": time.time()
+        "timestamp": FIXED_NOW
     }]
 
     # Create a normal block
@@ -210,7 +210,7 @@ def test_spoofed_authority_attack() -> None:
     events = [{
         "entity_id": "SECURITY-TEST-001",
         "event": "sensitive_operation",
-        "timestamp": time.time()
+        "timestamp": FIXED_NOW
     }]
 
     block: Block = Block(
@@ -238,12 +238,12 @@ def test_spoofed_authority_attack() -> None:
     # Create a fake consensus event to try to bypass validation
     fake_consensus_event = {
         "event": "consensus_finalization",
-        "timestamp": time.time(),
+        "timestamp": FIXED_NOW,
         "details": {
             "consensus_type": "proof_of_authority",
             "authority_id": unauthorized_authority,  # Fake authority
             "authority_signature": hashlib.sha256(b"fake_signature").hexdigest(),
-            "finalized_at": time.time()
+            "finalized_at": FIXED_NOW
         }
     }
 
@@ -259,7 +259,7 @@ def test_spoofed_authority_attack() -> None:
         events=[{
             "entity_id": "GENESIS-001",
             "event": "genesis",
-            "timestamp": time.time()
+            "timestamp": FIXED_NOW
         }],
         previous_hash="0" * 64
     )
@@ -284,7 +284,7 @@ def _create_realistic_poa() -> tuple[ProofOfAuthority, dict[str, dict[str, str]]
 
 
 def _create_genesis_block() -> Block:
-    timestamp = time.time()
+    timestamp = FIXED_NOW
     return Block(
         index=0,
         events=[
@@ -397,7 +397,7 @@ def test_security_and_fault_tolerance() -> None:
     events = [{
         "entity_id": "SECURITY-001",
         "event": "secure_operation",
-        "timestamp": time.time()
+        "timestamp": FIXED_NOW
     }]
 
     # Create and finalize a legitimate block
@@ -413,7 +413,7 @@ def test_security_and_fault_tolerance() -> None:
     tampered_events.append({
         "entity_id": "TAMPER-001",
         "event": "unauthorized_addition",
-        "timestamp": time.time()
+        "timestamp": FIXED_NOW
     })
     block = Block(
         index=block.index,
@@ -428,7 +428,7 @@ def test_security_and_fault_tolerance() -> None:
         events=[{
             "entity_id": "GENESIS-001",
             "event": "genesis",
-            "timestamp": time.time()
+            "timestamp": FIXED_NOW
         }],
         previous_hash="0" * 64
     )
@@ -453,7 +453,7 @@ def test_security_and_fault_tolerance() -> None:
     recovery_events = [{
         "entity_id": "RECOVERY-001",
         "event": "recovery_operation",
-        "timestamp": time.time()
+        "timestamp": FIXED_NOW
     }]
 
     recovery_block: Block = Block(
@@ -482,13 +482,13 @@ def test_poa_leader_uses_membership_snapshot_for_past_height() -> None:
 
 
 def test_poa_rejects_tampered_block_header_signature() -> None:
-    from hierachain.security.security_utils import KeyPair
-    from hierachain.security.verify.block_verifier import sign_block
+    from hierachain.core.cryptographic import KeyPair
+    from hierachain.core.block_verifier import sign_block
 
     pair = KeyPair.generate()
     poa = ProofOfAuthority(name="HeaderPoA", block_interval=0.0)
     poa.add_authority("auth", {"public_key": pair.public_key})
-    now = time.time()
+    now = FIXED_NOW
     previous = Block(
         0, [{"entity_id": "genesis", "event": "created", "timestamp": now - 1}],
         previous_hash="0" * 64, timestamp=now - 1,
@@ -513,7 +513,7 @@ def test_poa_ignores_non_trailing_consensus_finalization_event() -> None:
 
     poa = ProofOfAuthority(name="TrailingPoA", block_interval=0.0)
     poa.add_authority("auth")
-    now = time.time()
+    now = FIXED_NOW
     previous = Block(
         0, [{"entity_id": "genesis", "event": "created", "timestamp": now - 1}],
         previous_hash="0" * 64, timestamp=now - 1,

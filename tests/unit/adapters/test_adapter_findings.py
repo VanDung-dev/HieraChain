@@ -17,6 +17,8 @@ from hierachain.adapters.database.redis_adapter import (
 )
 from hierachain.core import Blockchain
 
+_FIXED_TIMESTAMP = 1_700_000_000.0
+
 
 class _MemoryRedis:
     def __init__(self) -> None:
@@ -110,10 +112,13 @@ def test_redis_proof_history_keeps_same_index_submissions_and_single_write_failu
     assert failing_client.lists == {}
 
 
-def test_redis_cleanup_retains_inline_proof_retention_behavior() -> None:
+def test_redis_cleanup_retains_inline_proof_retention_behavior(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(time, "time", lambda: _FIXED_TIMESTAMP)
     client = _MemoryRedis()
     client.lists["hierachain:proofs:sub"] = [
-        json.dumps({"submission_id": "recent", "submitted_at": time.time()}),
+        json.dumps({"submission_id": "recent", "submitted_at": _FIXED_TIMESTAMP}),
         json.dumps({"submission_id": "expired", "submitted_at": 1.0}),
     ]
     manager = RedisStatsManager(SimpleNamespace(client=client))

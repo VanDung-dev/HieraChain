@@ -4,8 +4,6 @@ from __future__ import annotations
 
 import asyncio
 import threading
-import time
-from collections.abc import Callable
 from queue import Queue
 from types import SimpleNamespace
 from typing import cast
@@ -31,6 +29,7 @@ from hierachain.hierarchical.main_chain.base import MainChain
 from hierachain.hierarchical.sub_chain.base import SubChain
 from hierachain.hierarchical.sub_chain.ordering import _check_divergence_and_rehydrate
 from hierachain.hierarchical.sub_chain.proof import _update_local_state_after_proof
+from tests.support.clock import ManualClock
 
 
 def _block(index: int, block_hash: str) -> SimpleNamespace:
@@ -169,7 +168,8 @@ def test_processed_batch_creates_blocks_in_event_order() -> None:
     processed: list[str] = []
 
     async def record(event: SimpleNamespace, **_kwargs: object) -> None:
-        await asyncio.sleep(0.01 if event.event_id == "1" else 0)
+        if event.event_id == "1":
+            await asyncio.sleep(0)
         processed.append(event.event_id)
 
     setattr(processor, "process_single_event", record)
@@ -240,12 +240,25 @@ def test_block_spacing_is_parsed_defensively() -> None:
     assert _configured_block_spacing({}) == 0.0
 
 
-def test_block_creation_waits_for_spacing_before_commit() -> None:
+def test_block_creation_waits_for_spacing_before_commit(manual_clock: ManualClock) -> None:
     committed_at: list[float] = []
+    observed_delays: list[float] = []
+
+    class SpacingStop:
+        def is_set(self) -> bool:
+            return False
+
+        def wait(self, delay: float) -> bool:
+            observed_delays.append(delay)
+            manual_clock.advance(delay)
+            return False
+
     service = SimpleNamespace(
-        should_stop=threading.Event(),
+        should_stop=SpacingStop(),
         _commit_lock=threading.RLock(),
-        storage_handler=SimpleNamespace(last_block=SimpleNamespace(timestamp=time.time())),
+        storage_handler=SimpleNamespace(
+            last_block=SimpleNamespace(timestamp=manual_clock.now)
+        ),
         block_builder=None,
         metrics=None,
         journal=None,
@@ -253,11 +266,12 @@ def test_block_creation_waits_for_spacing_before_commit() -> None:
         config={"block_spacing": 0.05},
     )
     manager = OrderingBlockManager(cast(OrderingLifecycleHost, service))
-    setattr(manager, "commit_block", lambda _block: committed_at.append(time.time()))
+    setattr(manager, "commit_block", lambda _block: committed_at.append(manual_clock.now))
 
     asyncio.run(manager.create_block_async(
-        [{"entity_id": "item", "event": "created", "timestamp": time.time()}]
+        [{"entity_id": "item", "event": "created", "timestamp": manual_clock.now}]
     ))
 
+    assert observed_delays == pytest.approx([0.05])
     assert committed_at
     assert committed_at[0] - service.storage_handler.last_block.timestamp >= 0.04

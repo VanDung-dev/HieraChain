@@ -7,8 +7,8 @@ import pytest
 from hierachain.config.settings import settings
 from hierachain.consensus.proof_of_authority import ProofOfAuthority
 from hierachain.core import blockchain as blockchain_module
+from hierachain.core.block_verifier import get_block_verifier
 from hierachain.hierarchical.main_chain.base import MainChain
-from hierachain.security.verify.block_verifier import get_block_verifier
 
 
 def test_default_poa_accepts_consecutive_proof_blocks(

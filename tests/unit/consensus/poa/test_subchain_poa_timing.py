@@ -8,9 +8,9 @@ import pytest
 
 from hierachain.consensus.proof_of_authority import ProofOfAuthority
 from hierachain.core.block import Block
+from hierachain.core.block_verifier import get_block_verifier
 from hierachain.hierarchical.sub_chain import base as sub_chain_base
 from hierachain.hierarchical.sub_chain.base import SubChain
-from hierachain.security.verify.block_verifier import get_block_verifier
 
 
 @pytest.fixture

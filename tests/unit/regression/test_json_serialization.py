@@ -11,8 +11,8 @@ import pytest
 from fastapi.responses import JSONResponse
 
 from hierachain.api.storage.ipfs_client import IPFSClient
+from hierachain.config.serialization import dumps_canonical_json, dumps_json, loads_json
 from hierachain.consensus.ordering.storage import _block_from_dict
-from hierachain.serialization import dumps_canonical_json, dumps_json, loads_json
 
 
 @pytest.mark.parametrize("details", [
