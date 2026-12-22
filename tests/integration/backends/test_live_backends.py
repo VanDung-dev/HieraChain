@@ -114,9 +114,11 @@ def test_revocation_and_lockout_survive_new_processes(redis_url: str, tmp_path: 
         assert BruteForceProtector(config).is_locked_out(ip)
         subprocess.run(
             [sys.executable, "-c",
-             "import json, sys; from hierachain.security.brute_force_protector import BruteForceProtector; "
+             "import json, sys, time; "
+             "time.time = lambda: float(sys.argv[3]); "
+             "from hierachain.security.brute_force_protector import BruteForceProtector; "
              "assert BruteForceProtector(json.loads(sys.argv[1])).is_locked_out(sys.argv[2])",
-             json.dumps(config), ip],
+             json.dumps(config), ip, str(FIXED_NOW)],
             check=True, timeout=10,
         )
         if backend == "redis":
