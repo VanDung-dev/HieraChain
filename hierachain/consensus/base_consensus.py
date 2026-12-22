@@ -14,10 +14,10 @@ from typing import Protocol, TypedDict, runtime_checkable
 
 import pyarrow as pa
 
+from hierachain.config.serialization import require_json_string
 from hierachain.config.settings import Settings, settings
 from hierachain.core.block import Block, calculate_merkle_from_list
 from hierachain.security.verify.zk_verifier import get_zk_verifier
-from hierachain.serialization import require_json_string
 
 logger = logging.getLogger(__name__)
 
@@ -93,6 +93,12 @@ class BaseConsensus(ABC):
         self.name: str = name
         self.config: ConsensusConfig = {}
         self._settings: Settings = settings_obj
+
+    def block_spacing(self) -> float:
+        interval = self.config.get("block_interval", 0.0)
+        if not isinstance(interval, (int, float)) or isinstance(interval, bool):
+            return 0.0
+        return float(interval)
 
     def get_validator_count(self) -> int:
         """

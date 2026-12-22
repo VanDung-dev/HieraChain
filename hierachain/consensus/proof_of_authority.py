@@ -12,8 +12,6 @@ import time
 from collections.abc import Mapping
 from typing import TypedDict
 
-import pyarrow as pa
-
 from hierachain.config.settings import Settings, settings
 from hierachain.consensus.base_consensus import (
     BaseConsensus,
@@ -27,8 +25,8 @@ from hierachain.core.block import (
     convert_events_to_arrow,
     table_to_list_of_dicts,
 )
+from hierachain.core.cryptographic import KeyPair
 from hierachain.core.utils import generate_hash
-from hierachain.security.security_utils import KeyPair
 
 logger = logging.getLogger(__name__)
 
@@ -259,7 +257,7 @@ class ProofOfAuthority(BaseConsensus):
             }
             # Append consensus event to Arrow table directly, avoiding dict → Arrow round-trip
             consensus_arrow = convert_events_to_arrow([consensus_event])
-            merged_events = pa.concat_tables([block.events, consensus_arrow])
+            merged_events = block.concat_event_table(consensus_arrow)
             events_list = table_to_list_of_dicts(merged_events)
             block = Block(
                 index=block.index,
@@ -323,14 +321,14 @@ class ProofOfAuthority(BaseConsensus):
             "creator_id": block.creator_id
         })
 
-        from hierachain.security.security_utils import verify_signature
+        from hierachain.core.cryptographic import verify_signature
         sig_str = f"{unfinalized_hash}{authority_id}{details.get('timestamp')}"
         if not verify_signature(public_key, sig_str.encode(), signature):
             return False
 
         block_signature = getattr(block, "signature", None)
         if isinstance(block_signature, str) and block_signature:
-            from hierachain.security.verify.block_verifier import BlockVerifier
+            from hierachain.core.block_verifier import BlockVerifier
             signable = BlockVerifier._get_signable_content(block)
             if not verify_signature(public_key, signable, block_signature):
                 logger.warning(
