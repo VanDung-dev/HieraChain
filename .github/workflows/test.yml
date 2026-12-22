@@ -183,8 +183,7 @@ jobs:
             tests/integration/backends/test_bulk_storage.py \
             tests/integration/backends/test_registry_multiworker.py \
             tests/integration/backends/test_live_backends.py \
-            tests/integration/backends/test_redis_adapter_integration.py \
-; do
+            tests/integration/backends/test_redis_adapter_integration.py; do
             uv run --frozen --extra dev python -m pytest "$test_file" -v --fail-on-skip --junitxml="test-results-backends/${test_file//\//_}.xml"
           done
       - name: Verify CLI against its own empty database
