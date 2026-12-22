@@ -12,8 +12,8 @@ from hierachain.adapters.database.redis_adapter import (
     RedisStorageError,
     _k,
 )
+from hierachain.config.serialization import JSONObject, dumps_json, loads_json, require_json_string
 from hierachain.core.blockchain import Blockchain
-from hierachain.serialization import JSONObject, dumps_json, loads_json, require_json_string
 
 
 class _RedisBlock(TypedDict):
@@ -247,6 +247,10 @@ class RedisLedgerAdapter(RedisStorageAdapter):
         return super().save_hierarchy_registry(
             state, expected_revision=expected_revision, channel_ledgers=channel_ledgers
         )
+
+    def save_consensus_state(self, chain_name: str, state: Mapping[str, object]) -> bool:
+        self.require_durable_storage()
+        return super().save_consensus_state(chain_name, state)
 
     def append_channel_record(
         self, channel_id: str, record: Mapping[str, object], *,

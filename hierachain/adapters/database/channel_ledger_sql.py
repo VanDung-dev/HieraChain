@@ -6,7 +6,7 @@ from typing import TYPE_CHECKING, Protocol, cast
 
 from hierachain.adapters.database.contract import ChannelLedgerSuffix
 from hierachain.adapters.database.sql_types import SQLConnection
-from hierachain.serialization import dumps_json, loads_json
+from hierachain.config.serialization import dumps_json, loads_json
 
 
 class SchemaCursor(Protocol):

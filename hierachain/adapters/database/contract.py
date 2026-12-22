@@ -1,8 +1,8 @@
 from collections.abc import Mapping, Sequence
 from typing import Protocol, TypedDict, runtime_checkable
 
+from hierachain.config.serialization import JSONValue
 from hierachain.core.blockchain import Blockchain
-from hierachain.serialization import JSONValue
 
 
 class ChainStatistics(TypedDict, total=False):
@@ -79,5 +79,9 @@ class LedgerStorage(Protocol):
     ) -> bool: ...
 
     def load_hierarchy_registry(self) -> Mapping[str, object] | None: ...
+
+    def save_consensus_state(self, chain_name: str, state: Mapping[str, object]) -> bool: ...
+
+    def load_consensus_state(self, chain_name: str) -> Mapping[str, object] | None: ...
 
     def close(self) -> None: ...

@@ -25,7 +25,7 @@ from hierachain.adapters.database.sql_types import (
     SQLRow,
     StoredBlock,
 )
-from hierachain.security.secure_logging import get_storage_logger
+from hierachain.config.secure_logging import get_storage_logger
 
 _Result = TypeVar("_Result")
 _Row_co = TypeVar("_Row_co", covariant=True)

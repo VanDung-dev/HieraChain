@@ -2,7 +2,7 @@ from collections.abc import Iterable, Iterator, Mapping, Sequence
 from decimal import Decimal
 from typing import Protocol, TypedDict, cast
 
-from hierachain.serialization import (
+from hierachain.config.serialization import (
     loads_json,
     require_json_float,
     require_json_int,

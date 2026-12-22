@@ -22,9 +22,9 @@ from hierachain.adapters.database.redis_types import (
     RedisProofCommands,
     RedisTextClient,
 )
+from hierachain.config.serialization import JSONObject, dumps_json, loads_json, require_json_object, require_json_string
 from hierachain.config.settings import settings
 from hierachain.core.blockchain import Blockchain
-from hierachain.serialization import JSONObject, dumps_json, loads_json, require_json_object, require_json_string
 
 logger = logging.getLogger(__name__)
 
@@ -533,6 +533,33 @@ class RedisStorageAdapter:
         state = loads_json(raw)
         if not isinstance(state, dict):
             raise ValueError("Invalid hierarchy registry snapshot")
+        return state
+
+    @staticmethod
+    def _consensus_state_key(chain_name: str) -> str:
+        if not isinstance(chain_name, str) or not chain_name:
+            raise ValueError("Consensus state requires a non-empty chain name")
+        return _k("consensus_state", chain_name)
+
+    def save_consensus_state(self, chain_name: str, state: Mapping[str, object]) -> bool:
+        if not isinstance(state, Mapping):
+            raise ValueError("Consensus state must be a mapping")
+        try:
+            self.client.set(
+                self._consensus_state_key(chain_name), dumps_json(dict(state))
+            )
+            return True
+        except redis_mod.RedisError as exc:
+            logger.error("Redis save_consensus_state failed: %s", exc)
+            return False
+
+    def load_consensus_state(self, chain_name: str) -> JSONObject | None:
+        raw = self.client.get(self._consensus_state_key(chain_name))
+        if raw is None:
+            return None
+        state = loads_json(raw)
+        if not isinstance(state, dict):
+            raise ValueError("Invalid consensus state snapshot")
         return state
 
     def get_entity_events(

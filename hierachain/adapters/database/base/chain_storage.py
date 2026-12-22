@@ -25,8 +25,8 @@ from hierachain.adapters.database.sql_types import (
     StoredChain,
     stored_block_from_row,
 )
+from hierachain.config.serialization import loads_json
 from hierachain.core.blockchain import Blockchain
-from hierachain.serialization import loads_json
 
 _Result = TypeVar("_Result")
 _Row_co = TypeVar("_Row_co", covariant=True)

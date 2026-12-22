@@ -22,7 +22,7 @@ from hierachain.adapters.database.sql_types import (
     SQLConnection,
     SQLCursor,
 )
-from hierachain.serialization import dumps_json, loads_json
+from hierachain.config.serialization import dumps_json, loads_json
 
 _Result = TypeVar("_Result")
 _Row_co = TypeVar("_Row_co", covariant=True)
@@ -93,6 +93,64 @@ class SQLRegistryStorage(_SQLBaseCore):
         if not isinstance(state, dict):
             raise ValueError("Invalid hierarchy registry snapshot")
         return state
+
+    @staticmethod
+    def _consensus_state_key(chain_name: str) -> str:
+        if not isinstance(chain_name, str) or not chain_name:
+            raise ValueError("Consensus state requires a non-empty chain name")
+        return f"consensus_state:{chain_name}"
+
+    def save_consensus_state(self, chain_name: str, state: Mapping[str, object]) -> bool:
+        if not isinstance(state, Mapping):
+            raise ValueError("Consensus state must be a mapping")
+        key = self._consensus_state_key(chain_name)
+        encoded = dumps_json(dict(state))
+
+        def _op() -> bool:
+            with self._get_connection() as conn:
+                self._execute_save_consensus_state(conn, key, encoded)
+                conn.commit()
+                return True
+
+        result = self._execute_with_error_handling(
+            "save_consensus_state", _op, chain_name=chain_name
+        )
+        return result is True
+
+    def load_consensus_state(self, chain_name: str) -> Mapping[str, object] | None:
+        key = self._consensus_state_key(chain_name)
+        with self._get_connection() as conn:
+            cursor = conn.cursor()
+            self._execute_load_consensus_state(cursor, key)
+            row = cursor.fetchone()
+        if row is None:
+            return None
+        value = row["value"]
+        state = loads_json(value) if isinstance(value, (str, bytes, bytearray)) else value
+        if not isinstance(state, dict):
+            raise ValueError("Invalid consensus state snapshot")
+        return state
+
+    @staticmethod
+    def _execute_save_consensus_state(
+        conn: SQLConnection, key: str, encoded: str,
+    ) -> None:
+        cursor = conn.cursor()
+        cursor.execute(
+            """
+            INSERT INTO chain_state (key, value, last_block_hash, updated_at)
+            VALUES (?, ?, '', ?)
+            ON CONFLICT(key) DO UPDATE SET
+                value=excluded.value,
+                updated_at=excluded.updated_at
+            """,
+            (key, encoded, time.time()),
+        )
+
+    @staticmethod
+    def _execute_load_consensus_state(cursor: SQLCursor, key: str) -> None:
+        cursor.execute("SELECT value FROM chain_state WHERE key = ?", (key,))
+
     @staticmethod
     def _execute_load_hierarchy_registry(cursor: SQLCursor) -> None:
         cursor.execute("SELECT value FROM chain_state WHERE key = ?", ("hierarchy_registry",))

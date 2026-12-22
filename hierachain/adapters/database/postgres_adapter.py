@@ -19,9 +19,9 @@ from hierachain.adapters.database.base.sql_adapter import SQLBase
 from hierachain.adapters.database.contract import ChainStatistics
 from hierachain.adapters.database.postgres_schema import init_database_schema
 from hierachain.adapters.database.sql_types import SQLConnection, SQLCursor, SQLRow, StoredBlock, read_count
+from hierachain.config.secure_logging import get_storage_logger
+from hierachain.config.serialization import JSONValue, dumps_json, loads_json
 from hierachain.core.blockchain import Blockchain
-from hierachain.security.secure_logging import get_storage_logger
-from hierachain.serialization import JSONValue, dumps_json, loads_json
 
 logger = get_storage_logger()
 
@@ -434,6 +434,27 @@ class PostgresAdapter(SQLBase):
         )
         conn.commit()
         return True
+
+    @staticmethod
+    def _execute_save_consensus_state(
+        conn: SQLConnection, key: str, encoded: str,
+    ) -> None:
+        cursor = conn.cursor()
+        cursor.execute(
+            """
+            INSERT INTO chain_state (key, value, last_block_hash, updated_at)
+            VALUES (%s, %s::jsonb, '', %s)
+            ON CONFLICT (key) DO UPDATE SET
+                value = EXCLUDED.value,
+                updated_at = EXCLUDED.updated_at
+            """,
+            (key, encoded, time.time()),
+        )
+
+    @staticmethod
+    def _execute_load_consensus_state(cursor: SQLCursor, key: str) -> None:
+        query = "SELECT value FROM chain_state WHERE key = %s"
+        cursor.execute(query, (key,))
 
     @staticmethod
     def _execute_load_hierarchy_registry(cursor: SQLCursor) -> None:

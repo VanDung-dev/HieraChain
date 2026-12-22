@@ -21,7 +21,7 @@ from hierachain.adapters.database.sql_types import (
     SQLCursor,
     read_count,
 )
-from hierachain.serialization import loads_json
+from hierachain.config.serialization import loads_json
 
 _Result = TypeVar("_Result")
 _Row_co = TypeVar("_Row_co", covariant=True)
