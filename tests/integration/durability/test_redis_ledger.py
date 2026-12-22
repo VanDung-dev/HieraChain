@@ -14,19 +14,19 @@ import redis
 
 from hierachain.adapters.database.redis_adapter import RedisStorageError
 from hierachain.adapters.database.redis_ledger import RedisLedgerAdapter
+from hierachain.config.serialization import dumps_json
 from hierachain.config.settings import settings
 from hierachain.consensus.ordering.storage import (
     OrderingStorageHandler,
     _block_from_dict,
 )
 from hierachain.core.block import Block, BlockSnapshot
-from hierachain.hierarchical.hierarchy_manager import HierarchyManager
-from hierachain.security.identity_loader import (
+from hierachain.core.block_verifier import sign_block
+from hierachain.core.identity_loader import (
     load_node_identity,
     load_trusted_block_keys,
 )
-from hierachain.security.verify.block_verifier import sign_block
-from hierachain.serialization import dumps_json
+from hierachain.hierarchical.hierarchy_manager import HierarchyManager
 
 pytestmark = pytest.mark.integration
 

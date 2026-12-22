@@ -6,7 +6,6 @@ import os
 import secrets
 import subprocess
 import sys
-import time
 from collections.abc import Iterator, Mapping
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
@@ -38,16 +37,24 @@ from hierachain.config.settings import settings as runtime_settings
 from hierachain.consensus.ordering.service import OrderingService
 from hierachain.consensus.ordering.types import JOURNAL_ADMITTED_AT, OrderingStatus
 from hierachain.core.block import Block, BlockSnapshot
+from hierachain.core.block_verifier import sign_block
+from hierachain.core.identity_loader import load_node_identity
 from hierachain.hierarchical.hierarchy_manager.base import HierarchyManager
 from hierachain.hierarchical.main_chain.base import MainChain
 from hierachain.hierarchical.sub_chain.base import SubChain
 from hierachain.security.brute_force_protector import BruteForceProtector
-from hierachain.security.identity_loader import load_node_identity
 from hierachain.security.key_manager import KeyManager
-from hierachain.security.verify.block_verifier import sign_block
+from tests.support.clock import FIXED_NOW, TickingClock
 from tests.support.infra import require_event_status
 
 pytestmark = pytest.mark.integration
+
+
+@pytest.fixture(autouse=True)
+def _deterministic_clock(monkeypatch: pytest.MonkeyPatch) -> None:
+    import time
+
+    monkeypatch.setattr(time, "time", TickingClock(step=0.01))
 
 
 @pytest.fixture
@@ -122,15 +129,15 @@ def test_redis_nonce_release_is_limited_to_its_reservation(redis_url: str) -> No
     first = RedisApiStateStore(redis_url)
     second = RedisApiStateStore(redis_url)
     nonce = secrets.token_hex(16)
-    previous = first.reserve_nonce(nonce, time.time(), 30)
+    previous = first.reserve_nonce(nonce, FIXED_NOW, 30)
     assert previous is not None
-    assert second.reserve_nonce(nonce, time.time(), 30) is None
+    assert second.reserve_nonce(nonce, FIXED_NOW, 30) is None
     first.release_nonce(nonce, previous)
-    current = second.reserve_nonce(nonce, time.time(), 30)
+    current = second.reserve_nonce(nonce, FIXED_NOW, 30)
     assert current is not None
     try:
         first.release_nonce(nonce, previous)
-        assert first.reserve_nonce(nonce, time.time(), 30) is None
+        assert first.reserve_nonce(nonce, FIXED_NOW, 30) is None
     finally:
         second.release_nonce(nonce, current)
 
@@ -149,7 +156,7 @@ def test_postgres_ordering_replays_pending_events_once_before_active(
     }
     event_ids = ["durable-first", "durable-second"]
     rejected_id = "durably-rejected"
-    pending_timestamp = time.time()
+    pending_timestamp = FIXED_NOW
     # Leave acknowledged events only in the journal, without a running processor.
     with monkeypatch.context() as patch:
         patch.setattr(OrderingService, "_start_processing_thread", lambda self: None)
@@ -217,7 +224,7 @@ def test_postgres_scopes_event_identity_and_recovers_legacy_storage_rejection(
     chain_names = ("east", "west")
     configs: list[dict[str, object]] = [{**base, "storage_dir": name, "chain_name": name} for name in chain_names]
     records = [
-        {"event_id": "shared", "entity_id": str(config["chain_name"]), "event": "created", "timestamp": time.time()}
+        {"event_id": "shared", "entity_id": str(config["chain_name"]), "event": "created", "timestamp": FIXED_NOW}
         for config in configs
     ]
     invalid = {**records[0], "event_id": "unrepresentable", "event": "x" * 101}
@@ -236,10 +243,10 @@ def test_postgres_scopes_event_identity_and_recovers_legacy_storage_rejection(
                     service.receive_event_result(invalid, "east", "org")
                 assert not any(row.get("event_id") == invalid["event_id"] for row in service.journal.replay())
                 assert service.journal.log_event({
-                    **invalid, "channel_id": "east", JOURNAL_ADMITTED_AT: time.time(),
+                    **invalid, "channel_id": "east", JOURNAL_ADMITTED_AT: FIXED_NOW,
                 })
                 assert service.journal.log_event({
-                    **record, "event_id": "legacy-valid", "channel_id": "east", JOURNAL_ADMITTED_AT: time.time(),
+                    **record, "event_id": "legacy-valid", "channel_id": "east", JOURNAL_ADMITTED_AT: FIXED_NOW,
                 })
         finally:
             service.shutdown()
@@ -335,7 +342,7 @@ def test_postgres_watchdog_recovers_block_after_commit_confirmation_is_lost(
             return execute_save(cast(SQLConnection, wrapped), block)
 
         monkeypatch.setattr(adapter, "_execute_save_block", save_without_first_confirmation)
-        event = {"entity_id": "first", "event": "created", "timestamp": time.time()}
+        event = {"entity_id": "first", "event": "created", "timestamp": FIXED_NOW}
         first_id = service.receive_event(event, chain_name, "org")
         first = service.get_next_block(timeout=10)
         assert first is not None
@@ -363,7 +370,7 @@ def test_postgres_ordering_reopens_after_shutdown_during_block_spacing(
     })
     try:
         assert service.wait_for_active()
-        event = {"entity_id": "first", "event": "created", "timestamp": time.time()}
+        event = {"entity_id": "first", "event": "created", "timestamp": FIXED_NOW}
         first_id = service.receive_event(event, chain_name, "org")
         first = service.get_next_block(timeout=5)
         assert first is not None
@@ -464,7 +471,7 @@ def test_postgres_subchain_anchors_when_idle(
         assert applied.wait(8)
         tip = chain.get_latest_block()
         assert any(event.get("event_id") == event_id for event in tip.to_event_list())
-        chain.last_proof_submission = time.time()
+        chain.last_proof_submission = FIXED_NOW
 
         manager.configure_auto_proof_submission(True, 1)
 
@@ -504,7 +511,7 @@ def test_redis_deduplicates_generated_ids_without_scanning_for_new_events(
     monkeypatch.setattr(RedisLedgerAdapter, "get_event_by_id", observe_lookup)
     try:
         assert service.wait_for_active()
-        event = {"entity_id": "first", "event": "created", "timestamp": time.time()}
+        event = {"entity_id": "first", "event": "created", "timestamp": FIXED_NOW}
         first_id = service.receive_event(event, chain_name, "org")
         first = service.get_next_block(timeout=5)
         assert first is not None
@@ -594,7 +601,7 @@ def test_authenticated_http_event_and_cross_worker_revocation(
     monkeypatch.setattr(server, "get_settings", lambda: settings)
     key = secrets.token_urlsafe(32)
     records = {key: {"user_id": "p2-tester", "permissions": ["all"],
-                     "app_details": {"name": "P2 test"}, "created_at": time.time()}}
+                     "app_details": {"name": "P2 test"}, "created_at": FIXED_NOW}}
     apps = [server.create_app(), server.create_app()]
     for app in apps:
         app.state.auth_verifier.key_manager = KeyManager(

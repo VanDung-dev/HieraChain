@@ -5,8 +5,6 @@ This test suite covers the reliability features of the hierarchical chain.
 Specifically, it tests the recovery and rehydration capabilities of the chain.
 """
 
-import time
-
 import pytest
 
 from hierachain.hierarchical import SubChain
@@ -30,25 +28,17 @@ def test_recovery_and_rehydration() -> None:
         chain1: SubChain | None = SubChain(chain_name, "test_domain", config=config)
         # Set low block interval to allow fast block creation in test loop
         chain1.consensus.config["block_interval"] = 0
-        time.sleep(0.5) # Allow genesis block to age
-        
+
         # Add 3 events to generate 3 blocks
         print("[Test] Adding 3 events...")
         for i in range(1, 4):
             chain1.add_event({
-                "event": f"event_{i}", 
-                "entity_id": f"e{i}", 
+                "event": f"event_{i}",
+                "entity_id": f"e{i}",
                 "details": {"val": i}
             })
-            time.sleep(0.1) # Small delay to ensure ordering
-        
-        # Wait for block finalization
-        print("[Test] Waiting for block finalization...")
-        max_retries: int = 50
-        while chain1.get_latest_block().index < 3 and max_retries > 0:
-            time.sleep(0.1)
-            max_retries -= 1
-            
+            assert chain1.flush_pending_and_finalize(timeout=10.0) is not None
+
         latest_block_1 = chain1.get_latest_block()
         print(f"[Test] Phase 1 Complete. Block Index: {latest_block_1.index}")
         assert latest_block_1.index >= 3, "Phase 1 failed to finalize 3 blocks"
@@ -64,7 +54,6 @@ def test_recovery_and_rehydration() -> None:
         
         # 2. Second Run: Simulation of Crash/Restart
         print("[Test] Phase 2: Restarting (Simulating Crash)...")
-        time.sleep(1.0)  # Allow sockets/files to close
 
         # Re-initialize with SAME config. Stop immediately to prevent consumer
         # thread from adding new blocks that differ from DB-persisted state.

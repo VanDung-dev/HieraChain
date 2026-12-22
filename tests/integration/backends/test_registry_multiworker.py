@@ -20,6 +20,7 @@ from hierachain.adapters.database.redis_ledger import RedisLedgerAdapter
 from hierachain.adapters.database.sqlite_adapter import SQLiteAdapter
 from hierachain.api.business.router import business_router
 from hierachain.api.ledger.depds import get_hierarchy_manager
+from hierachain.config.serialization import dumps_json
 from hierachain.core.block import Block, BlockSnapshot
 from hierachain.domains.chains.domain_chain import DomainChain
 from hierachain.hierarchical import HierarchyManager
@@ -27,7 +28,6 @@ from hierachain.hierarchical.channel import Channel
 from hierachain.hierarchical.channel.types import ChannelEventResult
 from hierachain.security.key_manager import KeyManager
 from hierachain.security.verify.api_key_verifier import APIKeyVerifier
-from hierachain.serialization import dumps_json
 from tests.support.infra import load_registry_snapshot, require_channel, require_registry_storage, synchronize_call
 
 

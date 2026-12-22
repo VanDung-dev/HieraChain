@@ -7,13 +7,13 @@ This includes:
 - Testing tampering detection in the consensus process.
 """
 
-import time
 from collections.abc import Iterator
 
 import pytest
 
 from hierachain.core import Block
 from hierachain.hierarchical import MainChain, SubChain
+from tests.support.clock import FIXED_NOW
 
 pytestmark = pytest.mark.usefixtures("isolated_chain_storage")
 
@@ -32,7 +32,7 @@ def _build_valid_event_block(chain: SubChain) -> Block:
     latest_block = chain.get_latest_block()
     block = Block(
         index=latest_block.index + 1,
-        events=[{"entity_id": "ENTITY-1", "event": "valid_event", "timestamp": time.time()}],
+        events=[{"entity_id": "ENTITY-1", "event": "valid_event", "timestamp": FIXED_NOW}],
         previous_hash=latest_block.hash,
     )
     block.creator_id = chain.node_identity.node_id
@@ -55,7 +55,7 @@ def test_unfinalized_block_rejection() -> None:
     # Create a basic block
     fake_block = Block(
         index=new_index,
-        events=[{"entity_id": "ENTITY-1", "event": "fake_event", "timestamp": time.time()}],
+        events=[{"entity_id": "ENTITY-1", "event": "fake_event", "timestamp": FIXED_NOW}],
         previous_hash=previous_hash
     )
     fake_block.calculate_hash()

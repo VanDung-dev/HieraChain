@@ -15,8 +15,8 @@ from hierachain.adapters.database.sql_types import SQLConnection, SQLCursor, SQL
 from hierachain.adapters.database.sqlite_adapter import SQLiteAdapter
 from hierachain.consensus.ordering.storage import OrderingStorageHandler
 from hierachain.core.block import Block
-from hierachain.security.identity_loader import require_block_identity
-from hierachain.security.verify.block_verifier import sign_block
+from hierachain.core.block_verifier import sign_block
+from hierachain.core.identity_loader import require_block_identity
 
 
 @pytest.fixture(params=["sqlite", "postgres"])

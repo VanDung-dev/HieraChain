@@ -8,10 +8,9 @@ Tests counter-intuitive, weird, and extreme edge-case scenarios:
 4. SubChain Rebalancer Edge Partitions & Single-Event Migrations
 """
 
-import time
-
 from hierachain.core.block import Block, convert_events_to_arrow
 from hierachain.core.merkle_tree import MerkleTree
+from tests.support.clock import FIXED_NOW
 
 # ============================================================================
 # 1. PyArrow Data Torture & Deeply Nested Types
@@ -24,14 +23,14 @@ def test_arrow_data_torture_and_nested_types() -> None:
         {
             "entity_id": "sensor-001",
             "event": "temp_reading",
-            "timestamp": time.time(),
+            "timestamp": FIXED_NOW,
             "details": {"temp": "25.5", "status": "ok"},
         },
         # Event with unicode, emojis, and special chars in entity_id & event
         {
             "entity_id": "🛸_entity_🚀_#123",
             "event": "anomaly_event_⚡️",
-            "timestamp": time.time(),
+            "timestamp": FIXED_NOW,
             "details": {
                 "tag": "unicode_test",
                 "nested_str": "{\"level1\": {\"level2\": [1, 2, 3]}}",
@@ -41,14 +40,14 @@ def test_arrow_data_torture_and_nested_types() -> None:
         {
             "entity_id": "empty-details-entity",
             "event": "heartbeat",
-            "timestamp": time.time(),
+            "timestamp": FIXED_NOW,
             "details": {},
         },
         # Event with complex stringified list in details
         {
             "entity_id": "batch-entity-99",
             "event": "bulk_operation",
-            "timestamp": time.time(),
+            "timestamp": FIXED_NOW,
             "details": {"items": str(list(range(50)))},
         },
     ]

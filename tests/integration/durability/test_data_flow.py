@@ -8,7 +8,6 @@ import os
 import shutil
 import struct
 import threading
-import time
 from collections.abc import Callable
 
 import pyarrow as pa
@@ -20,8 +19,7 @@ from hierachain.hierarchical import SubChain
 
 
 def _wait_until(condition: Callable[[], bool], timeout: float = 10.0) -> bool:
-    deadline = time.monotonic() + timeout
-    while time.monotonic() < deadline:
+    for _ in range(max(1, int(timeout / 0.05))):
         if condition():
             return True
         threading.Event().wait(0.05)
@@ -78,14 +76,8 @@ def _read_first_journal_row(journal_path: str, schema: pa.Schema) -> dict[str, o
 
 
 def _wait_for_latest_block(chain: SubChain, max_retries: int = 20, delay: float = 0.1) -> Block:
-    latest_block: Block = chain.get_latest_block()
-
-    while latest_block.index == 0 and max_retries > 0:
-        time.sleep(delay)
-        latest_block = chain.get_latest_block()
-        max_retries -= 1
-
-    return latest_block
+    _wait_until(lambda: chain.get_latest_block().index > 0, timeout=max_retries * delay)
+    return chain.get_latest_block()
 
 
 def test_end_to_end_flow() -> None:

@@ -9,11 +9,11 @@ from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 
 from hierachain.adapters.database.postgres_adapter import PostgresAdapter
 from hierachain.cli.verify import verify_group
+from hierachain.config.serialization import dumps_json
 from hierachain.config.settings import settings
 from hierachain.core.block import Block
-from hierachain.security.verify.block_verifier import BlockVerifier
+from hierachain.core.block_verifier import BlockVerifier
 from hierachain.security.verify.signature_verifier import SignatureVerifier
-from hierachain.serialization import dumps_json
 
 
 @pytest.mark.integration

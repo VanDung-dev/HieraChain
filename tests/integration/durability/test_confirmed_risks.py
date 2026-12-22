@@ -3,7 +3,6 @@
 import copy
 import json
 import threading
-import time
 import uuid
 from collections.abc import Awaitable, Callable, Iterator
 from dataclasses import dataclass, field
@@ -32,14 +31,22 @@ from hierachain.consensus.ordering.types import (
     OrderingBackpressureError,
     PendingEvent,
 )
+from hierachain.core.block_verifier import get_block_verifier
+from hierachain.core.cryptographic import KeyPair
+from hierachain.core.identity_loader import NodeIdentity
 from hierachain.hierarchical.sub_chain.base import SubChain
 from hierachain.journal.journal import EventJournal
-from hierachain.security.identity_loader import NodeIdentity
 from hierachain.security.key_manager import KeyManager
-from hierachain.security.security_utils import KeyPair
 from hierachain.security.verify.api_key_verifier import APIKeyVerifier
-from hierachain.security.verify.block_verifier import get_block_verifier
 from hierachain.security.verify.signature_verifier import SignatureVerifier
+from tests.support.clock import FIXED_NOW, ManualClock
+
+
+@pytest.fixture(autouse=True)
+def _deterministic_clock(monkeypatch: pytest.MonkeyPatch) -> None:
+    import time
+
+    monkeypatch.setattr(time, "time", ManualClock())
 
 
 @pytest.fixture
@@ -223,7 +230,7 @@ def test_orderer_control_preserved_sender_checks_signature(
     event = dict(
         entity_id="direct-control",
         event="created",
-        timestamp=time.time(),
+        timestamp=FIXED_NOW,
         details={"payload": "hello"},
         sender=pair.public_key,
         signature=signature,
@@ -281,7 +288,7 @@ def test_secure_acknowledgement_against_durable_outcome(
         {}
         if timestamp_mode == "omitted"
         else {
-            "timestamp": None if timestamp_mode == "null" else time.time(),
+            "timestamp": None if timestamp_mode == "null" else FIXED_NOW,
             "chain_id": "confirmation",
         }
     )
@@ -446,16 +453,28 @@ def test_shutdown_worker_resource_order(
     monkeypatch.setattr(service.journal, "close", observe_close)
     try:
         assert waiting.wait(2)
-        start = time.monotonic()
-        service.shutdown()
-        duration = time.monotonic() - start
-        thread: threading.Thread | None = service.processing_thread
-        alive = thread is not None and thread.is_alive()
-        assert not alive, (duration, alive)
-        assert closed == [False]
-        assert duration < 2, (
+        stopped = threading.Event()
+        failure: list[BaseException] = []
+
+        def stop() -> None:
+            try:
+                service.shutdown()
+            except BaseException as exc:
+                failure.append(exc)
+            finally:
+                stopped.set()
+
+        stopper = threading.Thread(target=stop)
+        stopper.start()
+        assert stopped.wait(2), (
             "Idle shutdown should not wait for the configured batch timeout"
         )
+        stopper.join(timeout=2)
+        assert not failure
+        thread: threading.Thread | None = service.processing_thread
+        alive = thread is not None and thread.is_alive()
+        assert not alive, alive
+        assert closed == [False]
     finally:
         thread = service.processing_thread
         assert thread is not None
@@ -489,7 +508,7 @@ def test_secure_ordering_binds_signed_content_after_serialization(
             data,
             "confirmation",
             "recovery",
-            time.time(),
+            FIXED_NOW,
             EventStatus.PENDING,
         )
         return certifier.validate(event, allow_stale_timestamp=True)
@@ -504,7 +523,7 @@ def test_secure_event_replays_from_journal_before_activation(harness: Harness) -
     old_chain = harness.chain
     old_chain.ordering_service.processor.batch_size = 100
     old_chain.ordering_service.processor.batch_timeout = 60
-    old_chain.ordering_service.processor.last_batch_time = time.time()
+    old_chain.ordering_service.processor.last_batch_time = FIXED_NOW
     response = harness.client.post(
         "/api/admin/chains/confirmation/secure-events",
         json=secure_body(),

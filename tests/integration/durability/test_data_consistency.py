@@ -7,11 +7,11 @@ correctly and consistently.
 
 import os
 import sys
-import time
 
 import pyarrow as pa
 
 from hierachain.core import Block
+from tests.support.clock import FIXED_NOW
 
 # Ensure project root is in path
 sys.path.append(os.getcwd())
@@ -22,13 +22,13 @@ def create_test_block() -> Block:
         {
             "entity_id": "test_entity_1",
             "event": "creation",
-            "timestamp": time.time(),
+            "timestamp": FIXED_NOW,
             "details": {"foo": "bar"}
         },
         {
             "entity_id": "test_entity_1",
             "event": "update",
-            "timestamp": time.time(),
+            "timestamp": FIXED_NOW,
             "details": {"foo": "baz"},
             "updates": {"status": "updated"}
         }

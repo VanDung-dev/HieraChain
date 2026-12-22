@@ -12,15 +12,16 @@ If the service is not deterministic, it should produce different blocks.
 import os
 import shutil
 import threading
-import time
 
 from hierachain.consensus import OrderingNode, OrderingService, OrderingStatus
 from hierachain.core.block import Block
+from tests.support.clock import FIXED_NOW, ManualClock
 
 
 def _wait_and_log_blocks(service: OrderingService, phase_label: str) -> list[Block]:
-    deadline = time.monotonic() + 10.0
-    while service.blocks_created == 0 and time.monotonic() < deadline:
+    for _ in range(200):
+        if service.blocks_created > 0:
+            break
         threading.Event().wait(0.05)
     blocks = service.get_blocks()
     print(f"{phase_label} Blocks Created: {len(blocks)}")
@@ -29,7 +30,7 @@ def _wait_and_log_blocks(service: OrderingService, phase_label: str) -> list[Blo
     return blocks
 
 
-def test_determinism() -> None:
+def test_determinism(manual_clock: ManualClock) -> None:
     data_dir = "data/test_determinism"
     if os.path.exists(data_dir):
         shutil.rmtree(data_dir)
@@ -45,30 +46,30 @@ def test_determinism() -> None:
         "db_url": f"sqlite:///{os.path.join(data_dir, 'test.db')}"
     }
     
-    node = OrderingNode("node1", "localhost", True, 1.0, OrderingStatus.ACTIVE, time.time())
+    node = OrderingNode("node1", "localhost", True, 1.0, OrderingStatus.ACTIVE, FIXED_NOW)
     
     service = OrderingService(config, [node])
     current_block_count: int = 0
     for i in range(3):
-        event = {"event": "test", "entity_id": f"e{i}", "timestamp": time.time(), "val": i}
+        event = {"event": "test", "entity_id": f"e{i}", "timestamp": FIXED_NOW, "val": i}
         service.receive_event(event, "ch1", "org1")
         print(f"Sent event {i}, waiting for block...")
-        
-        # Wait for block count to increase
-        start_wait = time.time()
-        while service.blocks_created == current_block_count:
-            threading.Event().wait(0.1)
-            if time.time() - start_wait > 5.0:
-                raise TimeoutError(f"Block not created for event {i}")
-        
+        assert service.force_block_creation(timeout=5.0)
+        for _ in range(100):
+            if service.blocks_created > current_block_count:
+                break
+            threading.Event().wait(0.05)
+        if service.blocks_created <= current_block_count:
+            raise TimeoutError(f"Block not created for event {i}")
         current_block_count = service.blocks_created
         print(f"Block created (Total: {current_block_count})")
     
     blocks_phase1 = _wait_and_log_blocks(service, "Phase 1")
         
     service.shutdown()
-    deadline = time.monotonic() + 10.0
-    while service.status != OrderingStatus.SHUTDOWN and time.monotonic() < deadline:
+    for _ in range(200):
+        if service.status == OrderingStatus.SHUTDOWN:
+            break
         threading.Event().wait(0.05)
     
     print("\n=== Phase 2: Recovery Run ===")

@@ -13,15 +13,15 @@ import pytest
 from hierachain.config.settings import settings
 from hierachain.consensus import ProofOfAuthority
 from hierachain.core import Block
+from hierachain.core.block_verifier import sign_block
+from hierachain.core.cryptographic import KeyPair
 from hierachain.security import ZKProver, ZKProvingError, get_zk_prover, reset_zk_prover
-from hierachain.security.security_utils import KeyPair
 from hierachain.security.verify import (
     ZKVerificationError,
     ZKVerifier,
     get_zk_verifier,
     reset_zk_verifier,
 )
-from hierachain.security.verify.block_verifier import sign_block
 
 
 @dataclass(frozen=True)
