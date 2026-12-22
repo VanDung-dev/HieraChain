@@ -16,7 +16,7 @@ if os.getenv("HRC_ENV", "").lower() in ("test", "testing"):
 import atexit
 import shutil
 import sys
-import time
+import threading
 import uuid
 from pathlib import Path
 from typing import TypedDict
@@ -24,7 +24,7 @@ from typing import TypedDict
 import pytest
 
 from hierachain.config.settings import Settings, get_settings, settings
-from hierachain.security.security_utils import KeyPair
+from hierachain.core.cryptographic import KeyPair
 
 _TESTS_DIR = os.path.dirname(__file__)
 if _TESTS_DIR not in sys.path:
@@ -34,6 +34,7 @@ _PROJECT_ROOT = os.path.abspath(os.path.join(_TESTS_DIR, os.pardir))
 if _PROJECT_ROOT not in sys.path:
     sys.path.insert(0, _PROJECT_ROOT)
 
+from tests.support.clock import ManualClock  # noqa: E402
 from tests.support.infra import (  # noqa: E402
     cleanup_container,
     create_temp_postgres_db,
@@ -207,6 +208,15 @@ def pytest_sessionfinish(session: pytest.Session, exitstatus: int) -> None:
 
 
 @pytest.fixture
+def manual_clock(monkeypatch: pytest.MonkeyPatch) -> ManualClock:
+    import time
+
+    clock = ManualClock()
+    monkeypatch.setattr(time, "time", clock)
+    return clock
+
+
+@pytest.fixture
 def isolated_chain_storage(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     """Use per-case SQLite and journals for backend-independent chain tests."""
     monkeypatch.chdir(tmp_path)
@@ -240,7 +250,7 @@ def _remove_data_dir_with_retry(max_retries: int = 3, delay: float = 0.5) -> Non
             return
         except PermissionError:
             if attempt < max_retries - 1:
-                time.sleep(delay)
+                threading.Event().wait(delay)
             # On last attempt, ignore the error (files will be cleaned next run)
         except OSError:
             # Ignore other errors during cleanup

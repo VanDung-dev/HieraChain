@@ -5,9 +5,8 @@ import re
 import secrets
 import socket
 import subprocess
-import time
 from collections.abc import Callable
-from threading import Barrier
+from threading import Barrier, Event
 from typing import TYPE_CHECKING, ParamSpec, cast
 from urllib.parse import urlsplit, urlunsplit
 
@@ -144,15 +143,14 @@ def _find_free_port() -> int:
 
 
 def _wait_for_redis(port: int, timeout: float = 15.0) -> bool:
-    deadline = time.monotonic() + timeout
-    while time.monotonic() < deadline:
+    for _ in range(max(1, int(timeout / 0.2))):
         try:
             import redis as redis_lib
 
             redis_lib.Redis(host="127.0.0.1", port=port, socket_connect_timeout=1).ping()
             return True
         except Exception:
-            time.sleep(0.2)
+            Event().wait(0.2)
     return False
 
 
