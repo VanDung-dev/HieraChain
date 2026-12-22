@@ -204,9 +204,9 @@ def test_acknowledged_blocks_survive_redis_sigkill(ledger: RedisLedgerAdapter) -
     before = ledger.get_blocks_from_index(0, name)
     assert ledger.save_hierarchy_registry({"_revision": "crash-revision", "channels": {}, "_channel_ledger_version": 1})
     ledger.close()
-    subprocess.run(["rtk", "proxy", "docker", "kill", "--signal=KILL", container], check=True, timeout=30)
-    subprocess.run(["rtk", "proxy", "docker", "start", container], check=True, timeout=30)
-    subprocess.run(["rtk", "proxy", "docker", "exec", container, "redis-cli", "PING"], check=True, timeout=30)
+    subprocess.run(["docker", "kill", "--signal=KILL", container], check=True, timeout=30)
+    subprocess.run(["docker", "start", container], check=True, timeout=30)
+    subprocess.run(["docker", "exec", container, "redis-cli", "PING"], check=True, timeout=30)
     restored = RedisLedgerAdapter()
     try:
         assert restored.get_blocks_from_index(0, name) == before
