@@ -290,6 +290,7 @@ def test_timeout_block_creation() -> None:
             "timestamp": FIXED_NOW
         }
         event_id = service.receive_event(event, "test-channel", "test-org")
+        assert event_id is not None
 
         # Wait for processing
         assert _wait_until(lambda: service.blocks_created > 0)

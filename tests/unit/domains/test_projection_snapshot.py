@@ -11,6 +11,8 @@ from hierachain.core.block import Block
 from hierachain.hierarchical.hierarchy_manager.base import HierarchyManager
 from hierachain.hierarchical.world_state import WorldState
 
+pytestmark = pytest.mark.usefixtures("isolated_chain_storage")
+
 
 def _block(index: int, previous_hash: str, quantity: int) -> Block:
     return Block(

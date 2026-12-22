@@ -7,6 +7,8 @@ from typing import cast
 
 import pytest
 
+pytestmark = pytest.mark.usefixtures("isolated_chain_storage")
+
 
 def _run_first_life(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> dict[str, object]:
     from hierachain.hierarchical.hierarchy_manager.base import HierarchyManager
