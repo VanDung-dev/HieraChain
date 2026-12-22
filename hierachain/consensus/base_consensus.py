@@ -39,7 +39,8 @@ class AuthorityManager(Protocol):
 
     def add_authority(
         self, authority_id: str, metadata: Mapping[str, object] | None = None
-    ) -> bool: ...
+    ) -> bool:
+        ...
 
     def remove_authority(self, authority_id: str) -> bool:
         ...

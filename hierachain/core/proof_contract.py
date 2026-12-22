@@ -78,7 +78,8 @@ class ProofMainChain(Protocol):
         self, sub_chain_name: str, proof_hash: str,
         metadata: Mapping[str, object] | None, zk_proof: bytes | None = None,
         *, allow_replacement: bool = False,
-    ) -> bool: ...
+    ) -> bool:
+        ...
 
     def get_proofs_by_sub_chain(self, sub_chain_name: str) -> list[dict[str, object]]:
         ...

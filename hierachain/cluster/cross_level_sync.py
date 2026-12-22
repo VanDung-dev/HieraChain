@@ -53,7 +53,8 @@ class _BlockHistory(Protocol):
 class _ProofSubmitter(Protocol):
     def submit_proof_to_main(
         self, main_chain: ProofMainChain, /, *, zk_proof: bytes | None = None, allow_replacement: bool = False,
-    ) -> bool: ...
+    ) -> bool:
+        ...
 
 
 @runtime_checkable
@@ -62,13 +63,15 @@ class _ProofRecorder(Protocol):
         self, sub_chain_name: str, proof_hash: str,
         metadata: object, zk_proof: bytes | None = None,
         *, allow_replacement: bool = False,
-    ) -> bool: ...
+    ) -> bool:
+        ...
 
 
 class _SyncSubChain(ProofChain[ProofBlock], Protocol):
     def submit_proof_to_main(
         self, main_chain: ProofMainChain, /, *, zk_proof: bytes | None = None, allow_replacement: bool = False,
-    ) -> bool: ...
+    ) -> bool:
+        ...
 
 
 class _ProofVerifier(Protocol):

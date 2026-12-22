@@ -500,7 +500,8 @@ class SubChain(Blockchain):
         # read-back form one per-SubChain operation. The inherited lock is an
         # RLock because proof submission re-enters normal chain operations.
         with self.lock:
-            return SubChain._submit_proof_for_sub_chain(self, 
+            return SubChain._submit_proof_for_sub_chain(
+                self,
                 main_chain, metadata_filter, zk_proof, allow_replacement=allow_replacement,
             )
 
@@ -755,7 +756,8 @@ class SubChain(Blockchain):
         ):
             raise ValueError(f"Chain {self.name} has an invalid block sequence during rehydration")
         _verify_chain_links(all_blocks)
-        snapshot_tip = SubChain._snapshot_tip(self, 
+        snapshot_tip = SubChain._snapshot_tip(
+            self,
             self.name, all_blocks,
             self.node_identity.block_signing_keypair.public_key,
         )
@@ -844,7 +846,8 @@ class SubChain(Blockchain):
                 f"{conflicting_indexes}"
             )
 
-    def start_operation(self,
+    def start_operation(
+        self,
         entity_id: str,
         operation_type: str,
         details: Mapping[str, object] | None = None,
@@ -956,7 +959,8 @@ class SubChain(Blockchain):
 
         max_attempts = 3
         for attempt in range(max_attempts):
-            result = SubChain._try_generate_proof(self, 
+            result = SubChain._try_generate_proof(
+                self,
                 name, old_state_root, new_state_root, latest_block, attempt, max_attempts
             )
 
@@ -1108,7 +1112,8 @@ class SubChain(Blockchain):
         metadata: object = (
             metadata_filter(self)
             if metadata_filter
-            else SubChain._generate_default_proof_metadata(self, 
+            else SubChain._generate_default_proof_metadata(
+                self,
                 self.chain,
                 self.domain_type,
                 latest_block.index,
@@ -1126,7 +1131,8 @@ class SubChain(Blockchain):
         }
 
         if zk_proof is None:
-            zk_proof = SubChain._generate_zk_proof(self, 
+            zk_proof = SubChain._generate_zk_proof(
+                self,
                 self.name, self.chain, latest_block
             )
         if zk_proof is None and settings.ZK_PROOF_REQUIRED_FOR_MAINCHAIN:
@@ -1220,7 +1226,8 @@ class SubChain(Blockchain):
         metadata: object = (
             metadata_filter(self)
             if metadata_filter
-            else SubChain._generate_default_proof_metadata(self, 
+            else SubChain._generate_default_proof_metadata(
+                self,
                 self.chain,
                 self.domain_type,
                 latest_block.index,

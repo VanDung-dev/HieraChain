@@ -41,7 +41,8 @@ class _TraceHost(Protocol):
 
     def trace_entity_across_chains(
         self, entity_id: str
-    ) -> Mapping[str, list[dict[str, object]]]: ...
+    ) -> Mapping[str, list[dict[str, object]]]:
+        ...
 
 
 class _MissingTrace(TypedDict):

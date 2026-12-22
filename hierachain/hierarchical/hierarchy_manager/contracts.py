@@ -79,7 +79,8 @@ class HierarchyHost(Protocol):
 
     def _mutate_registry(
         self, change: Callable[[], RegistryResult], failure_message: str
-    ) -> RegistryResult: ...
+    ) -> RegistryResult:
+        ...
 
     def _restore_hierarchy_registry(self) -> None:
         ...
@@ -105,7 +106,8 @@ class HierarchyHost(Protocol):
     def register_chain(
         self, name: str, kind: str, domain_type: str = "generic", *,
         persist: bool = True, metadata: Mapping[str, object] | None = None,
-    ) -> bool: ...
+    ) -> bool:
+        ...
 
     def add_sub_chain(self, chain_name: str, sub_chain: SubChain, *, persist: bool = True) -> None:
         ...

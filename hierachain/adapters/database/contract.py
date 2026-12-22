@@ -31,7 +31,8 @@ class ChannelLedgerStorage(Protocol):
     def append_channel_record(
         self, channel_id: str, record: Mapping[str, object], *,
         expected_sequence: int, expected_registry_revision: str | None,
-    ) -> bool: ...
+    ) -> bool:
+        ...
 
 
 @runtime_checkable
@@ -41,7 +42,8 @@ class LedgerStorage(Protocol):
 
     def get_block_by_index(
         self, index: int, chain_name: str | None = None,
-    ) -> Mapping[str, object] | None: ...
+    ) -> Mapping[str, object] | None:
+        ...
 
     def store_chain(self, chain: Blockchain) -> bool:
         ...
@@ -59,18 +61,21 @@ class LedgerStorage(Protocol):
         proof_hash: str,
         block_index: int,
         metadata: Mapping[str, object],
-    ) -> bool: ...
+    ) -> bool:
+        ...
 
     def get_proof_history(self, sub_chain_name: str) -> Sequence[Mapping[str, object]]:
         ...
 
     def get_entity_events(
         self, entity_id: str, chain_name: str | None = None,
-    ) -> Sequence[Mapping[str, object]]: ...
+    ) -> Sequence[Mapping[str, object]]:
+        ...
 
     def get_events_by_type(
         self, event_type: str, chain_name: str | None = None,
-    ) -> Sequence[Mapping[str, object]]: ...
+    ) -> Sequence[Mapping[str, object]]:
+        ...
 
     def get_chain_statistics(self, chain_name: str) -> ChainStatistics:
         ...
@@ -84,7 +89,8 @@ class LedgerStorage(Protocol):
         *,
         expected_revision: str | None = None,
         channel_ledgers: Mapping[str, object] | None = None,
-    ) -> bool: ...
+    ) -> bool:
+        ...
 
     def load_hierarchy_registry(self) -> Mapping[str, object] | None:
         ...
