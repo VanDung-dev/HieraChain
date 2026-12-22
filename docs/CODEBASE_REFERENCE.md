@@ -35,9 +35,7 @@ A block's structural check does not establish signature trust. Durable readers a
 
 | Source | Responsibility |
 | --- | --- |
-| `hierachain/hierarchical/main_chain/base.py` | MainChain lifecycle and consensus selection |
-| `hierachain/hierarchical/main_chain/proofs.py` | Durable proof anchors and proof indexes |
-| `hierachain/hierarchical/main_chain/registry.py` | Sub-Chain registration |
+| `hierachain/hierarchical/main_chain/base.py` | MainChain lifecycle, consensus selection, proof anchors, registration and reporting |
 | `hierachain/hierarchical/sub_chain/base.py` | Sub-Chain lifecycle and ordering integration |
 | `hierachain/hierarchical/sub_chain/ordering.py` | Ordering setup, consumption and finalization |
 | `hierachain/hierarchical/sub_chain/proof.py` | Proof preparation and submission |
