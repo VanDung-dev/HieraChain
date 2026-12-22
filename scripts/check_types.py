@@ -279,7 +279,7 @@ def collect_type_findings(sources: dict[str, Source]) -> list[Finding]:
 
 
 DYNAMIC_PATTERN_BASELINE = {"cast": 147, "getattr": 185, "object_new": 0}
-CAST_WHITELIST_FILES = {"hierachain/serialization.py"}
+CAST_WHITELIST_FILES = {"hierachain/config/serialization.py"}
 
 
 def dynamic_pattern_counts(sources: dict[str, Source]) -> Counter[str]:

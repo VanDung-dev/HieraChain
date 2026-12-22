@@ -10,17 +10,17 @@ Usage:
     python scripts/security/signature_verify.py [--db connection_string] [--limit N]
 """
 
+import argparse
+import logging
 import os
 import sys
-import logging
-import argparse
 
 # Ensure hierachain package is in path
 sys.path.append(os.getcwd())
 
-from hierachain.storage.sql_backend import SqlStorageBackend
+from hierachain.adapters.database.sqlite_adapter import SQLiteAdapter
 from hierachain.core.block import Block
-from hierachain.security.verify.block_verifier import BlockVerifier
+from hierachain.core.block_verifier import BlockVerifier
 from hierachain.security.verify.signature_verifier import SignatureVerifier
 
 # Setup logging
@@ -31,11 +31,11 @@ logging.basicConfig(
 logger = logging.getLogger("SigAudit")
 
 
-def _connect_backend(connection_string: str | None) -> SqlStorageBackend | None:
+def _connect_backend(connection_string: str | None) -> SQLiteAdapter | None:
     try:
-        return SqlStorageBackend(connection_string)
+        return SQLiteAdapter(connection_string or "hierachain.db")
     except Exception as e:
-        logger.critical(f"Failed to connect to storage: {e}")
+        logger.critical("Failed to connect to storage: %s", e)
         return None
 
 
@@ -80,11 +80,7 @@ def _verify_block_signature(block: Block, block_verifier: BlockVerifier, stats: 
 def _verify_event_signatures(
     block: Block, sig_verifier: SignatureVerifier, stats: dict
 ) -> None:
-    events_list = (
-        block.events.to_pylist()
-        if hasattr(block.events, "to_pylist")
-        else block.events
-    )
+    events_list = block.to_event_list()
     for event in events_list:
         stats["events_checked"] += 1
         signature = event.get("signature")
@@ -114,12 +110,13 @@ def _verify_event_signatures(
 
 def _process_block_index(
     index: int,
-    backend: SqlStorageBackend,
+    backend: SQLiteAdapter,
     block_verifier: BlockVerifier,
     sig_verifier: SignatureVerifier,
     stats: dict,
+    chain_name: str | None = None,
 ) -> None:
-    block_dict = backend.get_block_by_index(index)
+    block_dict = backend.get_block_by_index(index, chain_name)
     if not block_dict:
         logger.error(f"Missing block at index {index}")
         return
@@ -147,7 +144,9 @@ def _log_stats(stats: dict) -> None:
     logger.info(f"  - No Key/Sig:      {stats['events_no_sig']}")
 
 
-def run_signature_audit(connection_string: str | None = None, limit: int = 0) -> None:
+def run_signature_audit(
+    connection_string: str | None = None, limit: int = 0, chain_name: str | None = None
+) -> None:
     """Run the signature audit."""
     logger.info("Starting Cryptographic Signature Audit...")
     backend = _connect_backend(connection_string)
@@ -155,7 +154,7 @@ def run_signature_audit(connection_string: str | None = None, limit: int = 0) ->
         return
     block_verifier = BlockVerifier(strict_mode=True)
     sig_verifier = SignatureVerifier()
-    latest_block_dict = backend.get_latest_block()
+    latest_block_dict = backend.get_latest_block(chain_name)
     if not latest_block_dict:
         logger.info("Database empty.")
         backend.close()
@@ -164,14 +163,16 @@ def run_signature_audit(connection_string: str | None = None, limit: int = 0) ->
     start_index = _determine_start_index(tip_index, limit)
     stats = _init_stats()
     for i in range(start_index, tip_index + 1):
-        _process_block_index(i, backend, block_verifier, sig_verifier, stats)
+        _process_block_index(i, backend, block_verifier, sig_verifier, stats, chain_name)
     backend.close()
     _log_stats(stats)
 
+
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description="HieraChain Signature Audit")
-    parser.add_argument("--db", type=str, help="Database connection string", default=None)
+    parser.add_argument("--db", type=str, help="SQLite database path", default=None)
     parser.add_argument("--limit", type=int, help="Check only last N blocks", default=0)
+    parser.add_argument("--chain", type=str, help="Chain name to audit", default=None)
     args = parser.parse_args()
-    
-    run_signature_audit(args.db, args.limit)
+
+    run_signature_audit(args.db, args.limit, args.chain)

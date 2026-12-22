@@ -238,15 +238,12 @@ Review protected-route behavior separately.
 
 Use `python -m scripts.verify_storage` to check SQLite persistence with a temporary database.
 
-These two scripts currently import the absent
-`hierachain.storage.sql_backend.SqlStorageBackend` and fail before their checks
-or CLI help can run:
+SQLite-backed audit scripts:
 
-- `security/chain_integrity_verify.py`
-- `security/signature_verify.py`
+- `python -m scripts.security.chain_integrity_verify --db /path/to/ledger.db --chain <chain_name>`
+- `python -m scripts.security.signature_verify --db /path/to/ledger.db --chain <chain_name> [--limit N]`
 
-Use the package CLI for persisted chain and signature verification instead.
-Supply the operator-approved trusted block key map matching the stored creators:
+For persisted chain and signature verification through the package CLI, supply the operator-approved trusted block key map matching the stored creators:
 
 ```bash
 export HRC_BLOCK_TRUSTED_KEYS_FILE="/absolute/path/to/trusted-block-keys.json"
