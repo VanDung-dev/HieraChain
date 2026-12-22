@@ -13,12 +13,12 @@ import pytest
 from hierachain.config.settings import settings
 from hierachain.consensus.ordering.service import OrderingService
 from hierachain.consensus.ordering.types import JOURNAL_ADMITTED_AT, OrderingStatus
+from hierachain.core.identity_loader import NodeIdentity
 from hierachain.domains.chains.domain_chain import DomainChain
 from hierachain.domains.chains.tx_manager import TransactionManager
 from hierachain.hierarchical.hierarchy_manager.base import HierarchyManager
 from hierachain.hierarchical.transaction_manager import CrossChainTransactionManager, TransactionParticipant
 from hierachain.hierarchical.types import CrossChainTransaction, TransactionState
-from hierachain.security.identity_loader import NodeIdentity
 
 
 class _MemoryJournal:
@@ -1058,8 +1058,6 @@ def test_restore_uses_domain_chains_only_for_unresolved_participants(monkeypatch
 def test_manual_operation_blocked_while_reserved_and_commit_skips_revalidation(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    import time
-
     from hierachain.adapters.database.sqlite_adapter import SQLiteAdapter
 
     monkeypatch.chdir(tmp_path)
@@ -1088,11 +1086,11 @@ def test_manual_operation_blocked_while_reserved_and_commit_skips_revalidation(
             source, "validate_domain_operation", lambda *_args, **_kwargs: False
         )
         committed: bool = False
-        for _ in range(100):
+        for _ in range(10):
             if source.commit_transaction(tx_id):
                 committed = True
                 break
-            time.sleep(0.1)
+            assert source.flush_pending_and_finalize(timeout=10.0) is not None
         assert committed
         info = source.get_entity_info("asset-1")
         assert info is not None and info.get("current_operation") is None

@@ -1,7 +1,6 @@
 """Regression coverage for bounded pending state and 2PC retention."""
 
 import threading
-import time
 from types import SimpleNamespace
 from typing import cast
 from unittest.mock import Mock
@@ -16,6 +15,7 @@ from hierachain.hierarchical.sub_chain import SubChain
 from hierachain.hierarchical.sub_chain.block import _process_and_finalize_single_block
 from hierachain.hierarchical.transaction_manager import CrossChainTransactionManager
 from hierachain.hierarchical.types import CrossChainTransaction
+from tests.support.clock import FIXED_NOW
 
 
 def test_subchain_pending_events_are_bounded(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -74,7 +74,7 @@ def test_resolved_transactions_expire_but_unresolved_do_not(
     manager._active_owners = {}
     manager._journal_lock = threading.RLock()
 
-    now = time.time()
+    now = FIXED_NOW
     for tx_id, phase, updated_at in (
         ("resolved", "committed", now - 100),
         ("recent", "committed", now - 1),

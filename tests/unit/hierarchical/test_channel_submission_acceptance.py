@@ -7,11 +7,11 @@ import pytest
 from cryptography.hazmat.primitives import serialization
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PublicKey
 
+from hierachain.core.cryptographic import KeyPair
+from hierachain.core.identity_loader import NodeIdentity
 from hierachain.hierarchical.channel import Channel, Organization
 from hierachain.hierarchical.channel.types import ChannelEventResult, ChannelStatus
 from hierachain.hierarchical.private_data import PrivateCollection
-from hierachain.security.identity_loader import NodeIdentity
-from hierachain.security.security_utils import KeyPair
 
 
 def _identity_and_keys() -> tuple[NodeIdentity, dict[str, bytes]]:

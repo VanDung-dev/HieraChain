@@ -1,6 +1,5 @@
 """Regression coverage for SubChain journal replay and queue rehydration."""
 
-import time
 from collections.abc import Iterator, Mapping
 from pathlib import Path
 
@@ -12,10 +11,11 @@ from hierachain.consensus.ordering.service import OrderingService
 from hierachain.consensus.ordering.types import OrderingStatus, PendingEvent
 from hierachain.consensus.proof_of_authority import ProofOfAuthority
 from hierachain.core.block import Block
-from hierachain.journal.journal import TransactionJournal
+from hierachain.core.block_verifier import sign_block
 from hierachain.hierarchical.sub_chain import base as sub_chain_base
 from hierachain.hierarchical.sub_chain.base import SubChain
-from hierachain.security.verify.block_verifier import sign_block
+from hierachain.journal.journal import TransactionJournal
+from tests.support.clock import FIXED_NOW
 
 
 def test_journal_replay_rehydrates_once_and_rejects_before_persisting(
@@ -36,7 +36,7 @@ def test_journal_replay_rehydrates_once_and_rejects_before_persisting(
                 "event_id": "replay-after-genesis",
                 "entity_id": "recovery-test",
                 "event": "replayed_event",
-                "timestamp": time.time() - 60,
+                "timestamp": FIXED_NOW - 60,
                 "channel_id": chain_name,
             }
         )
@@ -93,7 +93,7 @@ def test_journal_replay_rehydrates_once_and_rejects_before_persisting(
                     "event_id": "rejected-event",
                     "entity_id": "recovery-test",
                     "event": "rejected_event",
-                    "timestamp": time.time(),
+                    "timestamp": FIXED_NOW,
                 }
             ],
             previous_hash=blocks[-1].hash,

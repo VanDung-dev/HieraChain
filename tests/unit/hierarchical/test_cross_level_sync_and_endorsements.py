@@ -265,8 +265,8 @@ def test_acknowledgement_for_an_older_block_can_be_ordered(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     mainchain, subchain, sync = _real_chain_pair(tmp_path / "old-tip", monkeypatch)
-    wall_clock = time.time
-    monkeypatch.setattr(time, "time", lambda: wall_clock() + 360.0)
+    shifted_now = mainchain.get_latest_block().timestamp + 360.0
+    monkeypatch.setattr(time, "time", lambda: shifted_now)
     try:
         assert sync.sync_to_mainchain(subchain.name).success
         assert subchain.flush_pending_and_finalize(timeout=2.0) is not None

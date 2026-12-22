@@ -1,9 +1,8 @@
 from collections.abc import Iterator
 from copy import deepcopy
 from types import SimpleNamespace
-from unittest.mock import Mock
-
 from typing import cast
+from unittest.mock import Mock
 
 import pytest
 

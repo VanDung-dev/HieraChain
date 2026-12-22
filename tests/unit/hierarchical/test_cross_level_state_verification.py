@@ -1,6 +1,5 @@
 """Regression coverage for proof-backed cross-level state verification."""
 
-import time
 from pathlib import Path
 from types import SimpleNamespace
 from typing import cast
@@ -17,6 +16,7 @@ from hierachain.hierarchical.hierarchy_manager.contracts import HierarchyHost
 from hierachain.hierarchical.main_chain.base import MainChain
 from hierachain.hierarchical.sub_chain.base import SubChain
 from hierachain.hierarchical.sub_chain.proof import _restore_proof_schedule
+from tests.support.clock import FIXED_NOW
 
 
 def test_state_verification_requires_committed_matching_merkle_anchor(
@@ -145,7 +145,7 @@ def test_reconnect_restores_stale_proof_schedule_and_does_not_report_pending(
         is_chain_valid=lambda: True,
     )
     child.should_submit_proof = lambda: (
-        time.time() - child.last_proof_submission >= child.proof_submission_interval
+        FIXED_NOW - child.last_proof_submission >= child.proof_submission_interval
         and tip.index > child.last_proof_block_index
     )
     main = SimpleNamespace(
@@ -155,7 +155,7 @@ def test_reconnect_restores_stale_proof_schedule_and_does_not_report_pending(
         latest_proofs={
             "orders": {
                 "proof_hash": "old-tip",
-                "timestamp": time.time() - 120.0,
+                "timestamp": FIXED_NOW - 120.0,
                 "latest_block_index": 2,
             }
         },
@@ -200,14 +200,14 @@ def test_proof_acknowledgement_keeps_business_events_covered() -> None:
 
 
 @pytest.mark.parametrize("timestamp,block_index", [
-    ("unknown", None), (time.time() + 86_400, 1), (time.time() - 120, 4),
+    ("unknown", None), (FIXED_NOW + 86_400, 1), (FIXED_NOW - 120, 4),
 ])
 def test_invalid_restored_proof_schedule_is_conservatively_due(
     timestamp: str | float, block_index: int | None,
 ) -> None:
     child = SimpleNamespace(
         name="orders",
-        last_proof_submission=time.time(),
+        last_proof_submission=FIXED_NOW,
         last_proof_block_index=0,
         get_latest_block=lambda: SimpleNamespace(index=3),
     )

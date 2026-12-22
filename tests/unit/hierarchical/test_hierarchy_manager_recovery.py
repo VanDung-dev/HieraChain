@@ -12,10 +12,10 @@ import pytest
 from hierachain.config.settings import settings
 from hierachain.config.storage import DEFAULT_POSTGRES_URL
 from hierachain.core.block import Block
+from hierachain.core.identity_loader import NodeIdentity, load_node_identity
 from hierachain.hierarchical.hierarchy_manager.base import HierarchyManager
 from hierachain.hierarchical.main_chain.base import MainChain
 from hierachain.hierarchical.sub_chain import base as sub_chain_base
-from hierachain.security.identity_loader import NodeIdentity, load_node_identity
 
 
 @pytest.fixture(autouse=True)
@@ -191,8 +191,6 @@ def test_manager_restores_persisted_subchains(monkeypatch: pytest.MonkeyPatch) -
 def test_restored_signed_registration_rebuilds_mainchain_registry(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    from hierachain.consensus.ordering import storage as ordering_storage
-
     registration = {
         "entity_id": "payments",
         "event": "sub_chain_registration",
@@ -732,7 +730,7 @@ def test_subchain_recovery_failure_is_propagated_and_stops_ordering(
 def test_restart_recovers_chain_with_many_persisted_blocks(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    import time as _time
+    import threading
 
     from hierachain.adapters.database.sqlite_adapter import SQLiteAdapter
 
@@ -755,13 +753,30 @@ def test_restart_recovers_chain_with_many_persisted_blocks(
     finally:
         manager.close()
 
-    started = _time.monotonic()
-    restored = HierarchyManager()
+    restored_ready = threading.Event()
+    restored_holder: list[HierarchyManager | None] = [None]
+    restore_errors: list[BaseException] = []
+
+    def restore() -> None:
+        try:
+            restored_holder[0] = HierarchyManager()
+        except BaseException as exc:
+            restore_errors.append(exc)
+        finally:
+            restored_ready.set()
+
+    worker = threading.Thread(target=restore)
+    worker.start()
     try:
-        elapsed = _time.monotonic() - started
+        assert restored_ready.wait(30), "Hierarchy restart exceeded 30s"
+        assert not restore_errors, restore_errors
+        restored = restored_holder[0]
+        assert restored is not None
         restored_chain = restored.get_sub_chain("orders")
         assert restored_chain is not None
         assert restored_chain.get_latest_block().index >= block_count
-        assert elapsed < 30
     finally:
-        restored.close()
+        worker.join(timeout=2)
+        restored = restored_holder[0]
+        if restored is not None:
+            restored.close()

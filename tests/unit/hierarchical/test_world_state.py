@@ -6,7 +6,7 @@ import pytest
 
 from hierachain.config.settings import settings
 from hierachain.hierarchical.sub_chain.base import SubChain
-from hierachain.state.world_state import WorldState
+from hierachain.hierarchical.world_state import WorldState
 
 
 def _assert_projection_matches_history(chain: SubChain) -> None:
