@@ -251,10 +251,18 @@ def test_hierarchy_manager_never_imports_domains_at_runtime() -> None:
     assert offenders == []
 
 
-def test_configure_auto_proof_propagates_to_every_subchain() -> None:
+def test_system_operations_report_and_configure_subchains() -> None:
     manager = object.__new__(HierarchyManager)
-    first = SimpleNamespace(auto_proof_submission=False, proof_submission_interval=60.0)
+    first = SimpleNamespace(
+        auto_proof_submission=False,
+        proof_submission_interval=60.0,
+        domain_type="generic",
+        entity_registry={"asset-1": {}},
+        get_domain_statistics=lambda: {"total_operations": 1, "total_events": 2, "total_blocks": 3},
+    )
     setattr(manager, "sub_chains", {"first": first})
+    setattr(manager, "main_chain", SimpleNamespace(chain=[object()], proof_count=2))
+    setattr(manager, "system_started_at", 0.0)
 
     HierarchyManager.configure_auto_proof_submission(manager, True, 15.0)
 
@@ -262,3 +270,14 @@ def test_configure_auto_proof_propagates_to_every_subchain() -> None:
     assert manager.proof_submission_interval == 15
     assert first.auto_proof_submission is True
     assert first.proof_submission_interval == 15.0
+    overview = manager.get_system_overview()
+    assert overview["total_chains"] == 1
+    assert overview["total_system_blocks"] == 4
+    assert overview["total_system_transactions"] == 3
+    assert overview["domain_distribution"] == {"generic": 1}
+    assert manager.get_cross_chain_statistics() == {
+        "total_unique_entities": 1,
+        "cross_chain_operations": 0,
+        "total_proofs_submitted": 2,
+        "domain_distribution": {"generic": 1},
+    }
