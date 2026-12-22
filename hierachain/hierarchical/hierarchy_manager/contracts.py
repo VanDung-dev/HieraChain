@@ -8,6 +8,7 @@ from typing import TYPE_CHECKING, NotRequired, Protocol, TypedDict, TypeVar
 
 if TYPE_CHECKING:
     from hierachain.cluster.cross_level_sync import CrossLevelSyncManager
+    from hierachain.core.identity_loader import NodeIdentity
     from hierachain.hierarchical.channel import Channel
     from hierachain.hierarchical.hierarchy_manager.storage_factory import StorageBackend
     from hierachain.hierarchical.main_chain.base import MainChain
@@ -15,7 +16,6 @@ if TYPE_CHECKING:
     from hierachain.hierarchical.private_data import PrivateCollection, PrivateCollectionSnapshot
     from hierachain.hierarchical.sub_chain import SubChain
     from hierachain.hierarchical.transaction_manager import CrossChainTransactionManager
-    from hierachain.core.identity_loader import NodeIdentity
 
 RegistryResult = TypeVar("RegistryResult")
 

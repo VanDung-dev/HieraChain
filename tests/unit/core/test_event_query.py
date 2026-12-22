@@ -1,7 +1,6 @@
 from collections.abc import Callable
 from types import SimpleNamespace
-from typing import Never
-from typing import cast
+from typing import Never, cast
 
 import pyarrow as pa
 import pytest

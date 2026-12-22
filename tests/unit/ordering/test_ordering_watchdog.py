@@ -6,7 +6,7 @@ from types import SimpleNamespace
 from typing import cast
 
 from hierachain.consensus.ordering.block_manager import OrderingBlockManager
-from hierachain.consensus.ordering.lifecycle import OrderingLifecycleMixin, OrderingLifecycleHost
+from hierachain.consensus.ordering.lifecycle import OrderingLifecycleHost, OrderingLifecycleMixin
 from hierachain.consensus.ordering.service import OrderingService
 from hierachain.consensus.ordering.types import OrderingStatus
 

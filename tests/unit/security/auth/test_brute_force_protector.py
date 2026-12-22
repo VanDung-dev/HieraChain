@@ -17,7 +17,6 @@ from hierachain.security import BruteForceProtector
 from hierachain.security.verify import APIKeyVerifier
 from tests.support.clock import ManualClock
 
-
 # --- Fixtures ---
 
 @pytest.fixture

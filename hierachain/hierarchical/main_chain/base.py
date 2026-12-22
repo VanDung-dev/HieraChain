@@ -24,10 +24,9 @@ from hierachain.core.block import Block
 from hierachain.core.blockchain import Blockchain, BlockchainStats
 from hierachain.core.event_contract import event_timestamp
 from hierachain.core.identity_loader import NodeIdentity
-from hierachain.core.proof_contract import ProofMetadata
-from hierachain.core.proof_contract import find_proof_at_index, iter_proof_events
-from hierachain.core.utils import get_block_events
+from hierachain.core.proof_contract import ProofMetadata, find_proof_at_index, iter_proof_events
 from hierachain.core.utils import (
+    get_block_events,
     sanitize_metadata_for_main_chain,
     validate_proof_metadata,
 )

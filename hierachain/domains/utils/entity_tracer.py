@@ -9,8 +9,7 @@ across multiple Sub-Chains while maintaining Ledger guidelines.
 import time
 from collections import defaultdict
 from collections.abc import Mapping, Sequence
-from typing import Literal, NotRequired, TypedDict
-from typing import Protocol
+from typing import Literal, NotRequired, Protocol, TypedDict
 
 from hierachain.core.event_contract import event_timestamp
 from hierachain.domains.utils.lifecycle import (

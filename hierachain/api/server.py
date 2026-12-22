@@ -36,7 +36,8 @@ from hierachain.adapters.database.auth_state import (
 )
 from hierachain.api.admin.endpoints import router as admin_router
 from hierachain.api.business.router import business_router
-from hierachain.api.internal import anchor_router, router as internal_router
+from hierachain.api.internal import anchor_router
+from hierachain.api.internal import router as internal_router
 from hierachain.api.ledger.depds import close_hierarchy_manager
 from hierachain.api.ledger.router import ledger_router
 from hierachain.api.middleware import (
@@ -47,6 +48,7 @@ from hierachain.api.middleware import (
 )
 from hierachain.api.websocket.manager import ws_manager
 from hierachain.config.logging import LOGGING_CONFIG
+from hierachain.config.serialization import loads_json
 from hierachain.config.settings import (
     CORSConfig,
     Settings,
@@ -56,7 +58,6 @@ from hierachain.config.settings import (
 )
 from hierachain.security.key_manager import KeyManager
 from hierachain.security.verify.api_key_verifier import APIKeyVerifier, require_admin_access
-from hierachain.config.serialization import loads_json
 
 logger = logging.getLogger(__name__)
 

@@ -24,20 +24,25 @@ from hierachain.consensus.ordering.journal_lookup import JournalEventLookup
 from hierachain.consensus.ordering.lifecycle import OrderingLifecycleMixin
 from hierachain.consensus.ordering.metrics import OrderingMetrics, OrderingStatistics
 from hierachain.consensus.ordering.processor import OrderingProcessor
-from hierachain.consensus.ordering.storage import OrderingRejections, OrderingStorageHandler, has_processed_event, \
-    latest_block_of, processed_event
+from hierachain.consensus.ordering.storage import (
+    OrderingRejections,
+    OrderingStorageHandler,
+    has_processed_event,
+    latest_block_of,
+    processed_event,
+)
 from hierachain.consensus.ordering.types import (
     JOURNAL_ADMITTED_AT,
-    is_reserved_event_type,
     EventAdmission,
     EventStatus,
     EventStatusSnapshot,
+    OrderingLifecycleHost,
     OrderingNode,
     OrderingStatus,
     OrderingUnavailableError,
     PendingEvent,
+    is_reserved_event_type,
 )
-from hierachain.consensus.ordering.types import OrderingLifecycleHost
 from hierachain.consensus.ordering.utils import dump_forensic_data, generate_event_id, make_serializable
 from hierachain.core.block import Block
 from hierachain.core.event_contract import validate_event_id, validate_storable_event

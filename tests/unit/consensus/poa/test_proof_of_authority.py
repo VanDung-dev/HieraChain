@@ -484,8 +484,8 @@ def test_poa_leader_uses_membership_snapshot_for_past_height() -> None:
 
 
 def test_poa_rejects_tampered_block_header_signature() -> None:
-    from hierachain.core.cryptographic import KeyPair
     from hierachain.core.block_verifier import sign_block
+    from hierachain.core.cryptographic import KeyPair
 
     pair = KeyPair.generate()
     poa = ProofOfAuthority(name="HeaderPoA", block_interval=0.0)

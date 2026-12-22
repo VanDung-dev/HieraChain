@@ -40,13 +40,13 @@ from hierachain.hierarchical.main_chain.base import MainChain as _MainChainClass
 from hierachain.hierarchical.multi_org import MultiOrgNetwork
 
 if TYPE_CHECKING:
+    from hierachain.core.identity_loader import NodeIdentity
     from hierachain.hierarchical.channel import Channel
     from hierachain.hierarchical.hierarchy_manager.storage_factory import StorageBackend
     from hierachain.hierarchical.multi_org import Organization
     from hierachain.hierarchical.private_data import PrivateCollection
     from hierachain.hierarchical.sub_chain import SubChain
     from hierachain.hierarchical.transaction_manager import CrossChainTransactionManager
-    from hierachain.core.identity_loader import NodeIdentity
 
 
 def _build_cross_level_sync(

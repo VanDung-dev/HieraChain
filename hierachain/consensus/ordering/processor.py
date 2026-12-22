@@ -13,10 +13,10 @@ from typing import TYPE_CHECKING, cast
 from hierachain.consensus.ordering.block_manager import OrderingBlockManager
 from hierachain.consensus.ordering.recovery import OrderingRecovery
 from hierachain.consensus.ordering.storage import clear_processed_events, record_processed_event
-from hierachain.consensus.ordering.types import OrderingLifecycleHost
 from hierachain.consensus.ordering.types import (
     REJECTED_EVENT,
     EventStatus,
+    OrderingLifecycleHost,
     OrderingStatus,
     PendingEvent,
 )

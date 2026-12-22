@@ -1,19 +1,19 @@
-from collections.abc import Callable
-from typing import cast
 """P3 regressions for public data, cache, logging and reporting contracts."""
 
 import logging
+from collections.abc import Callable
+from typing import cast
 from unittest.mock import patch
 
 import pytest
 
-from hierachain.core.block import Block
-from hierachain.core.cache import AdvancedCache
 from hierachain.config.secure_logging import (
     SecureLogger,
     log_user_action,
     sanitize_for_log,
 )
+from hierachain.core.block import Block
+from hierachain.core.cache import AdvancedCache
 
 
 def test_zero_timestamp_round_trips_with_identical_hash() -> None:

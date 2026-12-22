@@ -9,8 +9,7 @@ import time
 from typing import TYPE_CHECKING, SupportsIndex, SupportsInt, cast
 
 from hierachain.consensus.ordering.processor import OrderingProcessor
-from hierachain.consensus.ordering.types import OrderingLifecycleHost
-from hierachain.consensus.ordering.types import OrderingStatus
+from hierachain.consensus.ordering.types import OrderingLifecycleHost, OrderingStatus
 
 if TYPE_CHECKING:
     pass

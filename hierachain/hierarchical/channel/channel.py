@@ -31,8 +31,8 @@ from hierachain.hierarchical.channel.types import (
 from hierachain.hierarchical.federation_records import FEDERATION_EVENT
 
 if TYPE_CHECKING:
-    from hierachain.hierarchical.private_data import PrivateCollection
     from hierachain.core.identity_loader import NodeIdentity
+    from hierachain.hierarchical.private_data import PrivateCollection
 
 logger = logging.getLogger(__name__)
 

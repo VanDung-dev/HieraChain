@@ -19,9 +19,9 @@ from hierachain.consensus.ordering.types import (
     BLOCK_CUT_EVENT,
     REJECTED_EVENT,
     EventStatus,
+    OrderingLifecycleHost,
     PendingEvent,
 )
-from hierachain.consensus.ordering.types import OrderingLifecycleHost
 from hierachain.consensus.ordering.utils import generate_event_id, make_serializable
 from hierachain.core.event_contract import EventStorageError, validate_storable_event
 

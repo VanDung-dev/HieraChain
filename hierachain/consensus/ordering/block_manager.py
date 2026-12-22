@@ -10,8 +10,12 @@ from collections.abc import Mapping
 from queue import Queue
 from typing import TYPE_CHECKING, SupportsFloat, SupportsIndex
 
-from hierachain.consensus.ordering.types import BLOCK_CUT_EVENT, OrderingPausedError, OrderingStatus
-from hierachain.consensus.ordering.types import OrderingLifecycleHost
+from hierachain.consensus.ordering.types import (
+    BLOCK_CUT_EVENT,
+    OrderingLifecycleHost,
+    OrderingPausedError,
+    OrderingStatus,
+)
 from hierachain.core.block import Block
 from hierachain.core.block_verifier import sign_block
 from hierachain.core.identity_loader import block_signer
