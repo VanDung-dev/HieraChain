@@ -7,7 +7,7 @@ import threading
 import time
 import uuid
 from collections.abc import Callable
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, cast
 
 from fastapi import APIRouter, Depends, HTTPException, Request, status
 from starlette.concurrency import run_in_threadpool
@@ -20,17 +20,18 @@ from hierachain.api.admin.schemas import (
     VerifyIdentityResponse,
 )
 from hierachain.api.ledger.access import require_chain_write
+from hierachain.api.ledger.chain_access import require_chain_management
 from hierachain.api.ledger.depds import get_hierarchy_manager
+from hierachain.config.secure_logging import SecureLogger
+from hierachain.config.serialization import loads_json
 from hierachain.config.settings import get_settings
 from hierachain.config.version import get_version
 from hierachain.consensus.ordering.types import OrderingBackpressureError, OrderingUnavailableError
 from hierachain.core.event_contract import EventConflictError, secure_event_id, validate_storable_event
 from hierachain.hierarchical.hierarchy_manager import HierarchyManager
 from hierachain.security.key_provider import CryptoError, LocalKeyProvider
-from hierachain.security.secure_logging import SecureLogger
 from hierachain.security.verify.api_key_verifier import require_admin_access, require_chain_access
 from hierachain.security.verify.signature_verifier import SignatureVerifier
-from hierachain.serialization import loads_json
 
 if TYPE_CHECKING:
     from hierachain.adapters.database.auth_state import RedisApiStateStore, SQLiteApiStateStore
@@ -180,7 +181,7 @@ def _load_trusted_sender_keys() -> frozenset[str] | None:
 
 
 def _enforce_verify_identity_rate_limit(request: Request) -> None:
-    from hierachain.security.security_utils import trusted_client_ip
+    from hierachain.core.cryptographic import trusted_client_ip
 
     client = trusted_client_ip(
         request.client.host if request.client is not None else None,
@@ -320,6 +321,38 @@ async def get_status(manager: HierarchyManager = Depends(get_hierarchy_manager))
         license_active=license_active,
         uptime=uptime_str
     )
+
+
+def _maintenance_json_safe(value: object) -> object:
+    if isinstance(value, dict):
+        return {key: _maintenance_json_safe(item) for key, item in value.items()}
+    if isinstance(value, (list, tuple)):
+        return [_maintenance_json_safe(item) for item in value]
+    if (
+        hasattr(value, "index")
+        and hasattr(value, "hash")
+        and hasattr(value, "to_event_list")
+    ):
+        return {
+            "block_index": getattr(value, "index"),
+            "block_hash": getattr(value, "hash"),
+            "events_count": len(value.to_event_list()),  # type: ignore[attr-defined]
+        }
+    if value is None or isinstance(value, (str, int, float, bool)):
+        return value
+    return str(value)
+
+
+@router.post(
+    "/maintenance/run",
+    dependencies=[Depends(require_chain_management)],
+)
+async def run_maintenance(
+    manager: HierarchyManager = Depends(get_hierarchy_manager),
+) -> dict[str, object]:
+    result = await run_in_threadpool(manager.execute_system_maintenance)
+    logger.audit(action="maintenance_run", resource="system", success=True)
+    return cast(dict[str, object], _maintenance_json_safe(dict(result)))
 
 
 @router.post(

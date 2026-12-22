@@ -13,12 +13,11 @@ from hierachain.api.ledger.access import authenticated_user_id, require_chain_re
 from hierachain.api.ledger.chain_access import require_chain_management
 from hierachain.api.ledger.depds import get_hierarchy_manager
 from hierachain.api.ledger.schemas import ChainInfoResponse, ChainStatsResponse
+from hierachain.config.secure_logging import SecureLogger
 from hierachain.core.blockchain import Blockchain
 from hierachain.hierarchical.hierarchy_manager import HierarchyManager
-from hierachain.hierarchical.main_chain import MainChain
 from hierachain.hierarchical.sub_chain import SubChain
 from hierachain.security.sanitization import sanitize_string
-from hierachain.security.secure_logging import SecureLogger
 from hierachain.security.verify.api_key_verifier import require_chain_access
 
 router = APIRouter(tags=["HieraChain"])

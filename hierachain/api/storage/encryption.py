@@ -15,8 +15,8 @@ from cryptography.hazmat.primitives import hashes
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 from cryptography.hazmat.primitives.kdf.pbkdf2 import PBKDF2HMAC
 
-from hierachain.security.secure_logging import SecureLogger
-from hierachain.serialization import JSONValue, dumps_canonical_json, loads_json
+from hierachain.config.secure_logging import SecureLogger
+from hierachain.config.serialization import JSONValue, dumps_canonical_json, loads_json
 
 logger = SecureLogger("hierachain.storage.encryption")
 

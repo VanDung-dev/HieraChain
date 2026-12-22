@@ -12,8 +12,7 @@ from dataclasses import dataclass, field
 from datetime import datetime
 from typing import TypedDict
 
-from hierachain.serialization import dumps_json
-
+from hierachain.config.serialization import dumps_json
 from .builders import WebSocketMessageType, build_event_message
 from .handlers import ConnectionHealthHandler, PingLoopRunner
 from .registry import (
@@ -23,7 +22,7 @@ from .registry import (
     WebSocketTransport,
     create_connection,
 )
-from .subscriptions import SubscriptionManager, SubscriptionStats, reset_subscription
+from .subscriptions import SubscriptionManager, SubscriptionStats
 
 logger = logging.getLogger(__name__)
 
@@ -85,6 +84,7 @@ class WebSocketManager:
         
         # Background tasks
         self._ping_runner: PingLoopRunner | None = None
+        self._ping_task_handle: asyncio.Task[None] | None = None
         self._running: bool = False
         
     @property
@@ -115,16 +115,14 @@ class WebSocketManager:
     @property
     def _ping_task(self) -> asyncio.Task[None] | None:
         """Backward compatibility property for _ping_task."""
-        if self._ping_runner and self._ping_runner.task:
-            return self._ping_runner.task
-        return None
+        return self._ping_task_handle
         
     async def start(self) -> None:
         """Start the WebSocket manager"""
         self._running = True
         runner = PingLoopRunner(self._health_handler)
         self._ping_runner = runner
-        await runner.start(
+        self._ping_task_handle = await runner.start(
             self._registry.get_all,
             self.disconnect
         )
@@ -136,6 +134,7 @@ class WebSocketManager:
         
         if self._ping_runner:
             await self._ping_runner.stop()
+        self._ping_task_handle = None
                 
         await self._registry.close_all()
         self._subscriptions.clear()
@@ -158,10 +157,15 @@ class WebSocketManager:
             if self._registry.is_full():
                 raise Exception("Maximum connections reached")
             
-            conn = create_connection(connection_id, websocket, chain_name, auth_token)
-            conn.authorize_chain = authorize_chain
-            conn.authorize_resource = authorize_resource
-            if chain_name != "all" and authorize_chain is not None and not authorize_chain(chain_name):
+            conn = create_connection(
+                connection_id,
+                websocket,
+                chain_name,
+                auth_token,
+                authorize_chain=authorize_chain,
+                authorize_resource=authorize_resource,
+            )
+            if chain_name != "all" and not conn.allows_chain(chain_name):
                 raise PermissionError("Access to this chain is not permitted")
             await self._registry.add(connection_id, conn)
             
@@ -179,12 +183,13 @@ class WebSocketManager:
             if not conn:
                 return
             
-            sub = conn.subscription
-            
+            chain_name = conn.chain_name()
+            event_types = conn.event_types()
+
             # Unregister subscription
-            self._subscriptions.unsubscribe_from_chain(connection_id, sub.chain_name)
+            self._subscriptions.unsubscribe_from_chain(connection_id, chain_name)
             self._subscriptions.unsubscribe_from_all_event_types(
-                connection_id, sub.chain_name, sub.event_types
+                connection_id, chain_name, event_types
             )
             self._subscriptions.remove_from_all(connection_id)
             
@@ -206,22 +211,23 @@ class WebSocketManager:
             if not conn:
                 return False
 
-            if chain_name != "all" and conn.authorize_chain is not None and not conn.authorize_chain(chain_name):
+            if chain_name != "all" and not conn.allows_chain(chain_name):
                 return False
             
-            old_chain = conn.subscription.chain_name
+            old_chain = conn.chain_name()
+            old_event_types = conn.event_types()
             new_event_types = set(event_types) if event_types else set()
             
             # Remove from old subscriptions
             self._subscriptions.unsubscribe_from_chain(connection_id, old_chain)
             self._subscriptions.unsubscribe_from_all_event_types(
-                connection_id, old_chain, conn.subscription.event_types
+                connection_id, old_chain, old_event_types
             )
             
             # Update subscription
-            conn.subscription.chain_name = chain_name
-            if event_types:
-                conn.subscription.event_types = new_event_types
+            conn.update_subscription(
+                chain_name, new_event_types if event_types else None
+            )
                 
             # Add to new subscriptions
             self._subscriptions.subscribe_to_chain(connection_id, chain_name)
@@ -240,13 +246,13 @@ class WebSocketManager:
             if not conn:
                 return False
             
-            sub = conn.subscription
-            
-            self._subscriptions.unsubscribe_from_chain(connection_id, sub.chain_name)
+            chain_name = conn.chain_name()
+            event_types = conn.event_types()
+            self._subscriptions.unsubscribe_from_chain(connection_id, chain_name)
             self._subscriptions.unsubscribe_from_all_event_types(
-                connection_id, sub.chain_name, sub.event_types
+                connection_id, chain_name, event_types
             )
-            reset_subscription(sub)
+            conn.reset_subscription()
             
             return True
 
@@ -271,18 +277,9 @@ class WebSocketManager:
             if conn and not conn.is_closed:
                 try:
                     target_chain = chain_name or message.get("chain_name")
-                    if isinstance(target_chain, str) and conn.authorize_resource is not None:
-                        if not conn.authorize_resource(target_chain, is_channel):
-                            continue
-                    elif is_channel:
+                    if not conn.allows_broadcast(target_chain, message.get("type"), is_channel):
                         continue
-                    elif conn.authorize_chain is not None:
-                        if isinstance(target_chain, str):
-                            if not conn.authorize_chain(target_chain):
-                                continue
-                        elif message.get("type") in {"block_added", "event", "chain_status"}:
-                            continue
-                    await conn.websocket.send_text(message_json)
+                    await conn.send_text(message_json)
                 except Exception as e:
                     logger.error(f"Broadcast error to {connection_id}: {e}")
 
@@ -308,7 +305,7 @@ class WebSocketManager:
             return False
             
         try:
-            await conn.websocket.send_text(dumps_json(message))
+            await conn.send_text(dumps_json(message))
             return True
         except Exception as e:
             logger.error(f"Send error to {connection_id}: {e}")
@@ -322,12 +319,13 @@ class WebSocketManager:
         if not conn:
             return None
             
+        snapshot = conn.subscription_snapshot()
         return {
             "connection_id": connection_id,
-            "chain_name": conn.subscription.chain_name,
-            "event_types": list(conn.subscription.event_types),
-            "subscribed_at": conn.subscription.subscribed_at.isoformat(),
-            "metadata": conn.subscription.metadata
+            "chain_name": str(snapshot["chain_name"]),
+            "event_types": list(snapshot["event_types"]),
+            "subscribed_at": str(snapshot["subscribed_at"]),
+            "metadata": dict(snapshot["metadata"]),
         }
         
     def get_stats(self) -> WebSocketStats:

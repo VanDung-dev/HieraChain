@@ -8,7 +8,7 @@ import time
 import click
 
 from hierachain.cli.store import get_sub_chain
-from hierachain.serialization import JSONObject, loads_json
+from hierachain.config.serialization import JSONObject, loads_json
 
 
 @click.group()

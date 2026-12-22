@@ -16,7 +16,7 @@ from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field, ValidationInfo, field_validator, model_validator
 
-from hierachain.serialization import dumps_json
+from hierachain.config.serialization import dumps_json
 
 
 class EventRequest(BaseModel):

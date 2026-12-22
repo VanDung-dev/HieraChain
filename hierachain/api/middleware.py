@@ -24,7 +24,7 @@ from hierachain.adapters.database.redis_rate_limiter import (
     RateLimiterBackendError,
     RedisRateLimiter,
 )
-from hierachain.security.security_utils import trusted_client_ip
+from hierachain.core.cryptographic import trusted_client_ip
 from hierachain.security.verify.api_key_verifier import record_rate_rejection
 
 if TYPE_CHECKING:

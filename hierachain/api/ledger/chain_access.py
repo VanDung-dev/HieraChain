@@ -5,8 +5,8 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from hierachain.api.ledger.access import authenticated_user_id
 from hierachain.api.ledger.depds import get_hierarchy_manager
+from hierachain.config.secure_logging import SecureLogger
 from hierachain.hierarchical.hierarchy_manager import HierarchyManager
-from hierachain.security.secure_logging import SecureLogger
 from hierachain.security.verify.api_key_verifier import (
     ResourcePermissionChecker,
     require_chain_access,

@@ -9,9 +9,9 @@ import time
 
 from fastapi import Depends, HTTPException, status
 
+from hierachain.core.identity_loader import load_node_identity
 from hierachain.domains.utils.entity_tracer import EntityTracer
 from hierachain.hierarchical.hierarchy_manager import HierarchyManager
-from hierachain.security.identity_loader import load_node_identity
 
 _hierarchy_manager: HierarchyManager | None = None
 _entity_tracer: EntityTracer | None = None

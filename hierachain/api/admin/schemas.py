@@ -4,7 +4,7 @@ Pydantic schemas for API admin requests and responses (System Management)
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
-from hierachain.serialization import dumps_json
+from hierachain.config.serialization import dumps_json
 
 
 class VerifyIdentityRequest(BaseModel):

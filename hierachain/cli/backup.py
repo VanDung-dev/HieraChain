@@ -1,7 +1,6 @@
 """Offline backup/restore with a SHA-256 manifest for a node data directory."""
 
 import hashlib
-import json
 import os
 import shutil
 import time
@@ -12,7 +11,7 @@ from typing import TYPE_CHECKING, cast
 if TYPE_CHECKING:
     from hierachain.hierarchical.hierarchy_manager import HierarchyManager
 
-from hierachain.serialization import dumps_json, loads_json
+from hierachain.config.serialization import dumps_json, loads_json
 
 MANIFEST_NAME = "manifest.json"
 EXTERNAL_DIR = "external"

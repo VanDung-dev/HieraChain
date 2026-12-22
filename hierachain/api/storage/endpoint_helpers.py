@@ -7,7 +7,7 @@ in FastAPI endpoints with BackgroundTasks support.
 
 import asyncio
 from collections.abc import Mapping
-from typing import TYPE_CHECKING, cast
+from typing import Protocol, cast
 
 from fastapi import BackgroundTasks
 
@@ -17,12 +17,16 @@ from hierachain.api.storage.ipfs_client import (
     create_ipfs_client_from_env,
 )
 from hierachain.api.storage.utils import CIDFields, is_cid_string
+from hierachain.config.secure_logging import SecureLogger
+from hierachain.config.serialization import JSONValue
 from hierachain.config.settings import settings
-from hierachain.security.secure_logging import SecureLogger
-from hierachain.serialization import JSONValue
 
-if TYPE_CHECKING:
-    from hierachain.api.ledger.schemas import EventRequest
+
+class EventDetailsSource(Protocol):
+    details: dict[str, object] | None
+    details_cid: str | None
+    details_nonce: str | None
+    details_metadata: dict[str, object] | None
 
 logger = SecureLogger("hierachain.storage.endpoint_helpers")
 
@@ -154,7 +158,7 @@ async def download_from_ipfs(
 
 
 def process_event_details(
-    event_request: "EventRequest",
+    event_request: EventDetailsSource,
     background_tasks: BackgroundTasks | None = None
 ) -> tuple[dict[str, object] | None, CIDFields | None]:
     """

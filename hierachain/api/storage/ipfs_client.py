@@ -16,8 +16,8 @@ from typing import NotRequired, Self, TypedDict
 import httpx
 
 from hierachain.api.storage.encryption import AESEncryption, EncryptionError
-from hierachain.security.secure_logging import SecureLogger
-from hierachain.serialization import (
+from hierachain.config.secure_logging import SecureLogger
+from hierachain.config.serialization import (
     JSONObject,
     JSONValue,
     dumps_canonical_json,

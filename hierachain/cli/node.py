@@ -6,8 +6,8 @@ import os
 
 import click
 
+from hierachain.config.serialization import dumps_json
 from hierachain.config.settings import settings
-from hierachain.serialization import dumps_json
 
 
 @click.group(name="node")

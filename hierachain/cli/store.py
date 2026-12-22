@@ -10,9 +10,9 @@ from typing import TYPE_CHECKING, TypedDict, cast
 import click
 from click.core import ParameterSource
 
+from hierachain.config.serialization import loads_json
 from hierachain.config.settings import settings
 from hierachain.config.storage import storage_backend_from_url
-from hierachain.serialization import loads_json
 
 if TYPE_CHECKING:
     from hierachain.domains.chains.domain_chain import DomainChain

@@ -6,6 +6,7 @@ import logging
 from collections.abc import Mapping
 from http import HTTPStatus
 
+from hierachain.config.serialization import JSONValue, loads_json
 from hierachain.sdk.exceptions import (
     CircuitOpenError,
     HieraChainAPIError,
@@ -13,7 +14,6 @@ from hierachain.sdk.exceptions import (
     ServiceUnavailableError,
 )
 from hierachain.sdk.types import CircuitBreaker, CircuitState, HieraChainClientConfig
-from hierachain.serialization import JSONValue, loads_json
 
 logger = logging.getLogger(__name__)
 

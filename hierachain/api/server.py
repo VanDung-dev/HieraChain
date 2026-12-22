@@ -56,7 +56,7 @@ from hierachain.config.settings import (
 )
 from hierachain.security.key_manager import KeyManager
 from hierachain.security.verify.api_key_verifier import APIKeyVerifier, require_admin_access
-from hierachain.serialization import loads_json
+from hierachain.config.serialization import loads_json
 
 logger = logging.getLogger(__name__)
 
@@ -67,6 +67,7 @@ EXEMPT_PATHS = {
     "/api/business/health",
     "/api/admin/verify-identity",
     "/internal/pof/endorse",
+    "/internal/pof/append",
     "/docs",
     "/redoc",
     "/openapi.json",
@@ -156,7 +157,7 @@ async def lifespan(_app: FastAPI) -> AsyncIterator[None]:
 
     settings = get_settings()
     _validate_api_runtime(settings)
-    from hierachain.security.identity_loader import require_block_identity
+    from hierachain.core.identity_loader import require_block_identity
 
     require_block_identity()
     backend = settings.STORAGE_BACKEND
@@ -415,10 +416,7 @@ def register_routers(fast_app: FastAPI) -> None:
     _register_api_router(fast_app, ledger_router, "ledger")
     _register_api_router(fast_app, business_router, "business")
     _register_api_router(fast_app, admin_router, "admin")
-    if get_settings().env == "production":
-        logger.warning("PoF internal endorsement router is not registered in production")
-    else:
-        _register_api_router(fast_app, internal_router, "internal")
+    _register_api_router(fast_app, internal_router, "internal")
     _register_api_router(fast_app, anchor_router, "remote-mainchain")
     _register_websocket_router(fast_app)
     _register_root_endpoint(fast_app)
@@ -483,7 +481,9 @@ def create_app() -> FastAPI:
 
     add_security_headers(fast_app, settings.env in ("dev", "development"))
     add_request_logging(fast_app)
-    add_rate_limit(fast_app, settings, EXEMPT_PATHS - {"/internal/pof/endorse"})
+    add_rate_limit(
+        fast_app, settings, EXEMPT_PATHS - {"/internal/pof/endorse", "/internal/pof/append"}
+    )
     add_payload_limit(fast_app)
 
     register_routers(fast_app)
@@ -535,6 +535,8 @@ def run_server() -> None:
     api_config = settings.get_api_config()
     is_debug = settings.LOG_LEVEL == "DEBUG"
 
+    ssl_certfile = os.getenv("HRC_API_SSL_CERTFILE", "").strip()
+    ssl_keyfile = os.getenv("HRC_API_SSL_KEYFILE", "").strip()
     uvicorn.run(
         "hierachain.api.server:app",
         host=api_config["host"],
@@ -549,6 +551,8 @@ def run_server() -> None:
         limit_concurrency=int(os.getenv("HRC_API_LIMIT_CONCURRENCY", "500")),
         headers=[("Server", "HieraChain")],
         proxy_headers=True,
+        ssl_certfile=ssl_certfile or None,
+        ssl_keyfile=ssl_keyfile or None,
         forwarded_allow_ips=api_config.get("trusted_proxies", "127.0.0.1")
     )
 

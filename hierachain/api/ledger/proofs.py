@@ -12,8 +12,8 @@ from hierachain.api.ledger.access import require_chain_proof
 from hierachain.api.ledger.depds import get_hierarchy_manager
 from hierachain.api.ledger.schemas import ProofSubmissionResponse
 from hierachain.cluster.cross_level_sync_types import ProofAnchorConflict
+from hierachain.config.secure_logging import SecureLogger
 from hierachain.hierarchical.hierarchy_manager import HierarchyManager
-from hierachain.security.secure_logging import SecureLogger
 
 router = APIRouter(tags=["HieraChain"])
 api_logger = SecureLogger("hierachain.api.ledger")
@@ -50,7 +50,7 @@ def _submit_proof(chain_name: str, manager: HierarchyManager) -> ProofSubmission
                 raise HTTPException(
                     status_code=500, detail="Failed to submit proof to main chain"
                 )
-            proof = main_chain.latest_proofs.get(chain_name)
+            proof = main_chain.latest_proof_receipt(chain_name)
             if proof is None:
                 raise HTTPException(status_code=500, detail="Durable MainChain proof is unavailable")
             if proof.get("proof_hash") != tip.hash:

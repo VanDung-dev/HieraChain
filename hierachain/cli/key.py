@@ -7,7 +7,7 @@ import os
 import click
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 
-from hierachain.serialization import dumps_json, loads_json
+from hierachain.config.serialization import dumps_json, loads_json
 
 
 @click.group()

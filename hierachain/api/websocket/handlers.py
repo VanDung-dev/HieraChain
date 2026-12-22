@@ -11,7 +11,7 @@ from collections.abc import Awaitable, Callable, Mapping
 from datetime import datetime
 
 from hierachain.api.websocket.registry import WebSocketConnection, WebSocketTransport
-from hierachain.serialization import dumps_json
+from hierachain.config.serialization import dumps_json
 
 logger = logging.getLogger(__name__)
 
@@ -27,7 +27,7 @@ class ConnectionHealthHandler:
         self.ping_interval: int = ping_interval
         self.ping_timeout: int = ping_timeout
     
-    async def ping_connection(self, websocket: WebSocketTransport, connection_id: str) -> bool:
+    async def ping_connection(self, websocket: WebSocketConnection | WebSocketTransport, connection_id: str) -> bool:
         """
         Ping a single connection.
         
@@ -35,8 +35,13 @@ class ConnectionHealthHandler:
             True if ping successful, False otherwise
         """
         try:
+            send_text = (
+                websocket.send_text
+                if isinstance(websocket, WebSocketConnection)
+                else websocket.send_text
+            )
             await asyncio.wait_for(
-                websocket.send_text(dumps_json({
+                send_text(dumps_json({
                     "type": "ping",
                     "timestamp": datetime.now().isoformat()
                 })),
@@ -54,7 +59,7 @@ class ConnectionHealthHandler:
         if conn.is_closed:
             return True
         
-        is_alive = await self.ping_connection(conn.websocket, connection_id)
+        is_alive = await self.ping_connection(conn, connection_id)
         return not is_alive
 
     @staticmethod
@@ -109,17 +114,16 @@ class PingLoopRunner:
         self,
         active_connections_getter: Callable[[], Mapping[str, WebSocketConnection]],
         disconnect_callback: Callable[[str], Awaitable[None]]
-    ) -> None:
+    ) -> asyncio.Task[None]:
         """Start the ping loop."""
         self._running = True
         self._task = asyncio.create_task(
             self._run_loop(active_connections_getter, disconnect_callback)
         )
-    
-    @property
-    def task(self) -> asyncio.Task[None] | None:
-        """Get the current ping task."""
         return self._task
+
+    def is_running(self) -> bool:
+        return self._task is not None and not self._task.done()
     
     async def stop(self) -> None:
         """Stop the ping loop."""

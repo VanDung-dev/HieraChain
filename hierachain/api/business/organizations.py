@@ -12,13 +12,13 @@ from hierachain.api.business.schemas import (
     OrganizationResponse,
 )
 from hierachain.api.ledger.depds import get_hierarchy_manager
+from hierachain.config.secure_logging import SecureLogger
 from hierachain.hierarchical.hierarchy_manager import HierarchyManager
 from hierachain.hierarchical.hierarchy_manager.organization import (
     _is_organization_admin,
 )
 from hierachain.hierarchical.types import OrganizationError
 from hierachain.security.sanitization import sanitize_string
-from hierachain.security.secure_logging import SecureLogger
 from hierachain.security.verify.api_key_verifier import (
     ResourcePermissionChecker,
     require_chain_access,

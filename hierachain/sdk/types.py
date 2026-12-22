@@ -14,7 +14,7 @@ from dataclasses import dataclass, field
 from enum import Enum
 from typing import Self
 
-from hierachain.serialization import JSONObject, JSONValue, require_json_object, require_json_string
+from hierachain.config.serialization import JSONObject, JSONValue, require_json_object, require_json_string
 
 logger = logging.getLogger(__name__)
 

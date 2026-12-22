@@ -7,23 +7,27 @@ import time
 from typing import TYPE_CHECKING
 
 from fastapi import APIRouter, Depends, HTTPException, Request, status
+from fastapi.responses import JSONResponse
 
 from hierachain.api.ledger.access import enforce_chain_access
 from hierachain.api.ledger.depds import get_hierarchy_manager
 from hierachain.cluster.cross_level_sync_types import ProofAnchorConflict
+from hierachain.config.secure_logging import SecureLogger
+from hierachain.config.serialization import require_json_int, require_json_object, require_json_string
 from hierachain.config.settings import get_settings
 from hierachain.consensus.ordering.storage import _block_from_dict
 from hierachain.consensus.proof_of_federation import (
     ProofOfFederation,
     _strip_endorsements,
+    _trailing_endorsements,
+    validators_from_env,
 )
 from hierachain.core.block import Block
+from hierachain.core.block_verifier import get_block_verifier
 from hierachain.core.proof_contract import find_proof_at_index, iter_proof_events, registration_matches
 from hierachain.core.utils import sanitize_metadata_for_main_chain
-from hierachain.network.remote_anchor import AnchorReceipt, verify_anchor_signature
-from hierachain.security.secure_logging import SecureLogger
+from hierachain.network.remote_anchor import AnchorReceipt, _public_key_hex, verify_anchor_signature
 from hierachain.security.verify.api_key_verifier import require_proof_access
-from hierachain.serialization import require_json_int, require_json_object, require_json_string
 
 api_logger = SecureLogger("hierachain.api.internal")
 
@@ -47,33 +51,79 @@ def _previous_block(chain: object, index: int) -> Block | None:
     return previous
 
 
-@router.post("/pof/endorse", response_model=None)
-async def endorse_pof(
+def _pof_transport_entries() -> tuple[str, dict[str, str]]:
+    global_token = get_settings().POF_TRANSPORT_TOKEN
+    try:
+        configured_validators = validators_from_env()
+    except ValueError:
+        configured_validators = {}
+    peer_tokens = {
+        leader_id: entry.get("transport_token", "")
+        for leader_id, entry in configured_validators.items()
+        if entry.get("transport_token", "")
+    }
+    return global_token, peer_tokens
+
+
+def _accepted_pof_tokens(
+    allowed_leaders: tuple[str, ...] = (),
+) -> list[str]:
+    global_token, peer_tokens = _pof_transport_entries()
+    if not allowed_leaders:
+        tokens = [global_token] if global_token else []
+        tokens.extend(peer_tokens.values())
+        return tokens
+    allowed_tokens = [global_token] if global_token else []
+    for leader_id in allowed_leaders:
+        peer_token = peer_tokens.get(leader_id, "")
+        if peer_token:
+            allowed_tokens.append(peer_token)
+    return allowed_tokens
+
+
+def _require_pof_transport(
     request: Request,
-    manager: HierarchyManager = Depends(get_hierarchy_manager),
-) -> dict[str, object]:
-    token = get_settings().POF_TRANSPORT_TOKEN
-    if not token:
+    unavailable_detail: str,
+    allowed_leaders: tuple[str, ...] = (),
+) -> None:
+    accepted_tokens = _accepted_pof_tokens(allowed_leaders)
+    if not accepted_tokens:
         raise HTTPException(
             status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
-            detail="PoF endorsement transport is not configured",
+            detail=unavailable_detail,
         )
-    if not hmac.compare_digest(request.headers.get("X-PoF-Token", ""), token):
+    provided_token = request.headers.get("X-PoF-Token", "")
+    if not any(
+        hmac.compare_digest(provided_token, accepted) for accepted in accepted_tokens
+    ):
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail="Invalid PoF transport token",
         )
+
+
+def _endorsement_leader_id(block: Block) -> str | None:
+    endorsements = _trailing_endorsements(block)
+    if not endorsements:
+        return None
+    leader_id = endorsements[0].get("leader_id")
+    return leader_id if isinstance(leader_id, str) and leader_id else None
+
+
+async def _parse_pof_request(
+    request: Request, invalid_detail: str
+) -> tuple[dict[str, object], str, Block]:
     try:
         body = await request.json()
     except ValueError as exc:
         raise HTTPException(
             status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
-            detail="Invalid endorsement request body",
+            detail=invalid_detail,
         ) from exc
     if not isinstance(body, dict):
         raise HTTPException(
             status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
-            detail="Invalid endorsement request body",
+            detail=invalid_detail,
         )
     chain_name = body.get("chain_name")
     proposal_data = body.get("block")
@@ -89,7 +139,12 @@ async def endorse_pof(
             status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
             detail="Invalid endorsement proposal block",
         ) from exc
+    return body, chain_name, proposal
 
+
+def _resolve_pof_chain(
+    manager: HierarchyManager, chain_name: str, not_found_detail: str
+) -> object:
     if chain_name == manager.main_chain.name:
         chain: object = manager.main_chain
     else:
@@ -97,26 +152,109 @@ async def endorse_pof(
     if chain is None:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
-            detail="Unknown chain for PoF endorsement",
+            detail=not_found_detail,
         )
+    return chain
+
+
+def _require_pof_consensus(chain: object) -> ProofOfFederation:
     consensus = getattr(chain, "consensus", None)
     if not isinstance(consensus, ProofOfFederation):
         raise HTTPException(
             status_code=status.HTTP_409_CONFLICT,
             detail="Chain does not use ProofOfFederation",
         )
+    return consensus
+
+
+def _tip_info(chain: object) -> dict[str, object]:
+    blocks = getattr(chain, "chain", None)
+    if not isinstance(blocks, list) or not blocks:
+        return {"tip_index": -1, "tip_hash": ""}
+    tip = blocks[-1]
+    if not isinstance(tip, Block):
+        return {"tip_index": -1, "tip_hash": ""}
+    return {"tip_index": tip.index, "tip_hash": tip.hash}
+
+
+def _adopt_leader_genesis(
+    chain: object, proposal: Block, previous_data: object
+) -> Block | None:
+    blocks = getattr(chain, "chain", None)
+    if not isinstance(blocks, list) or len(blocks) != 1 or not isinstance(previous_data, dict):
+        return None
+    try:
+        candidate = Block.from_dict(previous_data)
+    except (KeyError, TypeError, ValueError):
+        return None
+    if (
+        candidate.index != 0
+        or candidate.previous_hash not in {"0", "0" * 64}
+        or candidate.hash != proposal.previous_hash
+        or not candidate.validate_structure()
+    ):
+        return None
+    trusted_keys = getattr(chain, "trusted_public_keys", None)
+    if not isinstance(trusted_keys, dict) or not candidate.creator_id:
+        return None
+    public_key = trusted_keys.get(candidate.creator_id)
+    if public_key is None:
+        return None
+    if not get_block_verifier().verify_block(
+        candidate, None, public_key=public_key
+    ).is_valid:
+        return None
+
+    def _replace() -> Block:
+        blocks[0] = candidate
+        rebuild = getattr(chain, "_rebuild_event_indexes", None)
+        if callable(rebuild):
+            rebuild()
+        return candidate
+
+    lock = getattr(chain, "lock", None)
+    if lock is not None:
+        with lock:
+            return _replace()
+    return _replace()
+
+
+@router.post("/pof/endorse", response_model=None)
+async def endorse_pof(
+    request: Request,
+    manager: HierarchyManager = Depends(get_hierarchy_manager),
+) -> dict[str, object]:
+    _require_pof_transport(request, "PoF endorsement transport is not configured")
+    body, chain_name, proposal = await _parse_pof_request(
+        request, "Invalid endorsement request body"
+    )
+    chain = _resolve_pof_chain(manager, chain_name, "Unknown chain for PoF endorsement")
+    consensus = _require_pof_consensus(chain)
     own_id = consensus.own_leader_id()
     if own_id is None:
         raise HTTPException(
             status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
             detail="This node has no configured PoF leader identity",
         )
+    requester_id = _endorsement_leader_id(proposal)
+    allowed_leaders = (own_id,) if requester_id is None else (own_id, requester_id)
+    _require_pof_transport(
+        request, "PoF endorsement transport is not configured", allowed_leaders
+    )
     previous_block = _previous_block(chain, proposal.index)
     if proposal.index > 0 and previous_block is None:
         raise HTTPException(
             status_code=status.HTTP_409_CONFLICT,
             detail="PoF endorsement refused",
         )
+    if (
+        proposal.index > 0
+        and previous_block is not None
+        and previous_block.hash != proposal.previous_hash
+    ):
+        adopted = _adopt_leader_genesis(chain, proposal, body.get("previous_block"))
+        if adopted is not None:
+            previous_block = adopted
     if not consensus.verify_endorsement_proposal(proposal, previous_block):
         api_logger.audit(
             action="pof_endorse", resource="endorsement", success=False,
@@ -141,6 +279,75 @@ async def endorse_pof(
     return details
 
 
+@router.post("/pof/append", response_model=None)
+async def append_pof_block(
+    request: Request,
+    manager: HierarchyManager = Depends(get_hierarchy_manager),
+) -> dict[str, object] | JSONResponse:
+    _require_pof_transport(request, "PoF append transport is not configured")
+    _body, chain_name, block = await _parse_pof_request(
+        request, "Invalid append request body"
+    )
+    chain = _resolve_pof_chain(manager, chain_name, "Unknown chain for PoF append")
+    consensus = _require_pof_consensus(chain)
+    own_id = consensus.own_leader_id()
+    requester_id = _endorsement_leader_id(block)
+    allowed_leaders = tuple(
+        leader_id for leader_id in (own_id, requester_id) if leader_id is not None
+    )
+    _require_pof_transport(
+        request, "PoF append transport is not configured", allowed_leaders
+    )
+    if chain is not manager.main_chain:
+        return JSONResponse(
+            status_code=status.HTTP_409_CONFLICT,
+            content={"detail": "PoF block append is supported for MainChain only", **_tip_info(chain)},
+        )
+    tip_info = _tip_info(chain)
+    tip_index = tip_info["tip_index"]
+    tip_hash = tip_info["tip_hash"]
+    if isinstance(tip_index, int) and block.index == tip_index:
+        if block.hash == tip_hash:
+            return {"status": "exists", **tip_info}
+        return JSONResponse(
+            status_code=status.HTTP_409_CONFLICT,
+            content={"detail": "Conflicting block already exists at this height", **tip_info},
+        )
+    if (
+        not isinstance(tip_index, int)
+        or block.index != tip_index + 1
+        or block.previous_hash != tip_hash
+    ):
+        return JSONResponse(
+            status_code=status.HTTP_409_CONFLICT,
+            content={"detail": "Block does not extend the local tip", **tip_info},
+        )
+    is_valid_new_block = getattr(chain, "is_valid_new_block", None)
+    if callable(is_valid_new_block) and not is_valid_new_block(block):
+        return JSONResponse(
+            status_code=status.HTTP_409_CONFLICT,
+            content={"detail": "PoF block validation failed", **_tip_info(chain)},
+        )
+    if getattr(chain, "proof_storage", None) is not None:
+        if not chain.persist_main_chain_blocks(block):
+            return JSONResponse(
+                status_code=status.HTTP_409_CONFLICT,
+                content={"detail": "PoF block persistence failed", **_tip_info(chain)},
+            )
+    add_block = getattr(chain, "add_block", None)
+    if not callable(add_block) or not add_block(block):
+        return JSONResponse(
+            status_code=status.HTTP_409_CONFLICT,
+            content={"detail": "PoF block validation failed", **_tip_info(chain)},
+        )
+    api_logger.audit(
+        action="pof_append", resource="block", success=True,
+        chain_name=chain_name, leader_id=block.creator_id or "",
+        block_index=block.index,
+    )
+    return {"status": "appended", **_tip_info(chain)}
+
+
 def _anchor_audit(success: bool, sub_chain_name: str, device_id: str, block_index: int) -> None:
     api_logger.audit(
         action="remote_anchor", resource="anchor", success=success,
@@ -149,7 +356,7 @@ def _anchor_audit(success: bool, sub_chain_name: str, device_id: str, block_inde
 
 
 def _bound_device_id(main_chain: MainChain, sub_chain_name: str) -> str:
-    registration = main_chain.sub_chain_metadata.get(sub_chain_name)
+    registration = main_chain.sub_chain_registration(sub_chain_name)
     if isinstance(registration, dict):
         device_id = registration.get("device_id")
         if isinstance(device_id, str):
@@ -278,7 +485,7 @@ async def submit_remote_anchor(
         )
 
     if sub_chain_name in main_chain.registered_sub_chains:
-        registration = main_chain.sub_chain_metadata.get(sub_chain_name)
+        registration = main_chain.sub_chain_registration(sub_chain_name)
         bound_device = _bound_device_id(main_chain, sub_chain_name)
         if not registration_matches(registration, sub_chain_name, domain_type) or (
             bound_device and bound_device != device_id
@@ -289,15 +496,27 @@ async def submit_remote_anchor(
                 detail="Sub-chain registration does not match anchor device",
             )
     else:
-        registered = main_chain.register_sub_chain(sub_chain_name, {
+        anchor_metadata: dict[str, object] = {
             "domain_type": domain_type,
             "sub_chain_name": sub_chain_name,
             "device_id": device_id,
             "connected_at": time.time(),
             "capabilities": ["proof_submission"],
-        })
+        }
+        try:
+            anchor_metadata["public_key"] = _public_key_hex(public_key)
+        except (TypeError, ValueError):
+            pass
+        registered = main_chain.register_sub_chain(sub_chain_name, anchor_metadata)
         if not registered:
-            registration_after = main_chain.sub_chain_metadata.get(sub_chain_name)
+            registration_getter = getattr(main_chain, "sub_chain_registration", None)
+            if callable(registration_getter):
+                registration_after = registration_getter(sub_chain_name)
+            else:
+                registrations = getattr(main_chain, "sub_chain_metadata", {})
+                registration_after = (
+                    registrations.get(sub_chain_name) if isinstance(registrations, dict) else None
+                )
             bound_device_after = _bound_device_id(main_chain, sub_chain_name)
             if sub_chain_name not in main_chain.registered_sub_chains or not registration_matches(
                 registration_after, sub_chain_name, domain_type

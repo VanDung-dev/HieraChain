@@ -11,8 +11,8 @@ from hierachain.adapters.database.postgres_adapter import PostgresAdapter
 from hierachain.adapters.database.sqlite_adapter import SQLiteAdapter
 from hierachain.config.settings import settings
 from hierachain.core.block import Block
-from hierachain.security.identity_loader import load_trusted_block_keys
-from hierachain.security.verify.block_verifier import BlockVerifier, VerificationResult
+from hierachain.core.block_verifier import BlockVerifier, VerificationResult
+from hierachain.core.identity_loader import load_trusted_block_keys
 from hierachain.security.verify.signature_verifier import SignatureVerifier
 
 # Setup logging for CLI

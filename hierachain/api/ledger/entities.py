@@ -13,11 +13,11 @@ from hierachain.api.storage.endpoint_helpers import (
     is_ipfs_enabled,
     resolve_multiple_events,
 )
+from hierachain.config.serialization import require_json_string
 from hierachain.domains.utils.entity_tracer import EntityTracer
 from hierachain.hierarchical.hierarchy_manager import HierarchyManager
 from hierachain.security.sanitization import sanitize_string
 from hierachain.security.verify.api_key_verifier import require_chain_access
-from hierachain.serialization import require_json_string
 
 router = APIRouter(tags=["HieraChain"])
 
