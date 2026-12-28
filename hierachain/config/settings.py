@@ -206,6 +206,9 @@ class Settings:
             os.getenv("HRC_SNAPSHOT_INTERVAL_BLOCKS", "1000")
         )
         self.POF_TRANSPORT_TOKEN: str = os.getenv("HRC_POF_TRANSPORT_TOKEN", "")
+        self.POF_ALLOW_LEGACY_SIGNATURES: bool = (
+            os.getenv("HRC_POF_ALLOW_LEGACY_SIGNATURES", "false").lower() == "true"
+        )
         self.REMOTE_MAINCHAIN_URL: str = os.getenv("HRC_REMOTE_MAINCHAIN_URL", "").strip()
         self.REMOTE_MAINCHAIN_API_KEY: str = os.getenv("HRC_REMOTE_MAINCHAIN_API_KEY", "")
 
@@ -374,6 +377,11 @@ def validate_ledger_runtime(configuration: Settings, consensus_type: str) -> Non
         raise ValueError(f"Unsupported consensus type: {consensus_type!r}")
     if configuration.env != "production":
         return
+    if consensus_type == "proof_of_federation":
+        raise RuntimeError(
+            "proof_of_federation block production is experimental and unavailable in production; "
+            "use proof_of_authority"
+        )
     if configuration.ENABLE_ZK_PROOFS or configuration.ZK_PROOF_REQUIRED_FOR_MAINCHAIN:
         raise RuntimeError("Production ZK proving and verification are unavailable")
     if configuration.STORAGE_BACKEND == "memory":
