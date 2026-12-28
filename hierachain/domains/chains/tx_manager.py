@@ -4,6 +4,7 @@ Two-phase-commit (2PC) transaction manager for HieraChain Ledger.
 
 import copy
 import time
+from collections import deque
 from collections.abc import Mapping
 from typing import TypedDict
 
@@ -16,11 +17,14 @@ class PendingTransaction(TypedDict):
 
 
 class TransactionManager:
+    MAX_COMMITTED_HISTORY = 4096
+
     """Manages two-phase-commit (2PC) transaction lifecycle."""
 
     def __init__(self) -> None:
         self._pending: dict[str, PendingTransaction] = {}
         self._committed: set[str] = set()
+        self._committed_order: deque[str] = deque()
 
     @property
     def pending_transactions(self) -> dict[str, PendingTransaction]:
@@ -30,14 +34,19 @@ class TransactionManager:
     @property
     def committed_transactions(self) -> set[str]:
         """Transaction IDs committed by this participant in the current process."""
-        return self._committed
+        return set(self._committed)
 
     def is_committed(self, transaction_id: str) -> bool:
         return transaction_id in self._committed
 
     def mark_committed(self, transaction_id: str) -> None:
         """Remember a successful commit so repeated acknowledgments are idempotent."""
+        if transaction_id in self._committed:
+            return
         self._committed.add(transaction_id)
+        self._committed_order.append(transaction_id)
+        while len(self._committed_order) > self.MAX_COMMITTED_HISTORY:
+            self._committed.discard(self._committed_order.popleft())
 
     def is_prepared(self, transaction_id: str) -> bool:
         return transaction_id in self._pending

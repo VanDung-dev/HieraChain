@@ -80,6 +80,8 @@ class DomainOperationsMixin(BaseChain):
             True if operation was started successfully
         """
         with self.lock:
+            if self._has_pending_operation(entity_id):
+                return False
             if not self.validate_domain_rules(
                 entity_id, f"start_{operation_type}"
             ):
@@ -116,13 +118,14 @@ class DomainOperationsMixin(BaseChain):
         Returns:
             True if operation was completed successfully
         """
-        success = self.complete_operation(
-            entity_id, operation_type, result, transaction_id=transaction_id
-        )
-        if success:
-            op_ok = result and result.get("success", True)
-            self._metrics.record_operation_result(bool(op_ok))
-        return success
+        with self.lock:
+            success = self.complete_operation(
+                entity_id, operation_type, result, transaction_id=transaction_id
+            )
+            if success:
+                op_ok = True if result is None else bool(result.get("success", True))
+                self._metrics.record_operation_result(op_ok)
+            return success
 
     def allocate_resource(
         self,

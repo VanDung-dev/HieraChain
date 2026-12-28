@@ -11,7 +11,7 @@ import json
 import logging
 import time
 from abc import ABC, abstractmethod
-from collections.abc import Callable, Iterable, Mapping
+from collections.abc import Callable, Iterable, Mapping, Sequence
 from typing import cast
 
 from hierachain.config.serialization import dumps_canonical_json, dumps_json, loads_json
@@ -69,6 +69,7 @@ class BaseChain(DomainEventHandlersMixin, SubChain, ABC):
             node_identity=node_identity,
         )
         self.entity_registry: dict[str, dict[str, object]] = {}
+        self._pending_operations: dict[str, str] = {}
         self.domain_rules: dict[str, Callable[[Mapping[str, object], str], bool]] = {}
         self.event_handlers: dict[str, Callable[[BaseEvent], None]] = {}
         self._default_event_handler_methods: dict[str, object] = {}
@@ -381,20 +382,36 @@ class BaseChain(DomainEventHandlersMixin, SubChain, ABC):
                 event_dict["transaction_id"] = transaction_id
                 event_dict["transaction_step"] = transaction_step
             try:
-                if not self.add_event(event_dict):
+                event_id = self.add_event(event_dict)
+                if not event_id:
                     return False
             except Exception:
                 logger.exception("Could not add domain event %s", event.event_type)
                 return False
 
+            if event.event_type == "operation_start":
+                self._pending_operations[event.entity_id] = event_id
+            elif event.event_type == "operation_complete":
+                self._pending_operations.pop(event.entity_id, None)
             return True
 
-    def _apply_committed_domain_events(self, events: Iterable[Mapping[str, object]]) -> None:
+    def _has_pending_operation(self, entity_id: str) -> bool:
+        event_id = self._pending_operations.get(entity_id)
+        if event_id is None:
+            return False
+        status = self.ordering_service.get_event_status(event_id)
+        return status is None or status["status"] != "rejected"
+
+    def _apply_committed_domain_events(self, events: Sequence[Mapping[str, object]]) -> None:
         """Apply domain projection handlers for events from a committed block."""
         with self.lock:
             errors = list(self._domain_projection_errors)
             error_count = len(errors)
             self._replay_domain_events(events, errors)
+            for event in events:
+                entity_id = event.get("entity_id")
+                if isinstance(entity_id, str) and self._pending_operations.get(entity_id) == event.get("event_id"):
+                    self._pending_operations.pop(entity_id, None)
             self._domain_projection_errors = errors
             if len(errors) > error_count:
                 self._domain_projection_healthy = False
