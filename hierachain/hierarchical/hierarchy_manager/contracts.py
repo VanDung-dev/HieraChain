@@ -13,7 +13,7 @@ if TYPE_CHECKING:
     from hierachain.hierarchical.hierarchy_manager.storage_factory import StorageBackend
     from hierachain.hierarchical.main_chain.base import MainChain
     from hierachain.hierarchical.multi_org import MSPConfig, MultiOrgNetwork, Organization, OrganizationMember
-    from hierachain.hierarchical.private_data import PrivateCollection, PrivateCollectionSnapshot
+    from hierachain.hierarchical.private_data import PrivateCollectionSnapshot
     from hierachain.hierarchical.sub_chain import SubChain
     from hierachain.hierarchical.transaction_manager import CrossChainTransactionManager
 
@@ -63,7 +63,6 @@ class HierarchyHost(Protocol):
     organizations: dict[str, Organization]
     channels: dict[str, Channel]
     chain_access: dict[str, dict[str, list[str]]]
-    private_collections: dict[str, PrivateCollection]
     network: MultiOrgNetwork | None
     node_identity: NodeIdentity
     _registry_lock: threading.RLock

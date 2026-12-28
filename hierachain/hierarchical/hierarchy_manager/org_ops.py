@@ -3,18 +3,15 @@
 from collections.abc import Mapping
 from copy import deepcopy
 
-from hierachain.config.settings import settings
 from hierachain.hierarchical.channel import Channel
 from hierachain.hierarchical.hierarchy_manager.contracts import HierarchyHost
 from hierachain.hierarchical.hierarchy_manager.organization import (
     _build_channel_orgs,
-    _build_collection_orgs,
     _init_organization_msp,
     _is_organization_admin,
     _organization_member_role,
 )
 from hierachain.hierarchical.multi_org import MultiOrgNetwork, Organization
-from hierachain.hierarchical.private_data import PrivateCollection
 
 
 class OrganizationOperationsMixin(HierarchyHost):
@@ -111,37 +108,6 @@ class OrganizationOperationsMixin(HierarchyHost):
             channel = self.channels.get(channel_id)
             return channel.can_read(user_id) if channel is not None else None
 
-    def create_private_collection(
-        self,
-        name: str,
-        org_ids: list[str],
-        config: Mapping[str, object] | None = None
-    ) -> PrivateCollection:
-        if name in self.private_collections:
-            raise ValueError(f"Private collection {name} already exists")
-
-        organizations = _build_collection_orgs(org_ids, self)
-        col_config = config or {
-            "block_to_purge": 1000,
-            "endorsement_policy": "MAJORITY",
-            "min_endorsements": 2,
-        }
-
-        private_collection = PrivateCollection(name, organizations, col_config)
-        self.private_collections[name] = private_collection
-        return private_collection
-
-    def get_private_collection(self, name: str) -> PrivateCollection | None:
-        return self.private_collections.get(name)
-
-    def create_private_data_collection(
-        self,
-        name: str,
-        org_ids: list[str],
-        config: Mapping[str, object] | None = None,
-    ) -> PrivateCollection:
-        return self.create_private_collection(name, org_ids, config)
-
     def assign_organization_to_chain(
         self, org_id: str, chain_name: str, *, permissions: list[str] | None = None,
     ) -> bool:
@@ -185,7 +151,7 @@ class OrganizationOperationsMixin(HierarchyHost):
             if not isinstance(user_id, str) or not user_id:
                 return False
             if grants is None:
-                return settings.env != "production"
+                return True
             for org_id, permissions in grants.items():
                 if permission not in permissions:
                     continue

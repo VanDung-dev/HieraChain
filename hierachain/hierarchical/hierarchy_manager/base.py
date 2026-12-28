@@ -30,6 +30,7 @@ from hierachain.hierarchical.hierarchy_manager.contracts import HierarchyRegistr
 from hierachain.hierarchical.hierarchy_manager.org_ops import (
     OrganizationOperationsMixin,
 )
+from hierachain.hierarchical.hierarchy_manager.reconciliation import LedgerReconciler, LedgerReconciliation
 from hierachain.hierarchical.hierarchy_manager.state_ops import StateOperationsMixin
 from hierachain.hierarchical.hierarchy_manager.system_ops import SystemOperationsMixin
 from hierachain.hierarchical.hierarchy_manager.transaction_ops import (
@@ -38,13 +39,13 @@ from hierachain.hierarchical.hierarchy_manager.transaction_ops import (
 from hierachain.hierarchical.main_chain import MainChain
 from hierachain.hierarchical.main_chain.base import MainChain as _MainChainClass
 from hierachain.hierarchical.multi_org import MultiOrgNetwork
+from hierachain.network.remote_anchor import RemoteMainChainClient
 
 if TYPE_CHECKING:
     from hierachain.core.identity_loader import NodeIdentity
     from hierachain.hierarchical.channel import Channel
     from hierachain.hierarchical.hierarchy_manager.storage_factory import StorageBackend
     from hierachain.hierarchical.multi_org import Organization
-    from hierachain.hierarchical.private_data import PrivateCollection
     from hierachain.hierarchical.sub_chain import SubChain
     from hierachain.hierarchical.transaction_manager import CrossChainTransactionManager
 
@@ -62,6 +63,12 @@ def _build_cross_level_sync(
     )
     sync.connect_mainchain(main_chain)
     return sync
+
+
+def _configured_witness() -> RemoteMainChainClient | None:
+    if not settings.REMOTE_MAINCHAIN_URL:
+        return None
+    return RemoteMainChainClient(settings.REMOTE_MAINCHAIN_URL, api_key=settings.REMOTE_MAINCHAIN_API_KEY)
 
 
 def _preflight_data_directory() -> None:
@@ -120,7 +127,6 @@ class HierarchyManager(
         self.chain_access: dict[str, dict[str, list[str]]] = {}
         self.network: MultiOrgNetwork | None = None
         self.channels: dict[str, Channel] = {}
-        self.private_collections: dict[str, PrivateCollection] = {}
         self._registry_lock: RLock = threading.RLock()
         self._registry_state: HierarchyRegistrySnapshot | None = None
         self._registry_mutating: bool = False
@@ -133,10 +139,13 @@ class HierarchyManager(
         self._domain_chain_factory: Callable[..., SubChain] = make_domain_chain
         self._sub_chain_factory: Callable[..., SubChain] = make_sub_chain
 
+        self._reconciler: LedgerReconciler = LedgerReconciler(self, _configured_witness())
+
         self._initialize(node_identity)
         self._recovery_ready = True
         if self._transaction_manager is not None:
             self._transaction_manager.enable_recovery()
+        self._reconciler.start()
 
     def _initialize(self, node_identity: NodeIdentity | None) -> None:
         _preflight_data_directory()
@@ -177,6 +186,7 @@ class HierarchyManager(
             for channel in self.channels.values():
                 channel._stop_finalization()
             sub_chains = tuple(self.sub_chains.values())
+        self._reconciler.stop()
         with ExitStack() as cleanup:
             cleanup.callback(self.main_chain._close_journal)
             if self.storage is not None:
@@ -184,6 +194,12 @@ class HierarchyManager(
             for chain in sub_chains:
                 cleanup.callback(chain.shutdown)
             self._close_transaction_manager()
+
+    def reconcile_ledger(self) -> LedgerReconciliation:
+        return self._reconciler.run_once()
+
+    def latest_reconciliation(self) -> LedgerReconciliation:
+        return self._reconciler.latest()
 
     def get_sub_chain(self, name: str) -> SubChain | None:
         return self.sub_chains.get(name)

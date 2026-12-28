@@ -65,7 +65,7 @@ class TransactionCoordinationMixin(HierarchyHost):
         chain = self.get_sub_chain(sub_chain_name)
         if not chain:
             return False
-        return chain.complete_operation(entity_id, operation_type, result)
+        return chain.complete_domain_operation(entity_id, operation_type, result)
 
     def submit_proof_to_main_chain(self, sub_chain_name: str) -> bool:
         chain = self.get_sub_chain(sub_chain_name)
