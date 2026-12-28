@@ -36,7 +36,7 @@ The submission ID acknowledges journal/queue acceptance. The consumer validates 
 
 ## Hierarchy configuration
 
-MainChain and Sub-Chains default to PoA. Set `HRC_MAINCHAIN_CONSENSUS` or its fallback `HRC_CONSENSUS_TYPE` for MainChain. PoF can also be selected as a chain's own consensus type through `proof_of_federation`, including through a Sub-Chain's Python `config` and including in production when its startup readiness requirements are met.
+MainChain and Sub-Chains default to PoA. Set `HRC_MAINCHAIN_CONSENSUS` or its fallback `HRC_CONSENSUS_TYPE` for MainChain. PoF can also be selected as a chain's own consensus type through `proof_of_federation`, including through a Sub-Chain's Python `config`; this is experimental and rejected in production.
 
 Provision a complete signing identity and trusted block keys before creating chains. PoF linking verification also needs a mandatory, unique public key per validator, with membership effective from its configured height. See [PoF Linking Layer over PoA](../consensus/pof-linking.md), [Consensus mechanisms](../workflows/consensus_mechanisms.md) and [Quickstart](../getting-started/quickstart.md).
 

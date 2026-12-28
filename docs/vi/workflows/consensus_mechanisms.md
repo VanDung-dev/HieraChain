@@ -8,7 +8,7 @@ icon: material/sync
 
 ## Lựa chọn runtime
 
-MainChain chọn `HRC_MAINCHAIN_CONSENSUS` và dùng `HRC_CONSENSUS_TYPE` khi chưa đặt biến chính. MainChain và Sub-Chain mặc định dùng PoA, đồng thuận nội bộ của từng node và chain. Chọn `proof_of_federation` làm loại đồng thuận riêng của chain cũng được phép ở production khi đáp ứng đủ yêu cầu sẵn sàng khởi động ([Lớp liên kết PoF trên PoA](../consensus/pof-linking.md)). [Luồng chia sẻ PoF](../consensus/pof.md) chạy trên các Sub-Chain PoA.
+MainChain chọn `HRC_MAINCHAIN_CONSENSUS` và dùng `HRC_CONSENSUS_TYPE` khi chưa đặt biến chính. MainChain và Sub-Chain mặc định dùng PoA, đồng thuận nội bộ của từng node và chain. Chọn `proof_of_federation` làm loại đồng thuận riêng của chain còn là thử nghiệm và bị từ chối ở production ([Lớp liên kết PoF trên PoA](../consensus/pof-linking.md)). [Luồng chia sẻ PoF](../consensus/pof.md) chạy trên các Sub-Chain PoA.
 
 ## So sánh triển khai
 
@@ -31,7 +31,7 @@ Khi dừng Ordering, bước chờ giãn cách block kết thúc và event đã 
 
 ## Xác minh liên kết PoF
 
-`get_current_leader(index)` dùng danh sách validator đã sắp xếp và `index % count`. `validate_block()` kiểm tra cấu trúc, liên kết previous-hash, tính liên tục của height, giãn cách timestamp với khoảng cách tối đa giữa các timestamp của block (mặc định 3600 giây), số validator tối thiểu, identity leader, chữ ký leader trên payload dựng lại trước finalization, và bước ZK tùy chọn dùng chung. Kiểm tra quorum đếm các endorsement hợp lệ khác nhau với ngưỡng `floor(2n/3)+1` trên thành viên có hiệu lực tại height của block, và endorsement đầu tiên phải đến từ leader của height. Một endorsement không hợp lệ không còn làm mất hiệu lực một quorum hợp lệ khác; endorsement giả bị loại trong lúc thu thập, và endorsement thứ hai cho một block khác ở cùng height bị từ chối. Finalize thiếu đường leader/khóa/quorum hợp lệ sẽ gây lỗi thay vì tạo block chưa ký. Chữ ký endorsement dùng định dạng thông điệp có phiên bản, trong khi xác minh vẫn chấp nhận chữ ký định dạng cũ cho các block lịch sử. Class này chưa triển khai failover leader tự động.
+`get_current_leader(index)` dùng danh sách validator đã sắp xếp và `index % count`. `validate_block()` kiểm tra cấu trúc, liên kết previous-hash, tính liên tục của height, giãn cách timestamp với khoảng cách tối đa giữa các timestamp của block (mặc định 3600 giây), số validator tối thiểu, identity leader, chữ ký leader trên payload dựng lại trước finalization, và bước ZK tùy chọn dùng chung. Kiểm tra quorum đếm các endorsement hợp lệ khác nhau với ngưỡng `floor(2n/3)+1` trên thành viên có hiệu lực tại height của block, và endorsement đầu tiên phải đến từ leader của height. Một endorsement không hợp lệ không còn làm mất hiệu lực một quorum hợp lệ khác; endorsement giả bị loại trong lúc thu thập, và endorsement thứ hai cho một block khác ở cùng height bị từ chối. Finalize thiếu đường leader/khóa/quorum hợp lệ sẽ gây lỗi thay vì tạo block chưa ký. Chữ ký endorsement dùng định dạng thông điệp có phiên bản, còn chữ ký định dạng cũ chỉ được chấp nhận khi đặt `HRC_POF_ALLOW_LEGACY_SIGNATURES=true` cho các block lịch sử. Class này chưa triển khai failover leader tự động.
 
 Đăng ký khóa công khai Ed25519 hợp lệ cho từng validator. Khóa là bắt buộc và phải duy nhất trong federation; thay đổi thành viên áp dụng từ một height tường minh và không ghi lại các height trước đó. Xem [Lớp liên kết PoF trên PoA](../consensus/pof-linking.md) để biết cấu hình selector và validator.
 

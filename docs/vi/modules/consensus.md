@@ -36,7 +36,7 @@ ID lần gửi xác nhận nhật ký/hàng đợi đã tiếp nhận. Consumer 
 
 ## Cấu hình phân cấp
 
-MainChain và Sub-Chain mặc định dùng PoA. Cấu hình MainChain bằng `HRC_MAINCHAIN_CONSENSUS` hoặc biến dự phòng `HRC_CONSENSUS_TYPE`. PoF cũng có thể được chọn làm loại đồng thuận riêng của chain qua `proof_of_federation`, kể cả qua `config` Python của Sub-Chain và kể cả ở production khi đáp ứng đủ yêu cầu sẵn sàng khởi động.
+MainChain và Sub-Chain mặc định dùng PoA. Cấu hình MainChain bằng `HRC_MAINCHAIN_CONSENSUS` hoặc biến dự phòng `HRC_CONSENSUS_TYPE`. PoF cũng có thể được chọn làm loại đồng thuận riêng của chain qua `proof_of_federation`, kể cả qua `config` Python của Sub-Chain; lựa chọn này còn là thử nghiệm và bị từ chối ở production.
 
 Cấp danh tính ký đầy đủ và khóa block tin cậy trước khi tạo chain. Xác minh liên kết PoF cũng cần khóa công khai bắt buộc, duy nhất cho từng validator, với thành viên có hiệu lực từ height đã cấu hình. Xem [Lớp liên kết PoF trên PoA](../consensus/pof-linking.md), [Cơ chế đồng thuận](../workflows/consensus_mechanisms.md) và [Bắt đầu nhanh](../getting-started/quickstart.md).
 

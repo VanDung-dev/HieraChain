@@ -21,6 +21,7 @@ This document maps concepts in technical documentation to specific source code f
 | Main Chain | `hierachain/hierarchical/main_chain/base.py`, `hierachain/hierarchical/main_chain/proofs.py` | Records Sub-Chain registrations and proof submissions, and indexes verified proof receipts. |
 | Sub Chain | `hierachain/hierarchical/sub_chain/base.py` | Sub chain (Layer 2), processes Domain data and creates Proof. |
 | Hierarchy Manager | `hierachain/hierarchical/hierarchy_manager/base.py` | Coordinator composition root delegating to `hierarchy_manager/` modules. |
+| Ledger reconciliation | `hierachain/hierarchical/hierarchy_manager/reconciliation.py` | Periodically anchors to the external witness and compares stored blocks, MainChain proofs and witness proofs. |
 | Integrity reports | `hierachain/hierarchical/hierarchy_manager/system_ops.py`, `hierachain/hierarchical/hierarchy_manager/validation.py` | Builds system and cross-chain reports, including anchor consistency and pending proof status. |
 
 ## Consensus & Ordering
@@ -32,7 +33,7 @@ This document maps concepts in technical documentation to specific source code f
 | Block Manager | `hierachain/consensus/ordering/block_manager.py` | Manages block lifecycle in the ordering system. |
 | Ordering recovery | `hierachain/consensus/ordering/recovery.py`, `hierachain/consensus/ordering/idempotency.py` | Replays the durable event journal and checks event content against committed and pending entries. |
 | Proof of Authority | `hierachain/consensus/proof_of_authority.py` | PoA consensus mechanism (Intra-Organization). |
-| PoF linking layer | `hierachain/consensus/proof_of_federation.py` | Rotating-leader endorsement layer over PoA nodes and its verifier; the per-chain `proof_of_federation` selector is also available in production when its startup readiness requirements are met. See [PoF Linking Layer over PoA](../consensus/pof-linking.md). |
+| PoF linking layer | `hierachain/consensus/proof_of_federation.py` | Rotating-leader endorsement layer over PoA nodes and its verifier; the per-chain `proof_of_federation` selector is experimental and rejected in production. See [PoF Linking Layer over PoA](../consensus/pof-linking.md). |
 | PoF sharing | `hierachain/hierarchical/federation.py`, `hierachain/hierarchical/federation_records.py` | Issuer-controlled sharing over PoA with signed publications, grants, revocations, decisions and receipts. |
 
 ## API and interfaces

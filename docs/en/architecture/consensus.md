@@ -48,7 +48,7 @@ sequenceDiagram
 
 Variables in `hierachain/config/settings.py`:
 
-* `HRC_MAINCHAIN_CONSENSUS` selects MainChain consensus and falls back to `HRC_CONSENSUS_TYPE`. `proof_of_authority` is the default. The per-chain `proof_of_federation` selector for a chain's own consensus type is also accepted, including in production when its startup readiness requirements are met ([PoF Linking Layer over PoA](../consensus/pof-linking.md)).
+* `HRC_MAINCHAIN_CONSENSUS` selects MainChain consensus and falls back to `HRC_CONSENSUS_TYPE`. `proof_of_authority` is the default. The per-chain `proof_of_federation` selector for a chain's own consensus type is experimental and accepted only outside production ([PoF Linking Layer over PoA](../consensus/pof-linking.md)).
 * `HRC_BLOCK_INTERVAL` sets additional PoA block spacing. The PoF linking implementation keeps its own instance configuration.
 
 Environment example:

@@ -21,6 +21,7 @@ Tài liệu này ánh xạ các khái niệm trong tài liệu kỹ thuật tớ
 | Main Chain | `hierachain/hierarchical/main_chain/base.py`, `hierachain/hierarchical/main_chain/proofs.py` | Ghi đăng ký Sub-Chain và lượt gửi proof, lập chỉ mục biên nhận proof đã xác minh. |
 | Sub Chain | `hierachain/hierarchical/sub_chain/base.py` | Chuỗi con (Layer 2), xử lý dữ liệu Domain và tạo Proof. |
 | Hierarchy Manager | `hierachain/hierarchical/hierarchy_manager/base.py` | Composition root của coordinator, ủy quyền cho các module trong `hierarchy_manager/`. |
+| Đối chiếu sổ cái | `hierachain/hierarchical/hierarchy_manager/reconciliation.py` | Định kỳ neo sang nhân chứng bên ngoài và so sánh block đã lưu, proof trên MainChain và proof ở nhân chứng. |
 | Báo cáo toàn vẹn | `hierachain/hierarchical/hierarchy_manager/system_ops.py`, `hierachain/hierarchical/hierarchy_manager/validation.py` | Lập báo cáo hệ thống và liên chuỗi, gồm tính nhất quán của proof neo và trạng thái chờ proof. |
 
 ## Consensus & Ordering
@@ -32,7 +33,7 @@ Tài liệu này ánh xạ các khái niệm trong tài liệu kỹ thuật tớ
 | Block Manager | `hierachain/consensus/ordering/block_manager.py` | Quản lý vòng đời khối trong hệ thống ordering. |
 | Khôi phục ordering | `hierachain/consensus/ordering/recovery.py`, `hierachain/consensus/ordering/idempotency.py` | Phát lại journal bền vững và đối chiếu nội dung event với bản ghi đã chốt hoặc đang chờ. |
 | Proof of Authority | `hierachain/consensus/proof_of_authority.py` | Cơ chế đồng thuận PoA (Intra-Organization). |
-| Lớp liên kết PoF | `hierachain/consensus/proof_of_federation.py` | Lớp endorsement của leader luân phiên trên các node PoA và bộ xác minh của nó; selector `proof_of_federation` theo từng chain cũng có ở production khi đáp ứng đủ yêu cầu sẵn sàng khởi động. Xem [Lớp liên kết PoF trên PoA](../consensus/pof-linking.md). |
+| Lớp liên kết PoF | `hierachain/consensus/proof_of_federation.py` | Lớp endorsement của leader luân phiên trên các node PoA và bộ xác minh của nó; selector `proof_of_federation` theo từng chain còn là thử nghiệm và bị từ chối ở production. Xem [Lớp liên kết PoF trên PoA](../consensus/pof-linking.md). |
 | Chia sẻ PoF | `hierachain/hierarchical/federation.py`, `hierachain/hierarchical/federation_records.py` | Bên phát hành kiểm soát chia sẻ trên PoA qua publication, grant, revocation, decision và receipt có chữ ký. |
 
 ## API and interfaces

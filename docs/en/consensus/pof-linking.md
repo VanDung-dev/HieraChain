@@ -9,7 +9,7 @@ PoA is the primary internal consensus of each node and chain: it covers local bl
 
 PoF is the linking layer on top of those PoA nodes. It connects PoA nodes to each other through a rotating leader by block height and quorum endorsements from the leader nodes. PoF endorsements are additive to the PoA creator signatures on blocks, never a replacement for them.
 
-PoF can also be selected as a chain's own consensus type through the `proof_of_federation` selector, including in production, as long as the production readiness requirements in Validator configuration below are met. Construction fails fast at startup when they are not, instead of letting a node run with an incomplete federation.
+PoF can also be selected as a chain's own consensus type through the `proof_of_federation` selector in development and test environments. PoF block production is experimental: a missed quorum, an idle period longer than one hour, or a node that missed a block can halt the chain until an operator intervenes. With `HRC_ENV=production`, API startup and MainChain or Sub-Chain construction reject the selector; use `proof_of_authority` with an [external witness](../modules/cluster.md).
 
 The [PoF sharing workflow](./pof.md) is a separate, business-level use: an issuer publishes a version from a PoA Sub-Chain and grants time-limited access through a durable issuer channel enabled with `HRC_FEDERATION_CHANNEL`. Sharing decides who may use a published version; the PoF linking layer endorses blocks across nodes.
 
@@ -30,7 +30,7 @@ HRC_POF_TRANSPORT_TOKEN=<fallback transport credential>
 
 A validator public key is mandatory and unique per federation: a missing or invalid key is rejected rather than generated automatically, and registering the same public key under two validator IDs is rejected. Membership changes apply from an explicit height and do not rewrite the membership of earlier heights. When storage is bound to the chain, PoF persists its membership epochs with those effective heights, validator public keys, and per-height endorsed block hashes through the ledger storage state methods. On restart the node restores the stored epochs and endorsed hashes instead of rebuilding historical membership from the current environment, so a validator added during recovery only takes effect from a new height. Removing a validator keeps its public key metadata so historical heights remain verifiable, while only the latest epoch membership is active. If the durable consensus-state write fails while storage is bound, endorsement, validator changes, and finalization are refused rather than acknowledged in memory.
 
-In production, PoF construction additionally fails fast unless at least three validators are configured, the node's own signing key matches a configured validator, every peer URL is HTTPS or loopback HTTP, and every peer with a URL has a transport credential either per-validator or through `HRC_POF_TRANSPORT_TOKEN`.
+The production runtime rejects PoF before it reaches this configuration. As a second guard, `build_configured_pof()` with production settings also fails unless at least three validators are configured, the node's own signing key matches a configured validator, every peer URL is HTTPS or loopback HTTP, and every peer with a URL has a transport credential either per-validator or through `HRC_POF_TRANSPORT_TOKEN`.
 
 ## Leader rotation and quorum
 
@@ -40,7 +40,7 @@ The leader for a height is drawn from the membership effective at that height, f
 
 Block validation checks previous-hash linkage, height continuity, a maximum gap between block timestamps (3600 seconds by default), the minimum validator count, and a valid signature from the scheduled leader that other endorsements cannot replace. The block's PoA creator signature from local creation remains part of the block; PoF endorsements are added on top of it. Finalizing a block without a valid leader/key/quorum pathway raises an error instead of silently producing a block without the required endorsement pathway. MainChain treats a refused PoF finalization as a block that was not finalized and keeps the pending events for a later retry, while SubChain rejects the ordered block and keeps it out of storage. Leader rotation stays deterministic: if the scheduled leader for a height is unavailable, the height is not automatically skipped, and nodes fail loudly and wait for that leader rather than diverging on a different schedule. Endorsement signing and proposal endorsement also refuse when the federation is below the minimum validator count, and endorsement verification requires the `proof_of_federation` consensus type in the endorsement details.
 
-Endorsement signatures use a versioned message format. Verification still accepts legacy-format signatures so historical blocks remain verifiable.
+Endorsement signatures use a versioned message format. Legacy-format signatures are rejected by default; set `HRC_POF_ALLOW_LEGACY_SIGNATURES=true` only while migrating historical blocks.
 
 ## Related
 

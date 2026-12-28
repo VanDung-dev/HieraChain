@@ -18,7 +18,7 @@ Use this guide to configure PoA or integrate a block consensus implementation th
     HRC_ZK_REQUIRED_MAINCHAIN=false
     ```
 
-Sub-Chains default to PoA. PoF can also be selected as a chain's own consensus type with `config={"consensus_type": "proof_of_federation"}`, including in production when its startup readiness requirements are met. See [PoF Linking Layer over PoA](../consensus/pof-linking.md).
+Sub-Chains default to PoA. PoF can also be selected as a chain's own consensus type with `config={"consensus_type": "proof_of_federation"}`; this is experimental and rejected in production. See [PoF Linking Layer over PoA](../consensus/pof-linking.md).
 
 2. Start API server and verify basic flow works:
 

@@ -14,6 +14,7 @@ The router is defined in `hierachain/api/admin/endpoints.py` with request/respon
 |:---------|:--------------------|
 | `POST /api/admin/verify-identity` | Requires `chains` scope when API-key authentication is enabled; signs a domain-prefixed 1–256 character hex challenge and is limited to 10 attempts per minute per client IP |
 | `GET /api/admin/status` | Exempt from global API-key authentication; reports node status when the hierarchy manager is available |
+| `GET /api/admin/reconciliation` | Requires `admin` permission when API-key authentication is enabled; returns the latest ledger reconciliation result. See [Automatic witness and reconciliation](../modules/cluster.md) |
 | `POST /api/admin/chains/{chain_name}/secure-events` | Requires `chains` scope when authenticated; verifies the event signature, trusted signer (when `HRC_BLOCK_TRUSTED_KEYS_FILE` is configured) and single-use nonce before submitting it to the chain |
 
 Protect public status access at the reverse proxy if the deployment requires it. The status route has no `require_chain_access` dependency.

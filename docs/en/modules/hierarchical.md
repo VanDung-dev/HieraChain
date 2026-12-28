@@ -42,6 +42,8 @@ Startup loads block headers and ordered events with one SQL range query, while r
 
 `get_system_integrity_report()` returns a `SystemIntegrityReport` with overall status, chain heights, Sub-Chain health, and issues. `validate_cross_chain_consistency()` returns `CrossChainConsistency`, with block verification and per-Sub-Chain `ProofConsistency` records. The report types are defined in `hierarchy_manager/validation.py`.
 
+`reconcile_ledger()` compares stored blocks, MainChain proofs and the external witness immediately; `latest_reconciliation()` returns the last result of the periodic run. See [Automatic witness and reconciliation](./cluster.md).
+
 #### Feature support boundary
 
 | Feature | Current behavior |

@@ -9,7 +9,7 @@ PoA là cơ chế đồng thuận nội bộ chính của từng node và chain:
 
 PoF là lớp liên kết nằm trên các node PoA đó. PoF nối các node PoA với nhau qua leader luân phiên theo height của block và các endorsement quorum từ các node leader. Endorsement PoF là bổ sung cho chữ ký creator PoA trên block, không bao giờ thay thế chữ ký đó.
 
-PoF cũng có thể được chọn làm loại đồng thuận riêng của chain qua selector `proof_of_federation`, kể cả ở production, với điều kiện đáp ứng các yêu cầu sẵn sàng ở production trong mục Cấu hình validator bên dưới. Việc khởi tạo sẽ lỗi ngay từ đầu nếu chưa đáp ứng, thay vì để node chạy với một federation chưa hoàn chỉnh.
+PoF cũng có thể được chọn làm loại đồng thuận riêng của chain qua selector `proof_of_federation` trong môi trường phát triển và kiểm thử. Việc tạo block bằng PoF còn là thử nghiệm: hụt quorum, không có block mới quá một giờ, hoặc một node bỏ lỡ block đều có thể làm chain dừng cho tới khi người vận hành can thiệp. Với `HRC_ENV=production`, API từ chối khởi động và MainChain hoặc Sub-Chain từ chối khởi tạo với selector này; hãy dùng `proof_of_authority` cùng [nhân chứng bên ngoài](../modules/cluster.md).
 
 [Luồng chia sẻ PoF](./pof.md) là một ứng dụng nghiệp vụ riêng: bên phát hành công bố một phiên bản từ Sub-Chain PoA và cấp quyền truy cập có thời hạn qua channel bền vững của bên phát hành được bật bằng `HRC_FEDERATION_CHANNEL`. Chia sẻ quyết định ai được dùng phiên bản đã công bố; lớp liên kết PoF endorse block giữa các node.
 
@@ -30,7 +30,7 @@ HRC_POF_TRANSPORT_TOKEN=<credential truyền tải dự phòng>
 
 Khóa công khai của validator là bắt buộc và duy nhất trong federation: khóa thiếu hoặc không hợp lệ bị từ chối thay vì được tự sinh, và đăng ký cùng một khóa công khai dưới hai validator ID bị từ chối. Thay đổi thành viên áp dụng từ một height tường minh và không ghi lại thành viên của các height trước đó. Khi storage được gắn với chain, PoF lưu bền các epoch thành viên kèm height hiệu lực, khóa công khai validator và hash block đã endorse theo từng height thông qua các phương thức state của ledger storage. Khi khởi động lại, node khôi phục đúng epoch và endorsed hash đã lưu thay vì dựng lại thành viên lịch sử từ môi trường hiện tại, nên validator thêm vào lúc phục hồi chỉ có hiệu lực từ height mới. Khi xóa validator, metadata khóa công khai của nó vẫn được giữ để các height lịch sử còn xác minh được, trong khi chỉ thành viên của epoch mới nhất là đang hoạt động. Nếu việc ghi state đồng thuận bền vững thất bại trong khi storage đã được gắn, việc endorse, thay đổi validator và finalize sẽ bị từ chối thay vì ghi nhận trong bộ nhớ.
 
-Ở production, việc khởi tạo PoF sẽ lỗi ngay từ đầu trừ khi cấu hình ít nhất ba validator, khóa ký của chính node khớp với một validator đã cấu hình, mọi URL peer đều là HTTPS hoặc HTTP loopback, và mọi peer có URL đều có credential truyền tải riêng theo validator hoặc qua `HRC_POF_TRANSPORT_TOKEN`.
+Runtime production từ chối PoF trước khi tới bước cấu hình này. Để bảo vệ thêm một lớp, `build_configured_pof()` với settings production cũng báo lỗi trừ khi cấu hình ít nhất ba validator, khóa ký của chính node khớp với một validator đã cấu hình, mọi URL peer đều là HTTPS hoặc HTTP loopback, và mọi peer có URL đều có credential truyền tải riêng theo validator hoặc qua `HRC_POF_TRANSPORT_TOKEN`.
 
 ## Luân phiên leader và quorum
 
@@ -40,7 +40,7 @@ Leader của một height được chọn từ thành viên có hiệu lực t�
 
 Xác thực block kiểm tra liên kết previous-hash, tính liên tục của height, khoảng cách tối đa giữa các timestamp của block (mặc định 3600 giây), số validator tối thiểu và chữ ký hợp lệ của leader theo lịch mà các endorsement khác không thể thay thế. Chữ ký creator PoA từ bước tạo cục bộ vẫn là một phần của block; endorsement PoF được thêm trên chữ ký đó. Việc finalize block thiếu đường leader/khóa/quorum hợp lệ sẽ gây lỗi thay vì âm thầm tạo block thiếu đường endorsement bắt buộc. MainChain coi việc PoF finalize bị từ chối là block chưa được finalize và giữ pending event để thử lại sau, còn SubChain từ chối block đã xếp thứ tự và không lưu nó vào storage. Luân phiên leader vẫn tất định: nếu leader theo lịch của một height không khả dụng, height đó không tự động bị bỏ qua, các node báo lỗi rõ ràng và chờ leader đó thay vì phân kỳ theo lịch khác. Việc ký endorsement và endorsement proposal cũng bị từ chối khi federation dưới số validator tối thiểu, và xác minh endorsement yêu cầu loại đồng thuận `proof_of_federation` trong chi tiết endorsement.
 
-Chữ ký endorsement dùng định dạng thông điệp có phiên bản. Việc xác minh vẫn chấp nhận chữ ký định dạng cũ để các block lịch sử còn xác minh được.
+Chữ ký endorsement dùng định dạng thông điệp có phiên bản. Chữ ký định dạng cũ bị từ chối mặc định; chỉ đặt `HRC_POF_ALLOW_LEGACY_SIGNATURES=true` trong lúc chuyển đổi các block lịch sử.
 
 ## Liên quan
 

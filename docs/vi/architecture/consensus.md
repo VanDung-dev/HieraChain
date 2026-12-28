@@ -48,7 +48,7 @@ sequenceDiagram
 
 Các biến trong `hierachain/config/settings.py`:
 
-* `HRC_MAINCHAIN_CONSENSUS` chọn đồng thuận MainChain và dùng `HRC_CONSENSUS_TYPE` khi chưa đặt biến chính. Mặc định là `proof_of_authority`. Selector `proof_of_federation` theo từng chain cho loại đồng thuận riêng của chain cũng được hỗ trợ, kể cả ở production khi đáp ứng đủ yêu cầu sẵn sàng khởi động ([Lớp liên kết PoF trên PoA](../consensus/pof-linking.md)).
+* `HRC_MAINCHAIN_CONSENSUS` chọn đồng thuận MainChain và dùng `HRC_CONSENSUS_TYPE` khi chưa đặt biến chính. Mặc định là `proof_of_authority`. Selector `proof_of_federation` theo từng chain cho loại đồng thuận riêng của chain còn là thử nghiệm và chỉ được chấp nhận ngoài production ([Lớp liên kết PoF trên PoA](../consensus/pof-linking.md)).
 * `HRC_BLOCK_INTERVAL` đặt giãn cách bổ sung cho block PoA. Triển khai liên kết PoF có cấu hình riêng trên instance.
 
 Ví dụ môi trường:

@@ -14,6 +14,7 @@ Router được định nghĩa trong `hierachain/api/admin/endpoints.py`; các m
 |:---------|:--------------------|
 | `POST /api/admin/verify-identity` | Yêu cầu phạm vi `chains` khi bật xác thực bằng API key; ký thử thách hex 1–256 ký tự có tiền tố phân biệt miền và giới hạn 10 lần thử mỗi phút cho mỗi IP client |
 | `GET /api/admin/status` | Được miễn xác thực API key toàn cục; trả về trạng thái nút khi hierarchy manager khả dụng |
+| `GET /api/admin/reconciliation` | Yêu cầu quyền `admin` khi bật xác thực bằng API key; trả về kết quả đối chiếu sổ cái gần nhất. Xem [Nhân chứng tự động và đối chiếu](../modules/cluster.md) |
 | `POST /api/admin/chains/{chain_name}/secure-events` | Yêu cầu phạm vi `chains` khi xác thực; kiểm tra chữ ký sự kiện, signer tin cậy (khi cấu hình `HRC_BLOCK_TRUSTED_KEYS_FILE`) và nonce dùng một lần trước khi gửi vào chuỗi |
 
 Nếu triển khai cần hạn chế truy cập công khai vào trạng thái, hãy bảo vệ endpoint này tại reverse proxy. Route trạng thái không có dependency `require_chain_access`.

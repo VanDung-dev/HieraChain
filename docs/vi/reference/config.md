@@ -40,10 +40,11 @@ print(settings.AUTH_ENABLED)
 
 ### Đồng thuận và blockchain
 
-* `HRC_CONSENSUS_TYPE` / `HRC_MAINCHAIN_CONSENSUS` (alias, mặc định: `proof_of_authority`). `proof_of_federation` cũng được chấp nhận làm loại đồng thuận riêng của chain, kể cả ở production khi đáp ứng đủ yêu cầu sẵn sàng khởi động. [Lớp liên kết PoF trên PoA](../consensus/pof-linking.md)
+* `HRC_CONSENSUS_TYPE` / `HRC_MAINCHAIN_CONSENSUS` (alias, mặc định: `proof_of_authority`). `proof_of_federation` là loại đồng thuận riêng của chain còn thử nghiệm và bị từ chối ở production. [Lớp liên kết PoF trên PoA](../consensus/pof-linking.md)
 * `HRC_FEDERATION_CHANNEL` (mặc định: rỗng). Đặt ID của channel lưu bền vững dành riêng cho bên phát hành để bật công bố và cấp quyền PoF. Luồng chia sẻ sử dụng các Sub-Chain PoA. [Thiết lập PoF](../consensus/pof.md)
 * `HRC_POF_VALIDATORS` (chỉ liên kết PoF): đối tượng JSON lấy validator ID làm khóa; mỗi mục yêu cầu một `public_key` Ed25519 duy nhất dạng hex và có thể đặt `base_url` cùng trường `transport_token` tùy chọn riêng theo peer. Khóa công khai thiếu hoặc trùng bị từ chối. [Lớp liên kết PoF trên PoA](../consensus/pof-linking.md)
 * `HRC_POF_TRANSPORT_TOKEN` (chỉ liên kết PoF): credential truyền tải dự phòng dùng khi mục validator không có `transport_token`; credential riêng theo peer chỉ có phạm vi cho mục leader của node nhận hoặc mục leader đang yêu cầu. URL peer dùng HTTP thường bị từ chối trừ loopback.
+* `HRC_POF_ALLOW_LEGACY_SIGNATURES` (mặc định: `false`). Khi là `true`, xác minh PoF chấp nhận chữ ký thô cũ trên block hash cho dữ liệu lịch sử và ghi log cảnh báo; chỉ dùng khi chuyển đổi, vì chữ ký endorsement có phiên bản là định dạng mặc định.
 * `HRC_BLOCK_INTERVAL` (mặc định `0.0` giây) đặt giãn cách bổ sung cho PoA. Khi interval dương, bước xác minh yêu cầu ít nhất nửa khoảng giãn cách này. Ordering của Sub-Chain mặc định dùng `block_size=50` và `batch_timeout=1.0` giây.
 * Gọi `HierarchyManager.configure_auto_proof_submission(enabled, interval=60.0)` để cấu hình gửi proof tự động. Tính năng mặc định tắt.
 * `HRC_VALIDATOR_IDENTITY`: đường dẫn tệp danh tính nút đầy đủ (mặc định: `validator_key.json`). Tệp phải có ID nút/MSP, khóa ký riêng/công khai và khóa truyền tải riêng/công khai; đầu ra hai trường của `hrc key generate` chưa đủ. Xem [Khởi động nhanh](../getting-started/quickstart.md).
@@ -137,7 +138,9 @@ Mock chỉ phục vụ phát triển. Khi `HRC_ENV=production`, khởi tạo `ZK
 * `HRC_CROSS_LEVEL_BATCH` (mặc định: `100`)
 * `HRC_CROSS_LEVEL_TIMEOUT` (mặc định: `30.0` giây)
 * `HRC_AUTO_PROOF_SUBMISSION` (runtime mặc định `false`) cho phép Sub-Chain do `HierarchyManager` quản lý gửi proof đến hạn lên MainChain trong thời gian rảnh. Cấu hình Compose một writer bật chế độ này theo mặc định.
-* `HRC_PROOF_SUBMISSION_INTERVAL` (mặc định `60` giây) đặt khoảng cách tối thiểu giữa các lần tự gửi proof. Dùng số nguyên dương. Block chỉ chứa xác nhận của anchor trước và metadata đồng thuận sẽ không kích hoạt thêm một anchor.
+* `HRC_PROOF_SUBMISSION_INTERVAL` (mặc định `60` giây) đặt khoảng cách tối thiểu giữa các lần tự gửi proof, đồng thời là chu kỳ đối chiếu sổ cái và neo sang nhân chứng. Dùng số nguyên dương. Block chỉ chứa xác nhận của anchor trước và metadata đồng thuận sẽ không kích hoạt thêm một anchor.
+* `HRC_REMOTE_MAINCHAIN_URL` (mặc định rỗng): URL gốc của MainChain bên ngoài dùng làm nhân chứng. Khi được đặt, mọi Sub-Chain do manager quản lý sẽ tự động neo sang đó, độc lập với `HRC_AUTO_PROOF_SUBMISSION`. Dùng HTTPS khi đi ra ngoài mạng tin cậy. Xem [Nhân chứng tự động và đối chiếu](../modules/cluster.md).
+* `HRC_REMOTE_MAINCHAIN_API_KEY` (mặc định rỗng): API key gửi tới nhân chứng; key cần quyền `proofs`.
 * `HRC_2PC_TTL_SECONDS` (mặc định: `86400`): thời gian giữ giao dịch cross-chain đã kết thúc trong bộ nhớ coordinator. Giao dịch chưa kết thúc hoặc đang được claim không bao giờ bị xóa; `0` tắt pruning.
 
 ### Tích hợp

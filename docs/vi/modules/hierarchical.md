@@ -42,6 +42,8 @@ Khởi động đọc header block và event theo thứ tự bằng một truy v
 
 `get_system_integrity_report()` trả về `SystemIntegrityReport` gồm trạng thái chung, chiều cao chuỗi, tình trạng từng Sub-Chain và danh sách vấn đề. `validate_cross_chain_consistency()` trả về `CrossChainConsistency`, gồm kết quả xác minh block và bản ghi `ProofConsistency` cho từng Sub-Chain. Các kiểu báo cáo được định nghĩa trong `hierarchy_manager/validation.py`.
 
+`reconcile_ledger()` so sánh ngay block đã lưu, proof trên MainChain và nhân chứng bên ngoài; `latest_reconciliation()` trả về kết quả của lần chạy định kỳ gần nhất. Xem [Nhân chứng tự động và đối chiếu](./cluster.md).
+
 #### Ranh giới hỗ trợ tính năng
 
 | Tính năng | Hành vi hiện tại |
