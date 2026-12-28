@@ -80,11 +80,15 @@ class ChannelLedger:
         self._sequence: int = 0
         self._event_fingerprints: dict[str, bytes | None] = {}
         self.channel_id: str | None = channel_id
+        self._on_block_committed: Callable[[int], None] | None = None
 
     def bind_lock(self, lock: RLock) -> None:
         if lock is None:
             raise ValueError("Channel ledger lock is required")
         self._lock = lock
+
+    def bind_commit_hook(self, hook: Callable[[int], None] | None) -> None:
+        self._on_block_committed = hook
 
     def pending_event_count(self) -> int:
         return len(self.current_block_events)
@@ -214,6 +218,8 @@ class ChannelLedger:
             self.height += 1
             self.last_block_hash = block.hash
             self.current_block_events = []
+            if self._on_block_committed is not None:
+                self._on_block_committed(self.height)
             return []
         raise RuntimeError("Invalid durable channel ledger record")
 
@@ -364,12 +370,30 @@ class ChannelLedger:
         self.height += 1
         self.last_block_hash = block.hash
         self.current_block_events = []
+        if self._on_block_committed is not None:
+            self._on_block_committed(self.height)
         return block
 
     def get_events_by_filter(
         self, filter_func: Callable[[Mapping[str, object]], bool], filter_expr: pc.Expression | None = None
     ) -> list[dict[str, object]]:
-        events = []
-        for block in self.blocks:
-            events.extend(_filter_block_events(block, filter_func, filter_expr))
-        return events
+        with self._lock:
+            events = []
+            for block in self.blocks:
+                events.extend(_filter_block_events(block, filter_func, filter_expr))
+            events.extend(
+                event for event in self.current_block_events
+                if filter_func(event)
+                and (filter_expr is None or self._pending_events_match_expr([event], filter_expr))
+            )
+            return events
+
+    @staticmethod
+    def _pending_events_match_expr(
+        events: list[dict[str, object]], filter_expr: pc.Expression,
+    ) -> bool:
+        try:
+            table = convert_events_to_arrow(events)
+            return bool(table.filter(filter_expr).num_rows)
+        except Exception:
+            return False

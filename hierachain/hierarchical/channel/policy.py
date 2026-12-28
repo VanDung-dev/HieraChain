@@ -6,14 +6,19 @@ from collections.abc import Iterable, Mapping
 from typing import cast
 
 from hierachain.hierarchical.channel.types import Organization
-from hierachain.hierarchical.endorsement import endorsement_satisfied
+from hierachain.hierarchical.endorsement import (
+    endorsement_satisfied,
+    validate_endorsement_policy,
+)
 
 
 class ChannelPolicy:
     def __init__(self, policy_config: Mapping[str, object]) -> None:
         self.read_policy: str = cast(str, policy_config.get("read", "MEMBER"))
         self.write_policy: str = cast(str, policy_config.get("write", "ADMIN"))
-        self.endorsement_policy: str = cast(str, policy_config.get("endorsement", "MAJORITY"))
+        self.endorsement_policy: str = validate_endorsement_policy(
+            policy_config.get("endorsement", "MAJORITY")
+        )
 
         self.custom_policies: Mapping[str, Mapping[str, object]] = cast(
             Mapping[str, Mapping[str, object]], policy_config.get("custom_policies", {}),

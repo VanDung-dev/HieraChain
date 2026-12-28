@@ -8,7 +8,8 @@ import logging
 import threading
 import time
 from _thread import RLock
-from collections.abc import Mapping
+from collections.abc import Iterator, Mapping
+from contextlib import contextmanager
 from functools import wraps
 from typing import TYPE_CHECKING, Callable, Concatenate, ParamSpec, TypedDict, TypeVar, cast
 
@@ -135,6 +136,7 @@ class Channel:
         self.private_collections: dict[str, PrivateCollection] = {}
         self._lock: RLock = threading.RLock()
         self.ledger: ChannelLedger = ChannelLedger(node_identity, trusted_public_keys, channel_id, lock=self._lock)
+        self.ledger.bind_commit_hook(self._on_ledger_block_committed)
         self.status: ChannelStatus = ChannelStatus.ACTIVE
         self._persist_registry: Callable[[], bool] | None = None
         self._refresh_registry: Callable[[], None] | None = None
@@ -245,7 +247,7 @@ class Channel:
         from hierachain.hierarchical.private_data import PrivateCollection
 
         collection = PrivateCollection(name, members, config)
-        collection.bind_persistence(self._persist_private_collections)
+        collection.bind_persistence(self._persist_private_collections, self._private_write_guard)
         self.private_collections[name] = collection
 
         def rollback() -> None:
@@ -266,8 +268,13 @@ class Channel:
 
     def _set_private_collections(self, collections: dict[str, PrivateCollection]) -> None:
         for collection in collections.values():
-            collection.bind_persistence(self._persist_private_collections)
+            collection.bind_persistence(self._persist_private_collections, self._private_write_guard)
         self.private_collections = collections
+
+    @contextmanager
+    def _private_write_guard(self) -> Iterator[None]:
+        with self._registry_lock, self._lock:
+            yield
 
     def _persist_private_collections(self) -> bool:
         if self._persist_registry is None:
@@ -508,7 +515,10 @@ class Channel:
             self._set_private_collections(private_collections)
             if ledger is not None:
                 ledger.bind_lock(self._lock)
+                ledger.bind_commit_hook(self._on_ledger_block_committed)
                 self.ledger = ledger
+            for collection in self.private_collections.values():
+                collection.update_block_height(self.ledger.height)
             if persist is not None and registry_lock is not None and refresh is not None:
                 self.bind_registry_hooks(persist, registry_lock, refresh)
 
@@ -566,6 +576,10 @@ class Channel:
         if self._refresh_registry is not None:
             with self._registry_lock:
                 self._refresh_registry()
+
+    def _on_ledger_block_committed(self, height: int) -> None:
+        for collection in self.private_collections.values():
+            collection.update_block_height(height)
 
     def _refresh_ledger(self) -> None:
         with self._lock:

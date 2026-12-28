@@ -60,36 +60,83 @@ def _build_single_filter(field: str, param: str, value: object) -> pc.Expression
     return pc.field(field) == value
 
 
+def _parse_bool(value: object) -> bool | None:
+    if isinstance(value, bool):
+        return value
+    if isinstance(value, str):
+        lowered = value.strip().lower()
+        if lowered == "true":
+            return True
+        if lowered == "false":
+            return False
+    return None
+
+
+def _parse_number(value: object) -> float | None:
+    if isinstance(value, bool):
+        return None
+    if isinstance(value, (int, float)):
+        return float(value)
+    if isinstance(value, str):
+        try:
+            return float(value.strip())
+        except ValueError:
+            return None
+    return None
+
+
+def _detail_values_equal(actual: object, expected: object) -> bool:
+    actual_bool = _parse_bool(actual)
+    expected_bool = _parse_bool(expected)
+    if actual_bool is not None or expected_bool is not None:
+        return actual_bool is not None and expected_bool is not None and actual_bool == expected_bool
+    actual_number = _parse_number(actual)
+    expected_number = _parse_number(expected)
+    if actual_number is not None or expected_number is not None:
+        return (
+            actual_number is not None
+            and expected_number is not None
+            and actual_number == expected_number
+        )
+    if isinstance(actual, str) and isinstance(expected, str):
+        return actual == expected
+    return actual == expected
+
+
 def _check_details_match(event: Mapping[str, object], key: str, value: object) -> bool:
     detail_key = key.split(".", 1)[1]
-    details = cast(Mapping[str, object], event.get("details", {}))
+    details = event.get("details", {})
+    if not isinstance(details, Mapping):
+        return False
+    if detail_key not in details:
+        return False
     actual_val = details.get(detail_key)
 
     if not isinstance(value, dict):
-        return actual_val == str(value)
+        return _detail_values_equal(actual_val, value)
 
     return _evaluate_operators(actual_val, value)
 
 
 def _evaluate_operators(actual_val: object, operators: Mapping[str, object]) -> bool:
-    try:
-        val_float = float(str(actual_val)) if actual_val is not None else None
-        if val_float is None:
-            return False
-
-        op_map: dict[str, Callable[[float, float], bool]] = {
-            "gt": lambda v, target: v > target,
-            "lt": lambda v, target: v < target,
-            "gte": lambda v, target: v >= target,
-            "lte": lambda v, target: v <= target,
-        }
-
-        for op, target_val in operators.items():
-            if op in op_map and not op_map[op](val_float, cast(float, target_val)):
-                return False
-        return True
-    except (ValueError, TypeError):
+    op_map: dict[str, Callable[[float, float], bool]] = {
+        "gt": lambda v, target: v > target,
+        "lt": lambda v, target: v < target,
+        "gte": lambda v, target: v >= target,
+        "lte": lambda v, target: v <= target,
+    }
+    if not operators or any(op not in op_map for op in operators):
         return False
+    actual_number = _parse_number(actual_val)
+    if actual_number is None:
+        return False
+    for op, target_val in operators.items():
+        target_number = _parse_number(target_val)
+        if target_number is None:
+            return False
+        if not op_map[op](actual_number, target_number):
+            return False
+    return True
 
 
 def _check_event_match(event: Mapping[str, object], key: str, value: object) -> bool:
