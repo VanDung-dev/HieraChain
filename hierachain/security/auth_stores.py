@@ -3,6 +3,7 @@
 import math
 import os
 import sqlite3
+import threading
 import time
 import uuid
 from contextlib import closing
@@ -18,26 +19,37 @@ class SQLiteRevocationStore:
         db_path = Path(path)
         db_path.parent.mkdir(parents=True, exist_ok=True)
         self.path: str = str(db_path)
-        with closing(sqlite3.connect(self.path, timeout=5)) as connection:
-            with connection:
-                connection.execute("CREATE TABLE IF NOT EXISTS revoked_keys (key_digest TEXT PRIMARY KEY)")
+        self._lock = threading.Lock()
+        self._connection = sqlite3.connect(
+            self.path, timeout=5, check_same_thread=False,
+        )
+        with self._lock:
+            with self._connection:
+                self._connection.execute(
+                    "CREATE TABLE IF NOT EXISTS revoked_keys "
+                    "(key_digest TEXT PRIMARY KEY)"
+                )
         os.chmod(self.path, 0o600)
 
     def revoke(self, api_key: str) -> None:
-        with closing(sqlite3.connect(self.path, timeout=5)) as connection:
-            with connection:
-                connection.execute(
+        with self._lock:
+            with self._connection:
+                self._connection.execute(
                     "INSERT OR IGNORE INTO revoked_keys (key_digest) VALUES (?)",
                     (_key_digest(api_key),),
                 )
 
     def is_revoked(self, api_key: str) -> bool:
-        with closing(sqlite3.connect(self.path, timeout=5)) as connection:
-            row = connection.execute(
+        with self._lock:
+            row = self._connection.execute(
                 "SELECT 1 FROM revoked_keys WHERE key_digest = ?",
                 (_key_digest(api_key),),
             ).fetchone()
         return row is not None
+
+    def close(self) -> None:
+        with self._lock:
+            self._connection.close()
 
 
 class SQLiteLockoutStore:

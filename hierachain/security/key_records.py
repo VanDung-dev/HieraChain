@@ -52,7 +52,7 @@ def build_key_record(
         "permissions": permissions,
         "app_details": app_details or {},
         "created_at": created_at,
-        "expires_at": created_at + expires_in if expires_in else None,
+        "expires_at": created_at + expires_in if expires_in is not None else None,
     }
 
 
