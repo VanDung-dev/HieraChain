@@ -35,10 +35,17 @@ def _valid_public_key_bytes(public_key: object) -> bytes | None:
 
 
 def _signature_matches(
-    public_key: str, block_hash: str, round_index: int, signature: str
+    public_key: str, block_hash: str, round_index: int, signature: str,
+    *, settings_obj: Settings | None = None,
 ) -> bool:
     if verify_signature(public_key, endorsement_message(block_hash, round_index), signature):
         return True
+    active_settings = settings_obj or settings
+    if not getattr(active_settings, "POF_ALLOW_LEGACY_SIGNATURES", False):
+        return False
+    logger.warning(
+        "PoF accepted a legacy raw-hash signature; migrate to domain-separated endorsements"
+    )
     return verify_signature(public_key, block_hash.encode("utf-8"), signature)
 
 
@@ -379,6 +386,7 @@ class ProofOfFederation(BaseConsensus):
             member_metadata,
             signer_id=expected_leader if enforce_rotation else None,
             required_count=_get_required_quorum_count(len(members), None),
+            settings_obj=self._settings,
         ):
             logger.error("Block %d federation quorum verification FAILED", block.index)
             return False
@@ -601,7 +609,8 @@ class ProofOfFederation(BaseConsensus):
                 if not isinstance(leader_id, str) or leader_id in seen:
                     continue
                 if not _valid_endorsement_for_block(
-                    details, base, member_ids, member_metadata
+                    details, base, member_ids, member_metadata,
+                    settings_obj=self._settings,
                 ):
                     logger.warning(
                         "PoF assembly dropped invalid endorsement from %r for height %d",
@@ -818,7 +827,7 @@ class ProofOfFederation(BaseConsensus):
                 public_key = self.validator_metadata.get(leader_id, {}).get("public_key")
             if not isinstance(public_key, str) or not public_key:
                 return False
-            if not _signature_matches(public_key, unsigned.hash, block.index, signature):
+            if not _signature_matches(public_key, unsigned.hash, block.index, signature, settings_obj=self._settings):
                 return False
             seen_leaders.add(leader_id)
 
@@ -875,7 +884,7 @@ class ProofOfFederation(BaseConsensus):
                 return False
             if not isinstance(public_key, str) or not public_key:
                 return False
-            return _signature_matches(public_key, unsigned.hash, block.index, signature)
+            return _signature_matches(public_key, unsigned.hash, block.index, signature, settings_obj=self._settings)
         except Exception:
             return False
 
@@ -1095,6 +1104,7 @@ def _valid_endorsement_for_block(
     block: Block,
     member_ids: set[str],
     member_metadata: Mapping[str, Mapping[str, object]],
+    settings_obj: Settings | None = None,
 ) -> bool:
     leader_id = details.get("leader_id")
     signature = details.get("signature")
@@ -1119,7 +1129,9 @@ def _valid_endorsement_for_block(
         return False
     if not isinstance(signature, str) or not signature:
         return False
-    return _signature_matches(public_key, block.hash, block.index, signature)
+    return _signature_matches(
+        public_key, block.hash, block.index, signature, settings_obj=settings_obj
+    )
 
 
 def _verify_block_quorum(
@@ -1127,6 +1139,7 @@ def _verify_block_quorum(
     validator_metadata: Mapping[str, Mapping[str, object]],
     signer_id: str | None = None,
     required_count: int | None = None,
+    settings_obj: Settings | None = None,
 ) -> bool:
     """Verify trailing leader endorsements form a quorum over the block payload.
 
@@ -1194,7 +1207,9 @@ def _verify_block_quorum(
                 block.index, leader_id,
             )
             continue
-        if not _signature_matches(public_key, block_hash, block.index, signature):
+        if not _signature_matches(
+            public_key, block_hash, block.index, signature, settings_obj=settings_obj
+        ):
             logger.warning(
                 "Block %d skipping federation endorsement from %s with an invalid signature",
                 block.index, leader_id,
