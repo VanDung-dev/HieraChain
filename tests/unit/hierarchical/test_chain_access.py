@@ -36,6 +36,17 @@ def test_assignment_grants_only_registered_members_and_selected_permissions(mana
     assert not manager.can_access_chain("orders", "bob", "read")
 
 
+def test_unmanaged_chain_allows_authenticated_identity_in_production(
+    manager: HierarchyManager, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setenv("HRC_ENV", "production")
+    assert manager.can_access_chain("public", "alice", "write")
+    assert not manager.can_access_chain("public", None, "read")
+    assert manager.assign_organization_to_chain("org-a", "orders", permissions=["read"])
+    assert manager.can_access_chain("orders", "alice", "read")
+    assert not manager.can_access_chain("orders", "alice", "write")
+
+
 def test_revoke_last_assignment_keeps_chain_protected(manager: HierarchyManager) -> None:
     assert manager.assign_organization_to_chain("org-a", "orders")
     assert manager.revoke_organization_from_chain("org-a", "orders")

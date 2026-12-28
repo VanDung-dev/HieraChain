@@ -1,6 +1,7 @@
 """Focused regressions for SQL and Redis adapter findings."""
 
 import json
+import re
 import time
 from pathlib import Path
 from types import SimpleNamespace
@@ -18,6 +19,35 @@ from hierachain.adapters.database.redis_adapter import (
 from hierachain.core import Blockchain
 
 _FIXED_TIMESTAMP = 1_700_000_000.0
+
+
+def _redis_match(pattern: str, key: str) -> bool:
+    regex = []
+    index = 0
+    while index < len(pattern):
+        char = pattern[index]
+        if char == "\\" and index + 1 < len(pattern):
+            regex.append(re.escape(pattern[index + 1]))
+            index += 2
+            continue
+        if char == "*":
+            regex.append(".*")
+        elif char == "?":
+            regex.append(".")
+        elif char == "[":
+            end = pattern.find("]", index + 1)
+            if end == -1:
+                regex.append(re.escape(char))
+            else:
+                body = pattern[index + 1:end]
+                if body.startswith("^"):
+                    body = "^" + body[1:]
+                regex.append("[" + body + "]")
+                index = end
+        else:
+            regex.append(re.escape(char))
+        index += 1
+    return re.fullmatch("".join(regex), key) is not None
 
 
 class _MemoryRedis:
@@ -52,9 +82,10 @@ class _MemoryRedis:
         return [self.values[key] for key in keys]
 
     def scan_iter(self, match: str) -> list[str]:
-        if match == "hierachain:proofs:*":
-            return list(self.lists)
-        return []
+        if isinstance(self.values, OSError):
+            raise self.values
+        keys = list(self.lists) if match.startswith("hierachain:proofs:") else list(self.values)
+        return [key for key in keys if _redis_match(match, key)]
 
     def lrem(self, key: str, count: int, value: str | bytes) -> int:
         values = self.lists.get(key, [])
@@ -68,7 +99,7 @@ class _MemoryRedis:
 
 
 class _MissingRecordRedis(_MemoryRedis):
-    def keys(self, _pattern: str) -> list[str]:
+    def scan_iter(self, match: str) -> list[str]:
         return ["hierachain:event:type:created:missing"]
 
     def mget(self, keys: list[str]) -> list[str | bytes | None]:

@@ -25,6 +25,7 @@ def _chain() -> DomainChain:
     chain.domain_type = "generic"
     chain.chain = []
     chain.pending_events = []
+    chain._pending_operations = {}
     chain.entity_registry = {}
     chain.domain_rules = {}
     chain.event_handlers = {}
@@ -42,6 +43,8 @@ def _chain() -> DomainChain:
         return "recorded"
 
     chain.add_event = Mock(side_effect=_record_and_commit)
+    chain.ordering_service = Mock()
+    chain.ordering_service.get_event_status.return_value = {"status": "ordered"}
     return chain
 
 
@@ -365,6 +368,7 @@ def test_prepared_payload_is_detached_and_different_prepare_is_rejected() -> Non
     chain._tx_manager = TransactionManager()
     chain._tx_commit_lock = threading.RLock()
     chain._transaction_event_markers = None
+    chain._pending_operations = {}
     chain.entity_registry = {"asset-1": {"status": "registered"}}
     chain.domain_rules = {}
     payload = {
@@ -532,6 +536,7 @@ def test_duplicate_prepare_is_idempotent_only_for_identical_input() -> None:
     chain._tx_manager = TransactionManager()
     chain._tx_commit_lock = threading.RLock()
     chain._transaction_event_markers = None
+    chain._pending_operations = {}
     chain.entity_registry = {"asset-1": {"status": "registered"}}
     chain.domain_rules = {}
     payload = {

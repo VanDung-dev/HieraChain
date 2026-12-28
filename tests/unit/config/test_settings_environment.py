@@ -11,7 +11,7 @@ from unittest.mock import patch
 
 import pytest
 
-from hierachain.config.settings import Settings
+from hierachain.config.settings import ProductionSettings, Settings, validate_ledger_runtime
 
 REPOSITORY_ROOT = Path(__file__).resolve().parents[3]
 
@@ -95,7 +95,7 @@ def test_kubernetes_environment_aliases_are_read() -> None:
         },
         """
 import json
-from hierachain.config.settings import Settings
+from hierachain.config.settings import ProductionSettings, Settings, validate_ledger_runtime
 _config = Settings()
 print(json.dumps({
     'node_id': _config.NODE_ID,
@@ -135,3 +135,11 @@ def test_environment_master_key_alias_remains_accepted() -> None:
     """Keep the existing environment-secret behavior while dropping unused metadata."""
     with patch.dict(os.environ, {"HRC_MASTER_KEY_SOURCE": "env"}, clear=True):
         assert "master_key" not in Settings().get_auth_config()
+
+
+def test_production_rejects_pof_block_production(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("HRC_ENV", "production")
+    monkeypatch.setenv("HRC_STORAGE_BACKEND", "sqlite")
+    with pytest.raises(RuntimeError, match="proof_of_federation block production is experimental"):
+        validate_ledger_runtime(ProductionSettings(), "proof_of_federation")
+    validate_ledger_runtime(ProductionSettings(), "proof_of_authority")

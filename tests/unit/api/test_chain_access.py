@@ -246,12 +246,16 @@ def test_existing_websocket_observes_first_assignment_and_backend_failure(
             bob.receive_json()
             bob.send_json({"type": "subscribe", "chain_name": "public", "event_types": ["created"]})
             assert bob.receive_json()["type"] == "subscribed"
-            message: dict[str, object] = {"type": "event", "chain_name": "public", "data": {"value": 1}}
-            portal.call(ws_manager.broadcast_event, "public", {"value": 1})
-            assert bob.receive_json()["data"] == {"value": 1}
+            message: dict[str, object] = {
+                "type": "event",
+                "chain_name": "public",
+                "data": {"value": 1, "event_type": "created"},
+            }
+            portal.call(ws_manager.broadcast_event, "public", {"value": 1, "event_type": "created"})
+            assert bob.receive_json()["data"]["value"] == 1
             assert manager.assign_organization_to_chain("org-a", "public", permissions=["read"])
             portal.call(ws_manager.broadcast_to_chain, "public", message)
-            portal.call(ws_manager.broadcast_event, "public", {"value": 1})
+            portal.call(ws_manager.broadcast_event, "public", {"value": 1, "event_type": "created"})
             bob.send_json({"type": "ping"})
             assert bob.receive_json()["type"] == "pong"
             assert "public" not in client.get("/ws/status", headers=headers["bob"]).json()["stats"]["chains"]

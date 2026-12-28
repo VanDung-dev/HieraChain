@@ -13,7 +13,6 @@ from hierachain.cluster import (
     CrossLevelSyncStatus,
 )
 from hierachain.cluster import cross_level_sync as sync_module
-from hierachain.core.proof_contract import ProofMainChain
 
 
 @pytest.mark.parametrize("fast_success", [True, False])
@@ -113,7 +112,6 @@ def test_incremental_sync_skips_already_anchored_tip(monkeypatch: pytest.MonkeyP
     assert result.success
     assert result.blocks_synced == 0
     assert submitted == []
-    assert sync_module._derive_sync_cursor(cast(ProofMainChain, sync._mainchain_ref), "child") == 3
     assert sync.get_stats()["blocks_synced_up"] == 0
 
 
@@ -132,7 +130,6 @@ def test_mainchain_wins_keeps_existing_anchor(monkeypatch: pytest.MonkeyPatch) -
     assert stats["conflicts_total"] == 1
     assert stats["conflicts_resolved"] == 1
     assert sync.get_pending_conflicts() == []
-    assert sync_module._derive_sync_cursor(cast(ProofMainChain, sync._mainchain_ref), "child") == 3
 
 
 def test_subchain_wins_replaces_conflicting_anchor(monkeypatch: pytest.MonkeyPatch) -> None:

@@ -251,20 +251,43 @@ def test_remote_anchor_rejects_bad_signature_unknown_device_and_tampered_block(
         assert wrong_signer_response.status_code == 401
 
         envelope = _envelope("device-a", keypair_a, block_one)
-        tampered = dict(envelope)
-        block_dict = envelope["block"]
-        assert isinstance(block_dict, dict)
-        forged_block: dict[str, object] = {str(key): value for key, value in block_dict.items()}
-        forged_events = forged_block["events"]
-        assert isinstance(forged_events, list) and forged_events and isinstance(forged_events[0], dict)
-        forged_first: dict[str, object] = {str(key): value for key, value in forged_events[0].items()}
-        forged_first["entity_id"] = "asset-999"
-        forged_block["events"] = [forged_first]
-        tampered["block"] = forged_block
-        unsigned = {key: value for key, value in tampered.items() if key != "signature"}
-        tampered["signature"] = keypair_a.sign(anchor_signature_message(unsigned))
-        tampered_response = client.post("/internal/mainchain/anchors", json=tampered)
-        assert tampered_response.status_code == 409
+        header = envelope["block"]
+        assert isinstance(header, dict)
+        for field, forged in (("merkle_root", "f" * 64), ("timestamp", 1.0), ("signature", "00" * 64)):
+            unsigned = {
+                **{key: value for key, value in envelope.items() if key != "signature"},
+                "block": {**header, field: forged},
+            }
+            tampered = {**unsigned, "signature": keypair_a.sign(anchor_signature_message(unsigned))}
+            assert client.post("/internal/mainchain/anchors", json=tampered).status_code == 409
+        assert client.get("/internal/mainchain/anchors/orders/latest").status_code == 404
+
+
+def test_remote_anchor_rejects_block_rehashed_without_the_creator_signature(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    with _central_manager(tmp_path, monkeypatch) as (manager, keys):
+        client = TestClient(_app(manager))
+        signer = keys["device-a"]
+        block = _signed_block("device-a", signer)
+        block.refresh_header(timestamp=1.0)
+        response = client.post("/internal/mainchain/anchors", json=_envelope("device-a", signer, block))
+        assert response.status_code == 409
+
+
+def test_remote_anchor_accepts_envelopes_from_nodes_that_still_send_events(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    with _central_manager(tmp_path, monkeypatch) as (manager, keys):
+        client = TestClient(_app(manager))
+        signer = keys["device-a"]
+        block = _signed_block("device-a", signer)
+        unsigned: dict[str, object] = {
+            key: value for key, value in _envelope("device-a", signer, block).items() if key != "signature"
+        }
+        unsigned["block"] = block.to_dict()
+        legacy = {**unsigned, "signature": signer.sign(anchor_signature_message(unsigned))}
+        assert client.post("/internal/mainchain/anchors", json=legacy).status_code == 200
 
 
 @contextmanager
@@ -343,6 +366,9 @@ def test_device_subchain_anchors_to_remote_and_caches_receipt(
         )
         assert chain.submit_proof_to_remote_mainchain(client) is True
         assert len(calls) == 1
+        assert tip.hash.encode() in calls[0].content
+        assert b"asset-1" not in calls[0].content
+        assert b"Thiet bi" not in calls[0].content
 
         saved = load_anchor_receipt("orders")
         assert saved is not None

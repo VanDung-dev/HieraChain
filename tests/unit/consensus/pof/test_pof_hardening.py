@@ -3,6 +3,7 @@ import json
 
 import pytest
 
+from hierachain.config.settings import settings
 from hierachain.consensus.proof_of_federation import (
     ProofOfFederation,
     _endorsement_event,
@@ -478,7 +479,44 @@ def test_sign_endorsement_uses_domain_separated_message() -> None:
     assert nodes["leader-a"].verify_endorsement_signature(details, block) is True
 
 
-def test_legacy_format_signature_still_verifies() -> None:
+def test_legacy_format_signature_rejected_by_default(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(settings, "POF_ALLOW_LEGACY_SIGNATURES", False)
+    keys, nodes = _make_nodes()
+    genesis = _genesis()
+    block = _block(1, genesis)
+    block_hash = block.hash
+
+    legacy_details: dict[str, object] = {
+        "consensus_type": "proof_of_federation",
+        "leader_id": "leader-b",
+        "signature": keys["leader-b"].sign(block_hash.encode("utf-8")),
+        "block_hash": block_hash,
+        "validators_count": len(LEADER_IDS),
+        "round": 1,
+        "finalized_at": 1000.0,
+    }
+    assert nodes["leader-a"].verify_endorsement_signature(legacy_details, block) is False
+
+    events = block.to_event_list()
+    for leader_id in ("leader-b", "leader-a", "leader-c"):
+        events.append(
+            _endorsement_event(
+                block,
+                leader_id,
+                keys[leader_id].sign(block_hash.encode("utf-8")),
+                len(LEADER_IDS),
+            )
+        )
+    legacy_block = _rebuild_with_events(block, events)
+    assert nodes["leader-a"].validate_block(legacy_block, genesis) is False
+
+
+def test_legacy_format_signature_verifies_when_explicitly_enabled(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(settings, "POF_ALLOW_LEGACY_SIGNATURES", True)
     keys, nodes = _make_nodes()
     genesis = _genesis()
     block = _block(1, genesis)
@@ -1012,7 +1050,9 @@ def test_removed_validator_metadata_is_kept_for_historical_membership(tmp_path) 
         reopened.close()
 
 
-def test_historical_pof_block_still_verifies() -> None:
+def test_historical_pof_block_requires_legacy_flag(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     keys, nodes = _make_nodes()
     genesis = _genesis()
     block = _block(1, genesis)
@@ -1035,4 +1075,7 @@ def test_historical_pof_block_still_verifies() -> None:
             }
         )
     legacy_block = _rebuild_with_events(block, events)
+    monkeypatch.setattr(settings, "POF_ALLOW_LEGACY_SIGNATURES", False)
+    assert nodes["leader-a"].validate_block(legacy_block, genesis) is False
+    monkeypatch.setattr(settings, "POF_ALLOW_LEGACY_SIGNATURES", True)
     assert nodes["leader-a"].validate_block(legacy_block, genesis) is True

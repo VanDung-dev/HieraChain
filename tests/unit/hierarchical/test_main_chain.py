@@ -14,7 +14,6 @@ from pytest_benchmark.fixture import BenchmarkFixture
 
 from hierachain.adapters.database.sql_types import StoredBlock
 from hierachain.adapters.database.sqlite_adapter import SQLiteAdapter
-from hierachain.cluster.cross_level_sync import _persist_proof_anchor
 from hierachain.config.settings import settings
 from hierachain.consensus.proof_of_authority import ProofOfAuthority
 from hierachain.hierarchical import MainChain
@@ -139,7 +138,7 @@ def test_proof_verification(tmp_path: Path) -> None:
     assert result is True, "Failed to add proof"
     
     assert not main_chain.verify_proof(proof_hash, "VerificationSubChain")
-    assert _persist_proof_anchor(main_chain, storage, "VerificationSubChain", "a" * 64, proof_hash)
+    assert main_chain.persist_proof_anchor( storage, "VerificationSubChain", "a" * 64, proof_hash)
     
     # Verify the proof
     result = main_chain.verify_proof(proof_hash, "VerificationSubChain")
@@ -166,7 +165,7 @@ def test_sub_chain_summary(tmp_path: Path) -> None:
     assert result is True, "Failed to add proof"
     assert main_chain.get_sub_chain_summary("SummarySubChain")["total_proofs"] == 0
 
-    assert _persist_proof_anchor(main_chain, storage, "SummarySubChain", "b" * 64, proof_hash)
+    assert main_chain.persist_proof_anchor( storage, "SummarySubChain", "b" * 64, proof_hash)
     
     # Get summary
     summary = main_chain.get_sub_chain_summary("SummarySubChain")
@@ -189,7 +188,7 @@ def test_proof_persistence_reads_only_verified_tip_and_new_suffix(
         chain.proof_storage = storage
         for digit in ("a", "b"):
             assert chain.add_proof("sub", digit * 64, {"latest_merkle_root": digit * 64})
-            assert _persist_proof_anchor(chain, storage, "sub", digit * 64, digit * 64)
+            assert chain.persist_proof_anchor( storage, "sub", digit * 64, digit * 64)
         tip_index = chain.chain[-1].index
         assert tip_index >= 2
         reads: list[int] = []
@@ -201,7 +200,7 @@ def test_proof_persistence_reads_only_verified_tip_and_new_suffix(
 
         monkeypatch.setattr(storage, "get_block_by_index", record_read)
         assert chain.add_proof("sub", "c" * 64, {"latest_merkle_root": "c" * 64})
-        assert _persist_proof_anchor(chain, storage, "sub", "c" * 64, "c" * 64)
+        assert chain.persist_proof_anchor( storage, "sub", "c" * 64, "c" * 64)
         assert set(reads) == {tip_index, tip_index + 1}
         assert chain.proof_count == 3
         assert chain.verify_proof("a" * 64, "sub")
@@ -280,7 +279,7 @@ def test_main_chain_stats(tmp_path: Path) -> None:
     assert result is True, "Failed to add proof"
     
     assert main_chain.get_main_chain_stats()["total_proofs"] == 0
-    assert _persist_proof_anchor(main_chain, storage, "StatsSubChain", "c" * 64, proof_hash)
+    assert main_chain.persist_proof_anchor( storage, "StatsSubChain", "c" * 64, proof_hash)
     
     # Get stats
     stats = main_chain.get_main_chain_stats()

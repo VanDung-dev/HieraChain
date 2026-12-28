@@ -793,6 +793,7 @@ def test_participant_tail_reads_new_markers_and_keeps_pending_on_missing_write(
     chain.lock = threading.RLock()
     chain.pending_events = []
     chain.completed_operations = 0
+    chain._pending_operations = {}
     chain.entity_registry = {"item": {"status": "registered"}}
     chain.event_handlers = {}
     chain._domain_projection_healthy = True
