@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import hmac
 import time
+from collections.abc import Mapping
 from typing import TYPE_CHECKING
 
 from fastapi import APIRouter, Depends, HTTPException, Request, status
@@ -13,9 +14,13 @@ from hierachain.api.ledger.access import enforce_chain_access
 from hierachain.api.ledger.depds import get_hierarchy_manager
 from hierachain.cluster.cross_level_sync_types import ProofAnchorConflict
 from hierachain.config.secure_logging import SecureLogger
-from hierachain.config.serialization import require_json_int, require_json_object, require_json_string
+from hierachain.config.serialization import (
+    require_json_float,
+    require_json_int,
+    require_json_object,
+    require_json_string,
+)
 from hierachain.config.settings import get_settings
-from hierachain.consensus.ordering.storage import _block_from_dict
 from hierachain.consensus.proof_of_federation import (
     ProofOfFederation,
     _strip_endorsements,
@@ -365,7 +370,6 @@ def _bound_device_id(main_chain: MainChain, sub_chain_name: str) -> str:
 
 
 def _latest_anchor_index(main_chain: MainChain, sub_chain_name: str) -> int | None:
-    latest_index: int | None = None
     for event in iter_proof_events(main_chain, sub_chain_name):
         details = event.get("details")
         if event.get("event") != "proof_submission" or not isinstance(details, dict):
@@ -375,11 +379,9 @@ def _latest_anchor_index(main_chain: MainChain, sub_chain_name: str) -> int | No
         metadata = event.get("metadata")
         if isinstance(metadata, dict):
             anchored_index = metadata.get("latest_block_index")
-            if isinstance(anchored_index, int) and (
-                latest_index is None or anchored_index > latest_index
-            ):
-                latest_index = anchored_index
-    return latest_index
+            if isinstance(anchored_index, int):
+                return anchored_index
+    return None
 
 
 def _receipt_for(
@@ -404,6 +406,25 @@ def _receipt_for(
         proof_hash=proof_hash,
         status=status_text,
     )
+
+
+def _anchored_block_header(data: Mapping[str, object], trusted_keys: Mapping[str, bytes]) -> Block:
+    block = Block(
+        index=require_json_int(data["index"]),
+        events=[],
+        timestamp=require_json_float(data["timestamp"]),
+        previous_hash=require_json_string(data["previous_hash"]),
+        nonce=require_json_int(data["nonce"]),
+        merkle_root=require_json_string(data["merkle_root"]),
+        creator_id=require_json_string(data["creator_id"]),
+        signature=require_json_string(data["signature"]),
+    )
+    public_key = trusted_keys.get(require_json_string(data["creator_id"]))
+    if block.hash != data["hash"]:
+        raise ValueError("Anchored block hash mismatch")
+    if not get_block_verifier().verify_block_signature(block, public_key=public_key).is_valid:
+        raise ValueError("Anchored block signature is invalid")
+    return block
 
 
 @anchor_router.post("/anchors", response_model=None)
@@ -464,7 +485,7 @@ async def submit_remote_anchor(
 
     block_data: dict[str, object] = {str(key): value for key, value in block_raw.items()}
     try:
-        block = _block_from_dict(block_data, trusted_keys)
+        block = _anchored_block_header(block_data, trusted_keys)
     except (KeyError, TypeError, ValueError) as exc:
         _anchor_audit(False, sub_chain_name, device_id, block_index)
         raise HTTPException(

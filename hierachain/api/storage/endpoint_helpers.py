@@ -293,11 +293,13 @@ async def resolve_multiple_events(
     if not resolve or not is_ipfs_enabled():
         return events
 
-    resolved = []
-    for event in events:
-        resolved.append(await resolve_event_details(event, resolve=True))
+    semaphore = asyncio.Semaphore(8)
 
-    return resolved
+    async def resolve_one(event: dict[str, object]) -> dict[str, object]:
+        async with semaphore:
+            return await resolve_event_details(event, resolve=True)
+
+    return list(await asyncio.gather(*(resolve_one(event) for event in events)))
 
 
 def close_ipfs_client() -> None:

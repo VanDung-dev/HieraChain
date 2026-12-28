@@ -68,11 +68,14 @@ class ConnectionHealthHandler:
         disconnect_callback: Callable[[str], Awaitable[None]]
     ) -> None:
         """Disconnect all dead connections."""
-        for connection_id in dead_connections:
+        async def disconnect_one(connection_id: str) -> None:
             try:
                 await disconnect_callback(connection_id)
             except Exception as e:
                 logger.error(f"Error disconnecting {connection_id}: {e}")
+
+        if dead_connections:
+            await asyncio.gather(*(disconnect_one(connection_id) for connection_id in dead_connections))
 
     async def check_dead_connections(
         self,
@@ -89,14 +92,17 @@ class ConnectionHealthHandler:
         Returns:
             List of dead connection IDs
         """
-        dead_connections = []
+        items = list(active_connections.items())
+        checks = await asyncio.gather(*(
+            self._check_single_connection(connection_id, conn)
+            for connection_id, conn in items
+        ))
+        dead_connections = [
+            connection_id
+            for (connection_id, _conn), is_dead in zip(items, checks)
+            if is_dead
+        ]
         
-        for connection_id, conn in active_connections.items():
-            is_dead = await self._check_single_connection(connection_id, conn)
-            if is_dead:
-                dead_connections.append(connection_id)
-        
-        # Remove dead connections
         await self._disconnect_dead_connections(dead_connections, disconnect_callback)
         
         return dead_connections

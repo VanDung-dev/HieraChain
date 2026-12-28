@@ -22,6 +22,7 @@ from fastapi import (
     WebSocketDisconnect,
 )
 from starlette.requests import HTTPConnection
+from starlette.websockets import WebSocketState
 
 from hierachain.api.ledger.access import authenticated_user_id
 from hierachain.api.ledger.depds import get_hierarchy_manager
@@ -157,20 +158,17 @@ async def _message_loop(
     websocket: WebSocket, connection_id: str, auth_context: dict[str, object] | None = None
 ) -> None:
     """Main message loop - handles receiving and processing messages."""
-    while True:
-        try:
-            await _process_single_message(websocket, connection_id, auth_context)
-        except WebSocketDisconnect:
-            _WS_MESSAGE_TIMES.pop(connection_id, None)
-            break
-        except Exception as e:
-            logger.error("Error handling message: %s", e)
-            await ws_manager.send_to_connection(
-                connection_id, {
-                    "type": WebSocketMessageType.ERROR,
-                    "message": "An internal error occurred"
-                }
-            )
+    try:
+        while websocket.application_state is websocket.client_state is WebSocketState.CONNECTED:
+            try:
+                await _process_single_message(websocket, connection_id, auth_context)
+            except WebSocketDisconnect:
+                break
+            except Exception as e:
+                logger.error("Error handling message: %s", e)
+                await _send_json_error(connection_id, "An internal error occurred")
+    finally:
+        _WS_MESSAGE_TIMES.pop(connection_id, None)
 
 
 async def _process_single_message(

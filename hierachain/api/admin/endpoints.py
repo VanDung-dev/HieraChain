@@ -29,6 +29,7 @@ from hierachain.config.version import get_version
 from hierachain.consensus.ordering.types import OrderingBackpressureError, OrderingUnavailableError
 from hierachain.core.event_contract import EventConflictError, secure_event_id, validate_storable_event
 from hierachain.hierarchical.hierarchy_manager import HierarchyManager
+from hierachain.hierarchical.hierarchy_manager.reconciliation import LedgerReconciliation
 from hierachain.security.key_provider import CryptoError, LocalKeyProvider
 from hierachain.security.verify.api_key_verifier import require_admin_access, require_chain_access
 from hierachain.security.verify.signature_verifier import SignatureVerifier
@@ -341,6 +342,13 @@ def _maintenance_json_safe(value: object) -> object:
     if value is None or isinstance(value, (str, int, float, bool)):
         return value
     return str(value)
+
+
+@router.get("/reconciliation", dependencies=[Depends(require_admin_access)])
+async def get_reconciliation(
+    manager: HierarchyManager = Depends(get_hierarchy_manager),
+) -> LedgerReconciliation:
+    return manager.latest_reconciliation()
 
 
 @router.post(

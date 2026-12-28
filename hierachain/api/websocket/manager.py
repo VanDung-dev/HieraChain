@@ -28,6 +28,19 @@ from .subscriptions import SubscriptionManager, SubscriptionStats
 logger = logging.getLogger(__name__)
 
 
+def _message_event_type(message: Mapping[str, object]) -> str | None:
+    explicit = message.get("event_type")
+    if isinstance(explicit, str) and explicit:
+        return explicit
+    data = message.get("data")
+    if isinstance(data, Mapping):
+        for key in ("event_type", "event", "type"):
+            value = data.get(key)
+            if isinstance(value, str) and value:
+                return value
+    return None
+
+
 @dataclass 
 class WebSocketMessage:
     """WebSocket message structure"""
@@ -261,7 +274,15 @@ class WebSocketManager:
 
     async def broadcast_to_chain(self, chain_name: str, message: Mapping[str, object]) -> None:
         """Broadcast a message to all subscribers of a specific chain."""
-        subscribers = self._subscriptions.get_chain_subscribers(chain_name)
+        wildcard_subscribers = []
+        for connection_id in self._subscriptions.get_all_subscribers():
+            conn = self._registry.get(connection_id)
+            if conn is not None and conn.chain_name() == "all":
+                wildcard_subscribers.append(connection_id)
+        subscribers = list(dict.fromkeys([
+            *self._subscriptions.get_chain_subscribers(chain_name),
+            *wildcard_subscribers,
+        ]))
         if not subscribers:
             return
         await self._send_to_subscribers(subscribers, message, chain_name)
@@ -272,11 +293,15 @@ class WebSocketManager:
     ) -> None:
         """Send message to list of subscriber connections"""
         message_json = dumps_json(message)
+        event_type = _message_event_type(message)
         
         for connection_id in subscribers:
             conn = self._registry.get(connection_id)
             if conn and not conn.is_closed:
                 try:
+                    allowed_types = conn.event_types()
+                    if allowed_types and (event_type is None or event_type not in allowed_types):
+                        continue
                     target_chain = chain_name or message.get("chain_name")
                     if not conn.allows_broadcast(target_chain, message.get("type"), is_channel):
                         continue
