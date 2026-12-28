@@ -8,7 +8,13 @@ icon: material/history
 
 ## Unreleased
 
-??? warning "Breaking Changes (73)"
+??? warning "Breaking Changes (76)"
+
+    * 2026-12-28
+
+        * **Hierarchy (Remove Managed Private Collections & Ungranted Access)**: `HierarchyManager` removes `private_collections`, `create_private_collection()`, `get_private_collection()`, and `create_private_data_collection()` plus `_build_collection_orgs()`; channel private collections are owned and persisted through `Channel` only, and callers using the removed manager APIs must migrate. User access checks in `OrganizationOperationsMixin` now allow callers without chain grants (`grants is None`) in every environment instead of denying them in production.
+        * **Consensus & Config (PoF Production Restriction & Legacy Signature Gate)**: `validate_ledger_runtime()` rejects `proof_of_federation` in production with `RuntimeError`, so production deployments must use `proof_of_authority` or an external witness; new `Settings.POF_ALLOW_LEGACY_SIGNATURES` (`HRC_POF_ALLOW_LEGACY_SIGNATURES`, default `false`) gates raw-hash legacy PoF endorsements that were previously accepted unconditionally — set it only while migrating historical chains.
+        * **Network (Header-only Anchor Envelopes)**: `build_anchor_envelope()` (`hierachain/network/remote_anchor.py`) excludes block events from the signed block payload and the internal anchor endpoint now verifies the signed header without deserializing events; upgrade witnesses before nodes that anchor to them, since earlier witnesses reject header-only envelopes.
 
     * 2026-12-14
 
@@ -155,7 +161,14 @@ icon: material/history
 
         * **Cluster**: Removed `StateSyncManager` (`hierachain/cluster/state_sync_manager.py`) and associated exports from `hierachain/cluster/__init__.py`.
 
-??? note "Improvements (104)"
+??? note "Improvements (108)"
+
+    * 2026-12-28
+
+        * **Hierarchical (Scheduled Ledger Reconciliation & Witness Anchoring)**: add `LedgerReconciler` (`hierachain/hierarchical/hierarchy_manager/reconciliation.py`) and `HierarchyManager.reconcile_ledger()`/`latest_reconciliation()` to run about five seconds after startup and every `HRC_PROOF_SUBMISSION_INTERVAL`, checking up to 200 stored blocks per chain per run, every MainChain proof against the running SubChain, and an optional remote witness configured via `HRC_REMOTE_MAINCHAIN_URL`/`HRC_REMOTE_MAINCHAIN_API_KEY` with `matched`/`pending`/`unverified`/`mismatch` statuses; add `MainChain.anchored_hashes()` and `SubChain.anchor_to_witness()` and stop the reconciler during `HierarchyManager.close()`.
+        * **API & Storage (Reconciliation Endpoint, Concurrent Delivery & Header Validation)**: add `GET /api/admin/reconciliation` (admin permission) returning the latest reconciliation result; resolve IPFS event details concurrently with a semaphore, check WebSocket connections and disconnect dead ones concurrently, stop message loops when the socket disconnects, deliver cross-chain broadcasts to `all` subscribers and filter messages by subscribed event types, and validate remote anchor payloads via the signed block header without building block events (`hierachain/api/admin/endpoints.py`, `hierachain/api/internal.py`, `hierachain/api/storage/endpoint_helpers.py`, `hierachain/api/websocket/*`).
+        * **Docs (Reconciliation, Witness & PoF Limits)**: document scheduled ledger reconciliation, external witness anchoring, `GET /api/admin/reconciliation`, header-only anchor envelopes, production PoF rejection, `HRC_POF_ALLOW_LEGACY_SIGNATURES`, and WebSocket event-type/wildcard delivery across English and Vietnamese architecture, consensus, module, workflow, and reference pages.
+        * **Tests (Reconciliation and Security Regression Coverage)**: add unit and regression suites covering witness and local proof anchoring, tampering detection, reconciliation reporting, remote anchor validation, production PoF restrictions, legacy signature opt-in, adapter queries/scans, chain access, private collection persistence/purge, journal codec/replay, backup path validation, and WebSocket delivery/filtering.
 
     * 2026-12-14
 
@@ -354,7 +367,20 @@ icon: material/history
         * **Consensus (Ordering Service)**: Added capacity bounding for `event_pool` using `Settings.EVENT_POOL_MAX_SIZE` in `hierachain/consensus/ordering/service.py` to prevent unbounded memory growth, and added maintenance mode check in `submit_event` to wait for active status (`wait_for_active()`) and reject event submissions when not active.
         * **API (Ledger Events)**: Updated `/api/ledger/events` (`hierachain/api/ledger/events.py`) in `add_event` to return the authoritative `event_id` directly from `sub_chain.add_event(event)` instead of generating a synthetic positional identifier.
 
-??? warning "Fix (73)"
+??? warning "Fix (83)"
+
+    * 2026-12-28
+
+        * **Channel (Synchronized Private Data, Pending Event Queries & Typed Operators)**: bind `PrivateCollection` writes to the registry/channel locks, register a ledger commit hook updating collection block heights and purging expired data, include `current_block_events` in locked filtered queries, validate channel endorsement policies on construction, and make detail filters type-aware with numeric/boolean coercion while rejecting unknown operators (`hierachain/hierarchical/channel/*`).
+        * **Hierarchical & State (Private Data Rollback, Indexed Anchors & Bounded History)**: `PrivateCollection.add_data()` rolls back entries/statistics/last activity when persistence fails and purge updates statistics consistently; `validate_endorsement_policy()` rejects unsupported policies; `MainChain.anchored_hashes()` returns indexed anchors for a SubChain; `SubChain` extracts reusable remote anchor envelopes; `WorldState` bounds applied-block deduplication at `MAX_APPLIED_BLOCK_HISTORY = 4096` (`hierachain/hierarchical/*`).
+        * **Domains (Pending Operation Deduplication & Bounded Transaction History)**: `BaseChain` tracks in-flight entity operations until their commit/rejection event arrives, `start_domain_operation()` refuses duplicate operations while one is pending, completion metrics treat `result=None` as success, and `TransactionManager` bounds `committed_transactions` at `MAX_COMMITTED_HISTORY = 4096` while keeping idempotent acknowledgments (`hierachain/domains/chains/*`).
+        * **Journal (Bounded Snapshot Replay & Binary-Safe Codec)**: `EventJournal.replay()` reads bounded snapshots of the active journal file without closing the writer, and the codec sanitizes non-finite floats, bytes/bytearrays, sets and non-JSON values while decoding `$binary` markers without colliding with client dictionaries (`hierachain/journal/*`).
+        * **Cluster Sync (Conflict Deduplication & Resolved Cleanup)**: repeated conflict IDs reuse the existing `SyncConflict` and refresh `source_hash`, resolved conflicts are removed from the pending list, and obsolete sync cursor and proof persistence helpers are removed (`hierachain/cluster/cross_level_sync.py`).
+        * **CLI Backup (Manifest Path Validation & Restore Verification)**: reject absolute, traversal, backslash, and symlink manifest paths, validate origin metadata, precompute all restore sources and destinations before copying, and verify restored checksums (`hierachain/cli/backup.py`).
+        * **Storage Adapters (Single-Join Block Loads & Query Safety)**: load SQLite blocks and ordered events in one joined query, decode PostgreSQL JSONB proof metadata, serialize checkpoint values before writes, use Redis `scan_iter` instead of `keys()`, and escape glob characters in entity/type event filters (`hierachain/adapters/database/*`).
+        * **Security (Serialized Revocation Store & Zero-Expiry Keys)**: `SQLiteRevocationStore` reuses a locked connection for reads/writes and adds `close()`, and key records treat `expires_in=0` as immediately expired instead of no expiry (`hierachain/security/auth_stores.py`, `hierachain/security/key_records.py`).
+        * **Network (Anchor Receipt Hardening)**: parse malformed remote anchor responses into `RemoteAnchorError`, persist receipts through unique atomic temp files with cleanup on failure, and avoid updating local proof state when receipt persistence fails (`hierachain/network/remote_anchor.py`, `hierachain/hierarchical/sub_chain/base.py`).
+        * **Stress Harness (Trusted Identities & Authenticated Endpoints)**: load stress event signing keys from trusted node identities (`HRC_STRESS_SIGNING_IDENTITY` or container/local identity), share configured API-key headers across HTTP clients, probe ledger chains instead of admin status, and update block verifier imports with contract coverage (`docker/stress/*`).
 
     * 2026-12-14
 

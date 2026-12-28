@@ -8,7 +8,13 @@ icon: material/history
 
 ## Unreleased
 
-??? warning "Breaking Changes (73)"
+??? warning "Breaking Changes (76)"
+
+    * 2026-12-28
+
+        * **Hierarchy (Bỏ Private Collection Do Manager Quản lý & Nới Quyền Khi Chưa Có Grant)**: `HierarchyManager` bỏ `private_collections`, `create_private_collection()`, `get_private_collection()`, `create_private_data_collection()` và `_build_collection_orgs()`; private collection của channel chỉ được sở hữu và persist qua `Channel`, caller dùng API manager đã bỏ phải chuyển đổi. Kiểm tra quyền người dùng trong `OrganizationOperationsMixin` nay cho qua caller chưa có grant (`grants is None`) ở mọi môi trường thay vì từ chối ở production.
+        * **Đồng thuận & Config (Hạn chế PoF ở Production & Cổng Chữ ký Legacy)**: `validate_ledger_runtime()` từ chối `proof_of_federation` ở production bằng `RuntimeError`, nên deployment production phải dùng `proof_of_authority` hoặc witness ngoài; `Settings.POF_ALLOW_LEGACY_SIGNATURES` mới (`HRC_POF_ALLOW_LEGACY_SIGNATURES`, mặc định `false`) chặn endorsement PoF legacy dạng raw-hash trước đây được chấp nhận vô điều kiện — chỉ bật khi migrate chain lịch sử.
+        * **Network (Envelope Anchor Chỉ Header)**: `build_anchor_envelope()` (`hierachain/network/remote_anchor.py`) loại block events khỏi payload block đã ký và endpoint anchor nội bộ nay xác minh header đã ký mà không deserialize events; nâng cấp witness trước các node neo tới nó vì witness cũ từ chối envelope chỉ header.
 
     * 2026-12-14
 
@@ -155,7 +161,14 @@ icon: material/history
 
         * **Cluster**: Loại bỏ `StateSyncManager` (`hierachain/cluster/state_sync_manager.py`) và các export liên quan khỏi `hierachain/cluster/__init__.py`.
 
-??? note "Improvements (104)"
+??? note "Improvements (108)"
+
+    * 2026-12-28
+
+        * **Hierarchical (Đối soát Ledger Định kỳ & Neo Witness)**: thêm `LedgerReconciler` (`hierachain/hierarchical/hierarchy_manager/reconciliation.py`) cùng `HierarchyManager.reconcile_ledger()`/`latest_reconciliation()` chạy khoảng năm giây sau khởi động rồi mỗi `HRC_PROOF_SUBMISSION_INTERVAL`, kiểm tra tối đa 200 block lưu trữ mỗi chain mỗi lượt, mọi proof trên MainChain so với SubChain đang chạy, và witness ngoài tùy chọn cấu hình qua `HRC_REMOTE_MAINCHAIN_URL`/`HRC_REMOTE_MAINCHAIN_API_KEY` với trạng thái `matched`/`pending`/`unverified`/`mismatch`; thêm `MainChain.anchored_hashes()` và `SubChain.anchor_to_witness()` đồng thời dừng reconciler trong `HierarchyManager.close()`.
+        * **API & Storage (Endpoint Đối soát, Gửi Đồng thời & Xác thực Header)**: thêm `GET /api/admin/reconciliation` (quyền admin) trả kết quả đối soát mới nhất; resolve chi tiết event IPFS đồng thời với semaphore, kiểm tra và ngắt kết nối WebSocket chết đồng thời, dừng vòng lặp message khi socket mất kết nối, gửi broadcast liên chain tới subscriber `all` và lọc message theo event type đã đăng ký, đồng thời xác thực payload anchor remote qua header block đã ký mà không dựng block events (`hierachain/api/admin/endpoints.py`, `hierachain/api/internal.py`, `hierachain/api/storage/endpoint_helpers.py`, `hierachain/api/websocket/*`).
+        * **Tài liệu (Đối soát, Witness & Giới hạn PoF)**: ghi tài liệu đối soát ledger định kỳ, neo witness ngoài, `GET /api/admin/reconciliation`, envelope anchor chỉ header, từ chối PoF ở production, `HRC_POF_ALLOW_LEGACY_SIGNATURES`, và gửi/lọc WebSocket theo event type/wildcard trên các trang kiến trúc, đồng thuận, module, workflow và tham chiếu tiếng Anh lẫn tiếng Việt.
+        * **Test (Bao phủ Đối soát & Hồi quy Bảo mật)**: thêm suite unit và hồi quy bao phủ neo proof witness/cục bộ, phát hiện sửa đổi ledger, báo cáo đối soát, xác thực anchor remote, hạn chế PoF ở production, opt-in chữ ký legacy, truy vấn/scan adapter, chain access, persist/purge private collection, codec/replay journal, validate đường dẫn backup và gửi/lọc WebSocket.
 
     * 2026-12-14
 
@@ -354,7 +367,20 @@ icon: material/history
         * **Đồng thuận (Ordering Service)**: Giới hạn dung lượng hàng đợi `event_pool` bằng `Settings.EVENT_POOL_MAX_SIZE` trong `hierachain/consensus/ordering/service.py` nhằm chống tràn bộ nhớ, đồng thời bổ sung xử lý chế độ bảo trì trong `submit_event` để chờ kích hoạt (`wait_for_active()`) và từ chối gửi event khi dịch vụ không ở trạng thái hoạt động.
         * **API (Ledger Events)**: Cập nhật endpoint `add_event` tại `/api/ledger/events` (`hierachain/api/ledger/events.py`) để trả về `event_id` có thẩm quyền trực tiếp từ `sub_chain.add_event(event)` thay vì tạo mã định danh vị trí giả lập.
 
-??? warning "Fix (73)"
+??? warning "Fix (83)"
+
+    * 2026-12-28
+
+        * **Channel (Đồng bộ Private Data, Truy vấn Event Đang chờ & Toán tử Có Kiểu)**: gắn ghi `PrivateCollection` với lock registry/channel, đăng ký hook block commit để cập nhật chiều cao block của collection và purge dữ liệu hết hạn, thêm `current_block_events` vào truy vấn lọc có lock, validate endorsement policy của channel khi khởi tạo, và so sánh chi tiết theo kiểu với ép numeric/boolean đồng thời từ chối toán tử lạ (`hierachain/hierarchical/channel/*`).
+        * **Hierarchical & State (Rollback Private Data, Neo Có Index & Lịch sử Có Giới hạn)**: `PrivateCollection.add_data()` rollback entry/statistics/last activity khi persist lỗi và purge cập nhật statistics nhất quán; `validate_endorsement_policy()` từ chối policy không hỗ trợ; `MainChain.anchored_hashes()` trả anchor có index cho từng SubChain; `SubChain` tách envelope anchor remote tái sử dụng; `WorldState` giới hạn dedup block đã áp ở `MAX_APPLIED_BLOCK_HISTORY = 4096` (`hierachain/hierarchical/*`).
+        * **Domains (Chống Trùng Operation Đang chờ & Giới hạn Lịch sử Giao dịch)**: `BaseChain` theo dõi operation đang bay của entity tới khi event commit/reject tương ứng xuất hiện, `start_domain_operation()` từ chối operation trùng khi đang có operation chờ, metric hoàn tất xử lý `result=None` như thành công, và `TransactionManager` giới hạn `committed_transactions` ở `MAX_COMMITTED_HISTORY = 4096` đồng thời giữ ack idempotent (`hierachain/domains/chains/*`).
+        * **Journal (Replay Snapshot Có Giới hạn & Codec An toàn Binary)**: `EventJournal.replay()` đọc snapshot có giới hạn của file journal active mà không đóng writer, và codec sanitize float không hữu hạn, bytes/bytearray, set và giá trị không phải JSON đồng thời giải mã marker `$binary` không đụng dict của client (`hierachain/journal/*`).
+        * **Cluster Sync (Chống Trùng Conflict & Dọn Conflict Đã Phân giải)**: conflict ID lặp tái dùng `SyncConflict` hiện có và refresh `source_hash`, conflict đã phân giải được bỏ khỏi danh sách chờ, và xóa helper sync cursor cùng proof persistence lỗi thời (`hierachain/cluster/cross_level_sync.py`).
+        * **CLI Backup (Validate Đường dẫn Manifest & Kiểm tra Restore)**: từ chối đường dẫn manifest tuyệt đối, traversal, backslash và symlink, validate metadata origin, chuẩn bị trước toàn bộ nguồn/đích restore trước khi copy, và kiểm tra checksum sau restore (`hierachain/cli/backup.py`).
+        * **Adapter Lưu trữ (Tải Block Một JOIN & An toàn Truy vấn)**: tải block SQLite kèm events có thứ tự trong một câu JOIN, giải mã metadata proof JSONB của PostgreSQL, serialize giá trị checkpoint trước khi ghi, dùng Redis `scan_iter` thay cho `keys()`, và escape ký tự glob trong lọc event theo entity/type (`hierachain/adapters/database/*`).
+        * **Bảo mật (Đồng bộ Revocation Store & Key Hết hạn Tức thì)**: `SQLiteRevocationStore` tái dùng một connection có lock cho đọc/ghi và thêm `close()`, và key record xử lý `expires_in=0` là hết hạn ngay thay vì không hết hạn (`hierachain/security/auth_stores.py`, `hierachain/security/key_records.py`).
+        * **Network (Siết Anchor Receipt)**: parse response anchor remote sai định dạng thành `RemoteAnchorError`, persist receipt qua file tạm nguyên tử duy nhất có dọn khi lỗi, và không cập nhật trạng thái proof cục bộ khi persist receipt thất bại (`hierachain/network/remote_anchor.py`, `hierachain/hierarchical/sub_chain/base.py`).
+        * **Stress Harness (Danh tính Tin cậy & Endpoint Có Xác thực)**: nạp khóa ký event stress từ danh tính node tin cậy (`HRC_STRESS_SIGNING_IDENTITY` hoặc identity trong container/cục bộ), chia sẻ header API key đã cấu hình giữa các HTTP client, probe ledger chain thay vì admin status, và cập nhật import block verifier kèm test hợp đồng (`docker/stress/*`).
 
     * 2026-12-14
 
