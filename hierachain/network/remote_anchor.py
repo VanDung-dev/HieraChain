@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import logging
 import os
+import tempfile
 from collections.abc import Mapping
 from hashlib import sha256
 from pathlib import Path
@@ -68,7 +69,7 @@ def build_anchor_envelope(
         "proof_hash": block.hash,
         "merkle_root": block.merkle_root,
         "metadata": dict(metadata),
-        "block": dict[str, object](block.to_dict()),
+        "block": {key: value for key, value in block.to_dict().items() if key != "events"},
         "zk_proof_hex": zk_proof.hex() if zk_proof is not None else None,
     }
     return {**unsigned, "signature": signing_keypair.sign(anchor_signature_message(unsigned))}
@@ -109,13 +110,22 @@ def save_anchor_receipt(chain_name: str, receipt: AnchorReceipt) -> None:
         raise ValueError("Invalid chain name for anchor receipt")
     path = anchor_receipt_path(chain_name)
     path.parent.mkdir(parents=True, exist_ok=True)
-    tmp_path = path.with_suffix(".json.tmp")
-    descriptor = os.open(tmp_path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
-    with os.fdopen(descriptor, "wb") as handle:
-        handle.write(dumps_json(receipt, sort_keys=True).encode("utf-8"))
-        handle.flush()
-        os.fsync(handle.fileno())
-    os.replace(tmp_path, path)
+    descriptor, tmp_name = tempfile.mkstemp(
+        prefix=f".{path.name}.", suffix=".tmp", dir=path.parent
+    )
+    tmp_path = Path(tmp_name)
+    try:
+        with os.fdopen(descriptor, "wb") as handle:
+            handle.write(dumps_json(receipt, sort_keys=True).encode("utf-8"))
+            handle.flush()
+            os.fsync(handle.fileno())
+        os.replace(tmp_path, path)
+    except BaseException:
+        try:
+            tmp_path.unlink()
+        except OSError:
+            pass
+        raise
     dir_fd = os.open(path.parent, os.O_RDONLY)
     try:
         os.fsync(dir_fd)
@@ -141,7 +151,11 @@ def load_anchor_receipt(chain_name: str) -> AnchorReceipt | None:
         return None
 
 
-def _parse_receipt(value: object) -> AnchorReceipt:
+def _parse_receipt(response: httpx.Response) -> AnchorReceipt:
+    try:
+        value: object = response.json()
+    except ValueError as exc:
+        raise RemoteAnchorError("Malformed remote anchor receipt") from exc
     if not isinstance(value, dict):
         raise RemoteAnchorError("Malformed remote anchor receipt")
     try:
@@ -195,7 +209,7 @@ class RemoteMainChainClient:
             raise RemoteAnchorError(f"Remote main chain unreachable: {exc}") from exc
         if response.status_code != 200:
             raise RemoteAnchorError(_error_detail(response), response.status_code)
-        return _parse_receipt(response.json())
+        return _parse_receipt(response)
 
     def fetch_latest(self, sub_chain: str) -> AnchorReceipt | None:
         path = f"/internal/mainchain/anchors/{quote(sub_chain, safe='')}/latest"
@@ -207,7 +221,7 @@ class RemoteMainChainClient:
             return None
         if response.status_code != 200:
             raise RemoteAnchorError(_error_detail(response), response.status_code)
-        return _parse_receipt(response.json())
+        return _parse_receipt(response)
 
 
 def _error_detail(response: httpx.Response) -> str:
