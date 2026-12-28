@@ -15,6 +15,8 @@ import requests
 import requests.exceptions
 from requests.adapters import HTTPAdapter, Retry
 
+from docker.stress.real_stress_client import get_auth_headers
+
 logger = logging.getLogger(__name__)
 
 # Configuration from environment or defaults
@@ -90,12 +92,8 @@ class NetworkSimulator:
             "Content-Type": "application/json",
         })
         
-        # Add API Key if provided in environment
-        api_key = os.getenv("HRC_API_KEY")
-        if api_key:
-            key_name = os.getenv("HRC_API_KEY_NAME", "X-API-Key")
-            session.headers.update({key_name: api_key})
-        
+        session.headers.update(get_auth_headers())
+
         return session
 
     def _setup_node_status(self) -> None:
@@ -116,7 +114,7 @@ class NetworkSimulator:
             return False
 
         # Endpoints to try in order of preference
-        endpoints = ["/api/admin/status", "/api/ledger/health", "/"]
+        endpoints = ["/api/ledger/chains", "/api/ledger/health", "/"]
         
         for endpoint in endpoints:
             try:
@@ -235,7 +233,7 @@ class NetworkSimulator:
             time.sleep(delay_ms / 1000)
         
         # Randomly select an endpoint
-        endpoints = ["/api/ledger/health", "/api/admin/status", "/"]
+        endpoints = ["/api/ledger/health", "/api/ledger/chains", "/"]
         endpoint = random.choice(endpoints)
         
         try:

@@ -24,8 +24,8 @@ from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 
 if TYPE_CHECKING:
     from hierachain.core.block import Block
+    from hierachain.core.block_verifier import BlockVerifier
     from hierachain.security.security_utils import KeyPair
-    from hierachain.security.verify.block_verifier import BlockVerifier
     from hierachain.security.verify.signature_verifier import SignatureVerifier
     from hierachain.security.verify.zk_verifier import ZKVerifier
     from hierachain.security.zk_prover import ZKProver
@@ -224,7 +224,7 @@ class TestBlockVerificationScale:
     def block_module(self) -> BlockModule:
         try:
             from hierachain.core.block import Block
-            from hierachain.security.verify.block_verifier import BlockVerifier
+            from hierachain.core.block_verifier import BlockVerifier
             private_key = Ed25519PrivateKey.generate()
             return {
                 "block_cls": Block, "verifier": BlockVerifier(), "private_key": private_key,
@@ -239,7 +239,7 @@ class TestBlockVerificationScale:
         self, length: int, block_cls: "type[Block]", private_key: Ed25519PrivateKey
     ) -> "list[tuple[Block, str]]":
         """Create chain with real Block objects."""
-        from hierachain.security.verify.block_verifier import BlockVerifier
+        from hierachain.core.block_verifier import BlockVerifier
 
         chain = []
         prev_hash: str = ""

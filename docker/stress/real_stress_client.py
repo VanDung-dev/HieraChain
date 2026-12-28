@@ -10,6 +10,7 @@ import json
 import logging
 import os
 import random
+import subprocess
 import threading
 import time
 from _thread import LockType
@@ -45,10 +46,9 @@ REAL_REQUESTS = os.getenv("REAL_REQUESTS", "true").lower() == "true"
 # Default chain name for stress testing
 DEFAULT_CHAIN_NAME = os.getenv("STRESS_CHAIN_NAME", "stress_test")
 
-# Shared signing key for stress-generated events (normal ledger endpoints verify sig, not trusted-sender list).
-_STRESS_SIGNING_KEY = nacl.signing.SigningKey.generate()
-_STRESS_VERIFY_KEY = _STRESS_SIGNING_KEY.verify_key
-STRESS_SENDER_HEX = "0x" + _STRESS_VERIFY_KEY.encode(encoder=nacl.encoding.HexEncoder).decode()
+# Stress-generated events must be signed by a node identity trusted by production nodes.
+_STRESS_SIGNING_KEY: nacl.signing.SigningKey | None = None
+STRESS_SENDER_HEX: str | None = None
 
 
 def get_test_key(user_id: str) -> str:
@@ -106,9 +106,56 @@ def _canonicalize_for_signing(data: Mapping[str, object]) -> bytes:
     return SignatureVerifier.get_canonical_bytes(data)
 
 
+def _load_trusted_identity() -> dict[str, object]:
+    override = os.getenv("HRC_STRESS_SIGNING_IDENTITY")
+    if override:
+        with open(override, encoding="utf-8") as handle:
+            return json.load(handle)
+
+    if os.getenv("K8S_NAMESPACE"):
+        result = subprocess.run(
+            [
+                "kubectl", "exec", "-n", os.environ["K8S_NAMESPACE"],
+                "hierachain-node-0", "--",
+                "cat", "/app/config/identity/identity.json",
+            ],
+            capture_output=True, text=True, timeout=15, check=False,
+        )
+        if result.returncode == 0 and result.stdout.strip():
+            return json.loads(result.stdout)
+    else:
+        try:
+            from docker.stress.docker_helper import run_docker_exec
+            output, error = run_docker_exec(
+                "hierachain-node1", ["cat", "/app/config/identity/identity.json"]
+            )
+        except Exception as exc:
+            output, error = "", str(exc)
+        if not error and output.strip():
+            return json.loads(output)
+
+    local_path = Path(__file__).resolve().parents[2] / "docker" / "nodes" / "node1" / "identity.json"
+    if local_path.is_file():
+        with local_path.open(encoding="utf-8") as handle:
+            return json.load(handle)
+
+    raise RuntimeError("No trusted node identity available for stress event signing")
+
+
+def _get_stress_signer() -> tuple[nacl.signing.SigningKey, str]:
+    global _STRESS_SIGNING_KEY, STRESS_SENDER_HEX
+    if _STRESS_SIGNING_KEY is None or STRESS_SENDER_HEX is None:
+        identity = _load_trusted_identity()
+        signing_key = nacl.signing.SigningKey(bytes.fromhex(str(identity["signing_key"])))
+        _STRESS_SIGNING_KEY = signing_key
+        STRESS_SENDER_HEX = "0x" + signing_key.verify_key.encode(encoder=nacl.encoding.HexEncoder).decode()
+    return _STRESS_SIGNING_KEY, STRESS_SENDER_HEX
+
+
 def sign_event(event: dict[str, object]) -> dict[str, object]:
     event.pop("signature", None)
-    signature = _STRESS_SIGNING_KEY.sign(_canonicalize_for_signing(event))
+    signing_key, _ = _get_stress_signer()
+    signature = signing_key.sign(_canonicalize_for_signing(event))
     event["signature"] = "0x" + signature.signature.hex()
     return event
 
@@ -118,6 +165,7 @@ def generate_event() -> dict[str, object]:
     event_id = hashlib.sha256(
         f"{time.time()}-{random.random()}".encode()
     ).hexdigest()[:16]
+    _, sender_hex = _get_stress_signer()
 
     event: dict[str, object] = {
         "entity_id": f"stress_entity_{event_id}",
@@ -127,7 +175,7 @@ def generate_event() -> dict[str, object]:
             "size": random.randint(100, 1000),
             "timestamp": time.time(),
         },
-        "sender": STRESS_SENDER_HEX,
+        "sender": sender_hex,
     }
     return sign_event(event)
 

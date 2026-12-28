@@ -3,7 +3,7 @@
 import json
 from itertools import count
 from pathlib import Path
-from unittest.mock import Mock
+from unittest.mock import Mock, call
 
 import pytest
 
@@ -12,6 +12,7 @@ import docker.stress.docker_helper as docker_helper
 import docker.stress.real_stress_client as real_client
 import docker.stress.resource_monitoring as resource_monitoring
 import docker.stress.test_chaos as chaos
+import docker.stress.test_failure_scenarios as failure_scenarios
 import docker.stress.test_ledger_consensus as ledger
 import docker.stress.test_network_conditions as network_conditions
 import docker.stress.test_resource_monitoring as resource_test_module
@@ -68,8 +69,6 @@ def test_consensus_throughput_waits_for_all_business_events(
 
 
 def test_consensus_stress_requires_restarted_node_recovery(monkeypatch: pytest.MonkeyPatch) -> None:
-    from unittest.mock import call
-
     test = ledger.TestLedgerRecovery()
     test.client = Mock()
     monkeypatch.setattr(test, "_find_healthy", lambda: ["node1", "node2", "node3"])
@@ -301,6 +300,53 @@ def test_websocket_and_http_share_configured_auth_header(monkeypatch: pytest.Mon
     finally:
         tester.cleanup()
         client.session.close()
+
+
+def test_all_stress_http_clients_use_fixture_auth_when_key_env_empty(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path,
+) -> None:
+    key_file = tmp_path / "keys.json"
+    key_file.write_text(json.dumps({"fixture-key": {"user_id": "stress-platform"}}))
+    monkeypatch.setenv("HRC_API_KEY", "")
+    monkeypatch.setenv("HRC_API_KEY_NAME", "X-API-Key")
+    monkeypatch.setenv("HRC_API_KEYS_FILE", str(key_file))
+    monkeypatch.setattr(resource_monitoring, "REAL_REQUESTS", True)
+
+    simulator = NetworkSimulator(nodes=["node1:2661"])
+    tester = ResourceStressTester(nodes=["node1:2661"])
+    failure = failure_scenarios.NetworkFailureTestResult()
+
+    assert simulator.session.headers["X-API-Key"] == "fixture-key"
+    assert tester.session.headers["X-API-Key"] == "fixture-key"
+    assert failure.session.headers["X-API-Key"] == "fixture-key"
+    simulator.session.close()
+    tester.session.close()
+    failure.session.close()
+
+
+def test_stress_events_use_trusted_identity_override(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path,
+) -> None:
+    import nacl.encoding
+    import nacl.signing
+
+    seed_hex = "11" * 32
+    identity_file = tmp_path / "identity.json"
+    identity_file.write_text(json.dumps({"signing_key": seed_hex}))
+    monkeypatch.setenv("HRC_STRESS_SIGNING_IDENTITY", str(identity_file))
+    monkeypatch.setattr(real_client, "_STRESS_SIGNING_KEY", None)
+    monkeypatch.setattr(real_client, "STRESS_SENDER_HEX", None)
+
+    event = real_client.generate_event()
+    signing_key = nacl.signing.SigningKey(bytes.fromhex(seed_hex))
+    expected_sender = "0x" + signing_key.verify_key.encode(encoder=nacl.encoding.HexEncoder).decode()
+    assert event["sender"] == expected_sender
+    canonical = real_client._canonicalize_for_signing(
+        {key: value for key, value in event.items() if key != "signature"}
+    )
+    signing_key.verify_key.verify(
+        canonical, bytes.fromhex(str(event["signature"]).removeprefix("0x"))
+    )
 
 
 @pytest.mark.parametrize("response", ["valid", "missing", "stale"])

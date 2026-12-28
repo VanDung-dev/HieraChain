@@ -99,20 +99,21 @@ def _preload_ipfs_data(count: int) -> list[IPFSReference]:
 def _generate_ipfs_event(ipfs_ref: IPFSReference, entity_id: str) -> dict[str, object]:
     """Generate an event referencing IPFS data."""
     from docker.stress.real_stress_client import (
-        _STRESS_SIGNING_KEY,
-        STRESS_SENDER_HEX,
         _canonicalize_for_signing,
+        _get_stress_signer,
     )
 
+    _, sender_hex = _get_stress_signer()
     event: dict[str, object] = {
         "entity_id": entity_id,
         "event_type": "ipfs_stress_test",
         "details_cid": ipfs_ref["cid"],
         "details_nonce": ipfs_ref["nonce"],
         "details_metadata": ipfs_ref["metadata"],
-        "sender": STRESS_SENDER_HEX,
+        "sender": sender_hex,
     }
-    signature = _STRESS_SIGNING_KEY.sign(_canonicalize_for_signing(event))
+    signing_key, _ = _get_stress_signer()
+    signature = signing_key.sign(_canonicalize_for_signing(event))
     event["signature"] = "0x" + signature.signature.hex()
     return event
 

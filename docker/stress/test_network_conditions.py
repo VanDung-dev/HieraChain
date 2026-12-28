@@ -173,7 +173,7 @@ class NetworkStressTester(RealStressClient):
             time.sleep(delay)
 
         # Randomly select an endpoint
-        endpoints = ["/api/ledger/health", "/api/admin/status", "/"]
+        endpoints = ["/api/ledger/health", "/api/ledger/chains", "/"]
         endpoint = random.choice(endpoints)
         
         try:

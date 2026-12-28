@@ -12,7 +12,7 @@ import pytest
 import requests
 import requests.exceptions
 
-from docker.stress.real_stress_client import NodeStatus
+from docker.stress.real_stress_client import NodeStatus, get_auth_headers
 
 logger = logging.getLogger(__name__)
 
@@ -77,6 +77,7 @@ class NetworkFailureTestResult:
     def __post_init__(self) -> None:
         self.lock = threading.Lock()
         self.session = requests.Session()
+        self.session.headers.update(get_auth_headers())
         
     def apply_network_condition(self, condition_type: str, config: dict[str, int]) -> None:
         self.condition_type = condition_type
@@ -156,7 +157,7 @@ class NetworkFailureTestResult:
 
         try:
             # Randomly select an endpoint
-            endpoints = ["/api/ledger/health", "/api/admin/status", "/"]
+            endpoints = ["/api/ledger/health", "/api/ledger/chains", "/"]
             endpoint = random.choice(endpoints)
             
             # Send request

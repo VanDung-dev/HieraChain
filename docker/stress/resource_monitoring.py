@@ -16,7 +16,7 @@ from typing import Dict, List, NotRequired, Optional, TypedDict
 import requests
 from requests.adapters import HTTPAdapter
 
-from docker.stress.real_stress_client import NodeStatus
+from docker.stress.real_stress_client import NodeStatus, get_auth_headers
 from hierachain.config.serialization import loads_json, require_json_object, require_json_string
 
 logger = logging.getLogger(__name__)
@@ -272,10 +272,7 @@ class ResourceStressTester:
         })
         
         # Add API Key if provided in environment
-        api_key = os.getenv("HRC_API_KEY")
-        if api_key:
-            key_name = os.getenv("HRC_API_KEY_NAME", "X-API-Key")
-            session.headers.update({key_name: api_key})
+        session.headers.update(get_auth_headers())
         
         return session
     
@@ -285,7 +282,7 @@ class ResourceStressTester:
         started = time.monotonic()
         try:
             # Randomly select an endpoint
-            endpoints = ["/api/ledger/health", "/api/admin/status", "/"]
+            endpoints = ["/api/ledger/health", "/api/ledger/chains", "/"]
             endpoint = random.choice(endpoints)
             
             url = f"http://{node_id}:2661{endpoint}"
