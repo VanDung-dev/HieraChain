@@ -515,6 +515,14 @@ class SubChain(Blockchain):
         with self.lock:
             return SubChain._submit_proof_to_remote_main(self, client, metadata_filter, zk_proof)
 
+    def anchor_to_witness(self, client: RemoteMainChainClient) -> bool:
+        with self.lock:
+            envelope = SubChain._remote_anchor_envelope(self, None, None)
+        if envelope is None:
+            return False
+        save_anchor_receipt(self.name, client.submit_anchor(envelope))
+        return True
+
     def acknowledge_durable_proof(self, main_chain: "MainChain", block: Block) -> None:
         with self.lock:
             SubChain._update_local_state_after_proof(self, main_chain, block, None)
@@ -1179,16 +1187,14 @@ class SubChain(Blockchain):
         })
         SubChain._reconcile_proof_acknowledgements(self)
 
-    def _submit_proof_to_remote_main(
+    def _remote_anchor_envelope(
         self,
-        client: RemoteMainChainClient,
-        metadata_filter: Callable[[SubChain], Mapping[str, object]] | None = None,
-        zk_proof: bytes | None = None,
-    ) -> bool:
-        """Anchor the latest block proof on a remote Main Chain over HTTP."""
+        metadata_filter: Callable[[SubChain], Mapping[str, object]] | None,
+        zk_proof: bytes | None,
+    ) -> dict[str, object] | None:
         if not self.chain or len(self.chain) <= 1:
             logger.debug("SubChain has only genesis block. Aborting remote anchor.")
-            return False
+            return None
 
         latest_block = self.get_latest_block()
         if not latest_block.hash or latest_block.hash == "0" * 64:
@@ -1196,13 +1202,13 @@ class SubChain(Blockchain):
                 "SubChain %s: Cannot anchor remotely - latest block %d not finalized (hash=%s)",
                 self.name, latest_block.index, latest_block.hash,
             )
-            return False
+            return None
         if latest_block.index < 0:
             logger.warning(
                 "SubChain %s: Cannot anchor remotely - latest block has invalid index %d",
                 self.name, latest_block.index,
             )
-            return False
+            return None
 
         device_id = latest_block.creator_id
         if not isinstance(device_id, str) or not device_id:
@@ -1210,18 +1216,7 @@ class SubChain(Blockchain):
                 "SubChain %s: Cannot anchor remotely - latest block has no creator identity",
                 self.name,
             )
-            return False
-
-        existing_receipt = load_anchor_receipt(self.name)
-        if (
-            existing_receipt is not None
-            and existing_receipt["block_index"] == latest_block.index
-            and existing_receipt["proof_hash"] == latest_block.hash
-        ):
-            SubChain._queue_remote_acknowledgement(self, 
-                existing_receipt["main_chain_name"], latest_block, zk_proof is not None,
-            )
-            return True
+            return None
 
         metadata: object = (
             metadata_filter(self)
@@ -1235,7 +1230,7 @@ class SubChain(Blockchain):
             )
         )
         if not isinstance(metadata, dict):
-            return False
+            return None
         state_root = latest_block.merkle_root or latest_block.hash
         metadata = {
             **metadata,
@@ -1247,9 +1242,9 @@ class SubChain(Blockchain):
         if zk_proof is None:
             zk_proof = SubChain._generate_zk_proof(self, self.name, self.chain, latest_block)
         if zk_proof is None and settings.ZK_PROOF_REQUIRED_FOR_MAINCHAIN:
-            return False
+            return None
 
-        envelope = build_anchor_envelope(
+        return build_anchor_envelope(
             device_id=device_id,
             sub_chain=self.name,
             domain_type=self.domain_type,
@@ -1258,6 +1253,29 @@ class SubChain(Blockchain):
             signing_keypair=self.node_identity.block_signing_keypair,
             zk_proof=zk_proof,
         )
+
+    def _submit_proof_to_remote_main(
+        self,
+        client: RemoteMainChainClient,
+        metadata_filter: Callable[[SubChain], Mapping[str, object]] | None = None,
+        zk_proof: bytes | None = None,
+    ) -> bool:
+        """Anchor the latest block proof on a remote Main Chain over HTTP."""
+        latest_block = self.get_latest_block()
+        existing_receipt = load_anchor_receipt(self.name)
+        if (
+            existing_receipt is not None
+            and existing_receipt["block_index"] == latest_block.index
+            and existing_receipt["proof_hash"] == latest_block.hash
+        ):
+            SubChain._queue_remote_acknowledgement(
+                self, existing_receipt["main_chain_name"], latest_block, zk_proof is not None,
+            )
+            return True
+
+        envelope = SubChain._remote_anchor_envelope(self, metadata_filter, zk_proof)
+        if envelope is None:
+            return False
         try:
             receipt = client.submit_anchor(envelope)
         except RemoteAnchorError as exc:
@@ -1271,11 +1289,12 @@ class SubChain(Blockchain):
             save_anchor_receipt(self.name, receipt)
         except OSError:
             logger.exception("Could not persist remote anchor receipt for %s", self.name)
+            return False
 
         self.last_proof_submission = time.time()
         self.last_proof_block_index = latest_block.index
-        SubChain._queue_remote_acknowledgement(self, 
-            receipt["main_chain_name"], latest_block, zk_proof is not None,
+        SubChain._queue_remote_acknowledgement(
+            self, receipt["main_chain_name"], latest_block, envelope.get("zk_proof_hex") is not None,
         )
         return True
 

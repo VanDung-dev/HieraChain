@@ -9,6 +9,7 @@ Cross-level proofs commit the latest block's event Merkle root instead.
 import logging
 import threading
 from _thread import LockType
+from collections import deque
 from collections.abc import Iterable, Mapping
 from copy import deepcopy
 from typing import Protocol, TypedDict
@@ -32,6 +33,8 @@ class _EventBlock(Protocol):
 
 
 class WorldState:
+    MAX_APPLIED_BLOCK_HISTORY = 4096
+
     """
     Tracks current state of entities after block processing.
 
@@ -43,6 +46,7 @@ class WorldState:
     def __init__(self) -> None:
         self._states: dict[str, EntityState] = {}
         self._applied_blocks: set[tuple[int, str]] = set()
+        self._applied_block_order: deque[tuple[int, str]] = deque()
         self._lock: LockType = threading.Lock()
 
     def apply_block(self, block: _EventBlock) -> None:
@@ -62,8 +66,11 @@ class WorldState:
                     continue
                 current = self._states.get(entity_id)
                 self._states[entity_id] = self._compute_new_state(entity_id, current, event)
-            if block_key is not None:
+            if block_key is not None and block_key not in self._applied_blocks:
                 self._applied_blocks.add(block_key)
+                self._applied_block_order.append(block_key)
+                while len(self._applied_block_order) > self.MAX_APPLIED_BLOCK_HISTORY:
+                    self._applied_blocks.discard(self._applied_block_order.popleft())
 
     def get_entity_state(self, entity_id: str) -> EntityState | None:
         """Return an independent snapshot for one entity."""
@@ -99,11 +106,13 @@ class WorldState:
         with self._lock:
             self._states = deepcopy(dict(states))
             self._applied_blocks = {(tip_index, tip_hash)} if tip_hash else set()
+            self._applied_block_order = deque(self._applied_blocks)
 
     def clear(self) -> None:
         with self._lock:
             self._states.clear()
             self._applied_blocks.clear()
+            self._applied_block_order.clear()
 
     @staticmethod
     def _compute_new_state(

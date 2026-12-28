@@ -2,6 +2,16 @@
 
 from collections.abc import Iterable
 
+_VALID_ENDORSEMENT_POLICIES = frozenset({
+    "MAJORITY", "UNANIMOUS", "ANY", "SPECIFIC_COUNT",
+})
+
+
+def validate_endorsement_policy(policy: object) -> str:
+    if not isinstance(policy, str) or policy not in _VALID_ENDORSEMENT_POLICIES:
+        raise ValueError(f"Unsupported endorsement policy: {policy!r}")
+    return policy
+
 
 def endorsement_satisfied(
     policy: str,
@@ -12,6 +22,7 @@ def endorsement_satisfied(
     min_count: int | None = None,
 ) -> bool:
     """Return whether distinct endorsements satisfy the named policy."""
+    policy = validate_endorsement_policy(policy)
     endorsement_ids = set(endorsements)
     if eligible_org_ids is not None and not endorsement_ids.issubset(eligible_org_ids):
         return False
@@ -22,6 +33,4 @@ def endorsement_satisfied(
         return count == total_orgs
     if policy == "ANY":
         return count > 0
-    if policy == "SPECIFIC_COUNT":
-        return count >= (min_count if min_count is not None else 1)
-    return count >= 1
+    return count >= (min_count if min_count is not None else 1)

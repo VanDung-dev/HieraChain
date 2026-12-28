@@ -13,6 +13,7 @@ import os
 import threading
 import time
 from collections.abc import Callable, Mapping
+from contextlib import AbstractContextManager, nullcontext
 from dataclasses import dataclass
 from enum import Enum
 from typing import NotRequired, TypedDict, cast
@@ -247,6 +248,7 @@ class PrivateCollection:
         self.encryption_key: bytes = Fernet.generate_key()
         self.cipher_suite: Fernet = Fernet(self.encryption_key)
         self._persist: Callable[[], bool] | None = None
+        self._persist_guard: Callable[[], AbstractContextManager[None]] = nullcontext
 
         # Statistics
         self.statistics: CollectionStatistics = {
@@ -256,10 +258,13 @@ class PrivateCollection:
             "failed_endorsements": 0
         }
 
-    def bind_persistence(self, persist: Callable[[], bool]) -> None:
+    def bind_persistence(
+        self, persist: Callable[[], bool], guard: Callable[[], AbstractContextManager[None]] = nullcontext,
+    ) -> None:
         if not callable(persist):
             raise TypeError("Persistence hook must be callable")
         self._persist = persist
+        self._persist_guard = guard
 
     def add_data(
         self,
@@ -268,7 +273,7 @@ class PrivateCollection:
         event_metadata: Mapping[str, object],
         submitter_org_id: str,
     ) -> bool:
-        with self._lock:
+        with self._persist_guard(), self._lock:
             """
             Add private data with proper endorsement verification.
 
@@ -281,6 +286,10 @@ class PrivateCollection:
             Returns:
                 True if data was successfully added
             """
+            previous: PrivateDataEntry | None = None
+            previous_activity = self.last_activity
+            previous_statistics: CollectionStatistics | None = None
+            mutated = False
             try:
                 # Verify submitter is a collection member
                 if submitter_org_id not in self.organizations:
@@ -314,29 +323,45 @@ class PrivateCollection:
                     hash_value=hash_value
                 )
 
-                # Store the data
                 previous = self.data_store.get(key)
                 previous_activity = self.last_activity
-                self.data_store[key] = entry
+                previous_statistics = {
+                    "total_entries": self.statistics["total_entries"],
+                    "entries_by_org": dict(self.statistics["entries_by_org"]),
+                    "purged_entries": self.statistics["purged_entries"],
+                    "failed_endorsements": self.statistics["failed_endorsements"],
+                }
 
-                # Update statistics
-                self.statistics["total_entries"] += 1
-                self.statistics["entries_by_org"][submitter_org_id] += 1
+                if previous is None:
+                    self.statistics["total_entries"] += 1
+                else:
+                    old_org = previous.metadata.get("submitter_org")
+                    if isinstance(old_org, str) and old_org in self.statistics["entries_by_org"]:
+                        self.statistics["entries_by_org"][old_org] = max(
+                            0, self.statistics["entries_by_org"][old_org] - 1
+                        )
+                org_counts = self.statistics["entries_by_org"]
+                org_counts[submitter_org_id] = org_counts.get(submitter_org_id, 0) + 1
+                self.data_store[key] = entry
                 self.last_activity = time.time()
+                mutated = True
 
                 if callable(self._persist) and not self._persist():
-                    if previous is None:
-                        self.data_store.pop(key, None)
-                    else:
-                        self.data_store[key] = previous
-                    self.statistics["total_entries"] -= 1
-                    self.statistics["entries_by_org"][submitter_org_id] -= 1
-                    self.last_activity = previous_activity
-                    return False
+                    raise RuntimeError("Private collection persistence failed")
 
                 return True
 
             except Exception as e:
+                if mutated and previous_statistics is not None:
+                    if previous is None:
+                        self.data_store.pop(key, None)
+                    else:
+                        self.data_store[key] = previous
+                    self.statistics["total_entries"] = previous_statistics["total_entries"]
+                    self.statistics["entries_by_org"] = previous_statistics["entries_by_org"]
+                    self.statistics["purged_entries"] = previous_statistics["purged_entries"]
+                    self.statistics["failed_endorsements"] = previous_statistics["failed_endorsements"]
+                    self.last_activity = previous_activity
                 # Log error but don't expose details
                 logger.error("Failed to add private data: %s", e)
                 return False
@@ -472,8 +497,6 @@ class PrivateCollection:
         with self._lock:
             """Update current block height for purging calculations"""
             self.current_block_height = new_height
-
-            # Trigger purging if needed
             self._purge_expired_data()
 
     def add_organization(self, org_id: str, organization: object) -> bool:
@@ -585,11 +608,11 @@ class PrivateCollection:
         Returns:
             True if entry was purged
         """
-        if key in self.data_store:
-            del self.data_store[key]
-            self.statistics["purged_entries"] += 1
-            return True
-        return False
+        if key not in self.data_store:
+            return False
+        del self.data_store[key]
+        self.statistics["purged_entries"] += 1
+        return True
 
     def _purge_expired_data(self) -> int:
         """
@@ -601,16 +624,13 @@ class PrivateCollection:
         if self.metadata["block_to_purge"] <= 0:
             return 0
 
-        keys_to_purge = []
-
-        for key, entry in self.data_store.items():
-            if self._should_purge_entry(entry):
-                keys_to_purge.append(key)
-
-        # Purge the entries
+        keys_to_purge = [
+            key for key, entry in self.data_store.items()
+            if self._should_purge_entry(entry)
+        ]
         for key in keys_to_purge:
-            self._purge_entry(key)
-
+            del self.data_store[key]
+        self.statistics["purged_entries"] += len(keys_to_purge)
         return len(keys_to_purge)
 
     def snapshot(self, *, channel_id: str | None = None) -> PrivateCollectionSnapshot:

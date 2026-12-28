@@ -709,6 +709,19 @@ class MainChain(Blockchain):
         """
         return self._get_proofs_by_sub_chain_from_main_chain(sub_chain_name)
 
+    def anchored_hashes(self, sub_chain_name: str, start_index: int = 0) -> dict[int, str]:
+        anchored: dict[int, str] = {}
+        for index in self.proof_index.get(sub_chain_name, []):
+            if index < start_index:
+                continue
+            for proof in _filter_proofs_by_sub_chain(self.chain[index].to_event_list(), sub_chain_name):
+                details = cast(Mapping[str, object], proof["details"])
+                metadata = cast(Mapping[str, object], proof["metadata"])
+                block_index = metadata.get("latest_block_index")
+                if type(block_index) is int:
+                    anchored[block_index] = cast(str, details["proof_hash"])
+        return anchored
+
     def get_sub_chain_summary(self, sub_chain_name: str) -> SubChainSummary:
         """
         Get summary information about a Sub-Chain.
@@ -1157,7 +1170,7 @@ class MainChain(Blockchain):
         sub_chains: dict[str, SubChainSummary] = {}
         for sub_chain_name in self.registered_sub_chains:
             sub_chains[sub_chain_name] = self._get_sub_chain_summary_from_main_chain(
-                self, sub_chain_name,
+                sub_chain_name,
             )
 
         return {
