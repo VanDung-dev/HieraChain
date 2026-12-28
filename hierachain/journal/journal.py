@@ -57,6 +57,29 @@ except ImportError:  # Keep package importable on platforms without POSIX locks.
 logger = logging.getLogger(__name__)
 
 
+class _BoundedReader:
+    def __init__(self, handle: BinaryIO, limit: int) -> None:
+        self._handle: BinaryIO = handle
+        self._limit: int = limit
+
+    def read(self, size: int = -1) -> bytes:
+        remaining = self._limit - self._handle.tell()
+        if remaining <= 0:
+            return b""
+        if size is None or size < 0 or size > remaining:
+            size = remaining
+        return self._handle.read(size)
+
+    def seek(self, offset: int, whence: int = os.SEEK_SET) -> int:
+        return self._handle.seek(offset, whence)
+
+    def tell(self) -> int:
+        return self._handle.tell()
+
+    def __getattr__(self, name: str) -> object:
+        return getattr(self._handle, name)
+
+
 class EventJournal:
     """
     Append-only journal for durable event logging using Apache Arrow.
@@ -375,16 +398,61 @@ class EventJournal:
         Replay all events from the journal.
         Reads binary Arrow batches and yields them as Dictionaries.
         """
-        self.flush()
+        handles: list[tuple[Path, BinaryIO, int]] = []
         with self._lock:
-            self._close_writer()
-        files = self._get_journal_files()
+            if self._journal_file is not None:
+                try:
+                    self._journal_file.flush()
+                    os.fsync(self._journal_file.fileno())
+                    self._synced_file_state = _file_write_state(
+                        self._journal_file.fileno()
+                    )
+                except (OSError, ValueError) as exc:
+                    logger.debug("Error flushing journal before replay: %s", exc)
+            files = self._get_journal_files()
+            try:
+                for path in files:
+                    try:
+                        handle = _open_safe_file(path, "rb")
+                    except (OSError, ValueError) as exc:
+                        if path.suffix == ".parquet":
+                            raise ValueError(
+                                f"Could not replay legacy Parquet journal {path}: {exc}"
+                            ) from exc
+                        raise
+                    try:
+                        size = os.fstat(handle.fileno()).st_size
+                    except OSError:
+                        handle.close()
+                        raise
+                    handles.append((path, handle, size))
+            except Exception:
+                for _, handle, _ in handles:
+                    handle.close()
+                raise
         try:
-            for jf in files:
-                yield from self._iter_parquet_file(jf)
+            for path, handle, size in handles:
+                if path.suffix == ".parquet":
+                    try:
+                        table = pq.read_table(handle, schema=self._schema)
+                    except (OSError, ValueError, pa.ArrowException) as exc:
+                        raise ValueError(
+                            f"Could not replay legacy Parquet journal {path}: {exc}"
+                        ) from exc
+                    for batch in table.to_batches():
+                        for row in batch.to_pylist():
+                            yield cast(dict[str, object], _unpack_row_data(row))
+                else:
+                    yield from _iterate_journal_batches(
+                        cast(BinaryIO, _BoundedReader(handle, size)),
+                        self._schema,
+                    )
         finally:
-            with self._lock:
-                self._open_journal()
+            for _, handle, _ in handles:
+                try:
+                    handle.close()
+                except OSError:
+                    pass
 
     def read_since(
         self, cursor: tuple[int, int] | None = None,

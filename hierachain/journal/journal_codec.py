@@ -2,6 +2,7 @@
 
 import json
 import logging
+import math
 from collections.abc import Generator, Iterable, Mapping
 from typing import BinaryIO, TypedDict, cast
 
@@ -29,6 +30,45 @@ class JournalRecord(TypedDict, total=False):
     signature: str | None
 
 
+def _sanitize_json_value(value: object) -> object:
+    if value is None or isinstance(value, (str, bool, int)):
+        return value
+    if isinstance(value, float):
+        return value if math.isfinite(value) else str(value)
+    if isinstance(value, (bytes, bytearray, memoryview)):
+        return {"$binary": bytes(value).hex()}
+    if isinstance(value, Mapping):
+        sanitized = {str(key): _sanitize_json_value(item) for key, item in value.items()}
+        if set(sanitized) == {"$binary"}:
+            return {"$binary": {_JOURNAL_DATA_MARKER: sanitized["$binary"]}}
+        return sanitized
+    if isinstance(value, (list, tuple)):
+        return [_sanitize_json_value(item) for item in value]
+    if isinstance(value, (set, frozenset)):
+        return [
+            _sanitize_json_value(item)
+            for item in sorted(value, key=repr)
+        ]
+    return str(value)
+
+
+def _decode_binary_marker(value: object) -> object:
+    if isinstance(value, dict) and set(value) == {"$binary"}:
+        content = value["$binary"]
+        if isinstance(content, dict) and set(content) == {_JOURNAL_DATA_MARKER}:
+            return {"$binary": _decode_binary_marker(content[_JOURNAL_DATA_MARKER])}
+        if isinstance(content, str):
+            try:
+                return bytes.fromhex(content)
+            except ValueError:
+                return value
+    if isinstance(value, dict):
+        return {key: _decode_binary_marker(item) for key, item in value.items()}
+    if isinstance(value, list):
+        return [_decode_binary_marker(item) for item in value]
+    return value
+
+
 def _process_details_field(ev: dict[str, object]) -> None:
     """Convert details dict to list of tuples for Arrow map type."""
     details = ev.get("details")
@@ -41,31 +81,34 @@ def _process_details_field(ev: dict[str, object]) -> None:
 def _pack_extra_fields(ev: dict[str, object], raw_data: Mapping[str, object]) -> None:
     """Pack fields outside the Arrow schema alongside the original data value."""
     schema_fields = ["entity_id", "event", "timestamp", "data", "details"]
-    extra_fields = {
-        key: value
-        for key, value in raw_data.items()
-        if key not in schema_fields and not isinstance(value, bytes)
-    }
+    extra_fields = {key: value for key, value in raw_data.items() if key not in schema_fields}
     original_details = raw_data.get("details")
     if not extra_fields and not isinstance(original_details, dict):
+        if "data" in raw_data and isinstance(raw_data.get("data"), (bytes, bytearray, memoryview)):
+            data_bytes = bytes(cast(bytes | bytearray | memoryview, raw_data["data"]))
+            ev["data"] = dumps_json({"$binary": data_bytes.hex()}).encode("utf-8")
         return
 
-    data_value: object = ev.get("data")
-    if isinstance(data_value, bytes):
-        try:
-            data_value = loads_json(data_value)
-        except json.JSONDecodeError:
-            data_value = {"$binary": data_value.hex()}
+    data_value: object = raw_data.get("data") if "data" in raw_data else ev.get("data")
+    if isinstance(data_value, (bytes, bytearray, memoryview)):
+        data_value = {"$binary": bytes(data_value).hex()}
+    else:
+        data_value = _sanitize_json_value(data_value)
 
-    envelope = {_JOURNAL_DATA_MARKER: {
-        "data": data_value, "extra": extra_fields, "fields": list(raw_data),
+    envelope: dict[str, object] = {_JOURNAL_DATA_MARKER: {
+        "data": data_value,
+        "extra": _sanitize_json_value(extra_fields),
+        "fields": [str(field) for field in raw_data],
     }}
     if isinstance(original_details, dict):
-        envelope[_JOURNAL_DATA_MARKER]["details"] = original_details
+        envelope[_JOURNAL_DATA_MARKER]["details"] = _sanitize_json_value(original_details)
     try:
         ev["data"] = dumps_json(envelope).encode("utf-8")
-    except (TypeError, ValueError):
+    except (TypeError, ValueError, UnicodeDecodeError):
         envelope[_JOURNAL_DATA_MARKER]["data"] = str(data_value)
+        envelope[_JOURNAL_DATA_MARKER]["extra"] = {
+            str(key): str(value) for key, value in extra_fields.items()
+        }
         ev["data"] = dumps_json(envelope).encode("utf-8")
 
 
@@ -75,16 +118,18 @@ def _serialize_data_field(ev: dict[str, object]) -> None:
     if data is None:
         ev["data"] = b"null"
         return
+    if isinstance(data, bytes):
+        return
+    if isinstance(data, (bytearray, memoryview)):
+        ev["data"] = bytes(data)
+        return
 
-    if not isinstance(data, bytes):
-        try:
-            if isinstance(data, str):
-                ev["data"] = data.encode("utf-8")
-            else:
-                ev["data"] = dumps_json(data).encode("utf-8")
-        except (TypeError, ValueError) as e:
-            logger.warning("Could not JSON serialize 'data' field: %s. Using str().", e)
-            ev["data"] = str(data).encode("utf-8")
+    try:
+        sanitized = _sanitize_json_value(data)
+        ev["data"] = dumps_json(sanitized).encode("utf-8")
+    except (TypeError, ValueError, UnicodeDecodeError) as e:
+        logger.warning("Could not JSON serialize 'data' field: %s. Using str().", e)
+        ev["data"] = dumps_json(str(data)).encode("utf-8")
 
 
 def _serialize_arrow_batch(batch: pa.RecordBatch) -> bytes:
@@ -104,14 +149,18 @@ def _apply_extra_fields(row: dict[str, object], extra_data: Mapping[str, object]
 
 def _unpack_extra_field_content(row: dict[str, object], data_content: object) -> None:
     """Restore data and extra fields from the journal's binary JSON column."""
-    if not data_content:
+    if data_content is None:
         row["data"] = None
         return
     try:
         decoded = loads_json(cast(str | bytes | bytearray, data_content))
-    except (json.JSONDecodeError, TypeError):
-        binary = cast(bytes | bytearray | memoryview, data_content)
-        row["data"] = {"$binary": bytes(binary).hex()}
+    except (json.JSONDecodeError, UnicodeDecodeError, TypeError, ValueError):
+        if isinstance(data_content, (bytes, bytearray, memoryview)):
+            row["data"] = bytes(data_content)
+        elif isinstance(data_content, str):
+            row["data"] = data_content
+        else:
+            row["data"] = None
         return
 
     if isinstance(decoded, dict):
@@ -127,18 +176,27 @@ def _unpack_extra_field_content(row: dict[str, object], data_content: object) ->
                 and all(isinstance(name, str) for name in fields)
             ))
         ):
-            row["data"] = envelope["data"]
+            row["data"] = _decode_binary_marker(envelope["data"])
             if "details" in envelope:
-                row["details"] = envelope["details"]
-            _apply_extra_fields(row, envelope["extra"])
+                row["details"] = _decode_binary_marker(envelope["details"])
+            _apply_extra_fields(
+                row,
+                cast(dict[str, object], _decode_binary_marker(envelope["extra"])),
+            )
             if isinstance(fields, list):
-                for name in set(row) - {name for name in fields if isinstance(name, str)}:
+                for name in set(row) - set(fields):
                     row.pop(name)
+            return
+
+        if set(decoded) == {"$binary"}:
+            row["data"] = _decode_binary_marker(decoded)
             return
 
         # Old journal frames stored only the packed extra-field object in this column.
         _apply_extra_fields(row, decoded)
-    row["data"] = decoded
+        row["data"] = _decode_binary_marker(decoded)
+        return
+    row["data"] = _decode_binary_marker(decoded)
 
 
 def _unpack_row_data(row: dict[str, object]) -> JournalRecord:
@@ -146,7 +204,10 @@ def _unpack_row_data(row: dict[str, object]) -> JournalRecord:
     # Unpack 'details' map back to dict
     if details := row.get("details"):
         entries = cast(Mapping[str, object] | Iterable[tuple[str, object]], details)
-        row["details"] = dict(entries)
+        try:
+            row["details"] = dict(entries)
+        except (TypeError, ValueError):
+            row["details"] = {}
 
     # Unpack 'data' if it contains extra fields
     _unpack_extra_field_content(row, row.get("data"))
@@ -171,5 +232,5 @@ def _iterate_journal_batches(
                 batch = reader.read_next_batch()
             for row in batch.to_pylist():
                 yield cast(dict[str, object], _unpack_row_data(row))
-        except (OSError, pa.ArrowException, StopIteration, ValueError) as arrow_err:
+        except (OSError, UnicodeDecodeError, pa.ArrowException, StopIteration, TypeError, ValueError) as arrow_err:
             raise ValueError(f"Corrupt Arrow batch in journal: {arrow_err}") from arrow_err
