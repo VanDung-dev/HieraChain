@@ -121,7 +121,7 @@ class PostgresAdapter(SQLBase):
                 "sub_chain_name": row['sub_chain_name'],
                 "proof_hash": row['proof_hash'],
                 "block_index": row['block_index'],
-                "metadata": loads_json(cast(str, row['metadata'] or '{}')),
+                "metadata": _decode_jsonb(row["metadata"], {}),
                 "submitted_at": row['submitted_at'],
             })
         return proofs
@@ -435,7 +435,12 @@ class PostgresAdapter(SQLBase):
                 last_block_hash = EXCLUDED.last_block_hash,
                 updated_at = EXCLUDED.updated_at
             """,
-            (key, value, last_block_hash, time.time()),
+            (
+                key,
+                dumps_json(value) if not isinstance(value, (str, bytes)) else value,
+                last_block_hash,
+                time.time(),
+            ),
         )
         conn.commit()
         return True

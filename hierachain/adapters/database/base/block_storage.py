@@ -39,12 +39,37 @@ class SQLBlockStorage(_SQLBaseCore):
         self, cursor: SQLCursor, chain_name: str,
     ) -> list[StoredBlock]:
         """Default SQLite implementation."""
-        block_rows = self._execute_fetch_block_rows(cursor, chain_name)
-        blocks = []
-        for block_row in block_rows:
-            events = self._execute_fetch_block_events(cursor, cast(str, block_row['hash']))
-            block_data = self._create_block_data(block_row, events)
-            blocks.append(block_data)
+        p = self._block_range_placeholder
+        cursor.execute(
+            f'SELECT b.*, e.id AS event_row_id, e.entity_id AS event_entity_id, '
+            f'e.event_type AS event_type, e.timestamp AS event_timestamp, e.data AS event_data '
+            f'FROM blocks b LEFT JOIN events e ON e.chain_name=b.chain_name AND e.block_hash=b.hash '
+            f'WHERE b.chain_name={p} '
+            f'ORDER BY b."index", e.id',
+            (chain_name,),
+        )
+        blocks: list[StoredBlock] = []
+        block: StoredBlock | None = None
+        events: list[dict[str, object]] = []
+        previous_index: int | None = None
+        for row in cursor:
+            index = cast(int, row["index"])
+            if block is None or index != previous_index:
+                if block is not None:
+                    blocks.append(block)
+                events = []
+                block = self._create_block_data(row, events)
+                previous_index = index
+            if row["event_row_id"] is not None:
+                events.append(self._create_event_from_row({
+                    "chain_name": row["chain_name"],
+                    "entity_id": row["event_entity_id"],
+                    "event_type": row["event_type"],
+                    "timestamp": row["event_timestamp"],
+                    "data": row["event_data"],
+                }))
+        if block is not None:
+            blocks.append(block)
         return blocks
     @staticmethod
     def _execute_fetch_block_rows(cursor: SQLCursor, chain_name: str) -> Sequence[SQLRow]:

@@ -38,7 +38,7 @@ class RedisPipeline(Protocol):
 
 
 class RedisEventCommands(Protocol):
-    def keys(self, pattern: str, /) -> list[str]:
+    def scan_iter(self, *, match: str) -> Iterable[str]:
         ...
 
     def mget(self, keys: list[str], /) -> list[str | None]:

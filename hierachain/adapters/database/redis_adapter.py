@@ -44,6 +44,15 @@ def _now() -> float:
     return time.time()
 
 
+def _escape_redis_glob(value: str) -> str:
+    out: list[str] = []
+    for char in value:
+        if char in ("\\", "*", "?", "["):
+            out.append("\\")
+        out.append(char)
+    return "".join(out)
+
+
 class RedisChainManager:
     """Manages blockchain structure and blocks operations."""
 
@@ -159,7 +168,7 @@ class RedisEventManager:
 
     def get_events_by_pattern(self, pattern: str, chain_name: str | None = None) -> list[JSONObject]:
         try:
-            keys = self.client.keys(pattern)
+            keys = list(self.client.scan_iter(match=pattern))
             if not keys:
                 return []
 
@@ -181,13 +190,13 @@ class RedisEventManager:
     def get_entity_events(
         self, entity_id: str, chain_name: str | None = None,
     ) -> list[JSONObject]:
-        pattern = _k("event", "entity", entity_id) + ":*"
+        pattern = _k("event", "entity", _escape_redis_glob(entity_id)) + ":*"
         return self.get_events_by_pattern(pattern, chain_name)
 
     def get_events_by_type(
         self, event_type: str, chain_name: str | None = None,
     ) -> list[JSONObject]:
-        pattern = _k("event", "type", event_type) + ":*"
+        pattern = _k("event", "type", _escape_redis_glob(event_type)) + ":*"
         return self.get_events_by_pattern(pattern, chain_name)
 
 
