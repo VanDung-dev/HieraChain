@@ -159,6 +159,26 @@ def _copy_with_hash(source: Path, target: Path) -> None:
     shutil.copy2(source, target)
 
 
+def _safe_manifest_path(base: Path, raw_path: object) -> Path:
+    if not isinstance(raw_path, str) or not raw_path:
+        raise ValueError("Invalid backup manifest path")
+    if raw_path.startswith(("/", "\\")) or "\\" in raw_path:
+        raise ValueError("Invalid backup manifest path")
+    relative = Path(raw_path)
+    if relative.is_absolute() or any(part in {"", ".", ".."} for part in relative.parts):
+        raise ValueError("Invalid backup manifest path")
+    base_resolved = base.resolve()
+    candidate = base / relative
+    try:
+        resolved = candidate.resolve()
+        resolved.relative_to(base_resolved)
+    except (OSError, ValueError) as exc:
+        raise ValueError("Backup manifest path escapes its directory") from exc
+    if candidate.is_symlink():
+        raise ValueError("Backup manifest path cannot be a symlink")
+    return resolved
+
+
 def verify_backup(backup_dir: str | Path) -> dict[str, object]:
     """Recompute every manifest hash; raise ValueError on any mismatch."""
     root = Path(backup_dir)
@@ -178,9 +198,14 @@ def verify_backup(backup_dir: str | Path) -> dict[str, object]:
         expected = entry.get("sha256")
         if not isinstance(stored, str) or not isinstance(expected, str):
             raise ValueError("Invalid backup manifest entry")
-        candidate = root / stored
+        candidate = _safe_manifest_path(root, stored)
         if not candidate.is_file():
             raise ValueError(f"Backup file missing: {stored}")
+        origin = entry.get("origin")
+        if origin == "data":
+            _safe_manifest_path(Path("."), entry.get("relative"))
+        elif origin != "external":
+            raise ValueError(f"Unknown backup origin {origin!r}")
         if _sha256_of(candidate) != expected:
             raise ValueError(f"Backup file checksum mismatch: {stored}")
     return cast(dict[str, object], manifest)
@@ -201,32 +226,29 @@ def restore_backup(
     files = manifest["files"]
     assert isinstance(files, list)
     destination.mkdir(parents=True, exist_ok=True)
+    prepared: list[tuple[Path, Path, str, object]] = []
     for entry in files:
         assert isinstance(entry, dict)
-        stored: str = str(entry["stored"])
+        stored = entry.get("stored")
+        if not isinstance(stored, str):
+            raise ValueError("Invalid backup manifest entry")
+        source = _safe_manifest_path(source_root, stored)
         origin: object = entry.get("origin")
         target: Path
         if origin == "data":
             relative = entry.get("relative")
-            if not isinstance(relative, str):
-                raise ValueError("Invalid stored file path in manifest")
-            target = destination / relative
+            target = _safe_manifest_path(destination, relative)
         elif origin == "external":
-            target = destination / EXTERNAL_DIR / Path(stored).name
+            filename = Path(stored).name
+            target = _safe_manifest_path(destination, f"{EXTERNAL_DIR}/{filename}")
         else:
             raise ValueError(f"Unknown backup origin {origin!r}")
-        _copy_with_hash(source_root / stored, target)
+        prepared.append((source, target, stored, entry.get("sha256")))
+    for source, target, _stored, _expected in prepared:
+        _copy_with_hash(source, target)
     if verify:
-        for entry in files:
-            assert isinstance(entry, dict)
-            stored = str(entry["stored"])
-            origin = entry.get("origin")
-            restored_path: Path
-            if origin == "external":
-                restored_path = destination / EXTERNAL_DIR / Path(stored).name
-            else:
-                restored_path = destination / str(entry["relative"])
-            if _sha256_of(restored_path) != entry["sha256"]:
+        for _source, target, stored, expected in prepared:
+            if _sha256_of(target) != expected:
                 raise ValueError(f"Restored file checksum mismatch: {stored}")
     return manifest
 
