@@ -15,6 +15,7 @@ from collections.abc import Callable, Iterable, Mapping, Sequence
 from typing import cast
 
 from hierachain.config.serialization import dumps_canonical_json, dumps_json, loads_json
+from hierachain.consensus.ordering.types import OrderingBackpressureError, OrderingUnavailableError
 from hierachain.core.block import Block
 from hierachain.core.identity_loader import NodeIdentity
 from hierachain.core.utils import get_block_events as _get_block_events
@@ -99,13 +100,16 @@ class BaseChain(DomainEventHandlersMixin, SubChain, ABC):
             for name, handler in handlers.items()
         })
     
-    def register_entity(self, entity_id: str, entity_data: Mapping[str, object]) -> bool:
+    def register_entity(
+        self, entity_id: str, entity_data: Mapping[str, object], provenance: Mapping[str, object] | None = None,
+    ) -> bool:
         """
         Register a new entity in the domain chain.
         
         Args:
             entity_id: Unique identifier for the entity
             entity_data: Initial data for the entity
+            provenance: Who requested the registration, kept next to the event data
             
         Returns:
             True if entity was registered successfully, False otherwise
@@ -126,6 +130,7 @@ class BaseChain(DomainEventHandlersMixin, SubChain, ABC):
                     "event": "entity_registration",
                     "timestamp": time.time(),
                     "details": {
+                        **(provenance or {}),
                         "domain_type": self.domain_type,
                         "registered_by": self.name,
                         "initial_status": "registered",
@@ -136,6 +141,8 @@ class BaseChain(DomainEventHandlersMixin, SubChain, ABC):
                 }
                 if not self.add_event(registration_event):
                     return False
+            except (OrderingBackpressureError, OrderingUnavailableError):
+                raise
             except Exception:
                 logger.exception("Could not register entity %s", entity_id)
                 return False
@@ -145,11 +152,6 @@ class BaseChain(DomainEventHandlersMixin, SubChain, ABC):
     def domain_projection_healthy(self) -> bool:
         """Whether the in-memory domain projection matches its accepted log."""
         return self._domain_projection_healthy
-
-    @property
-    def domain_projection_errors(self) -> tuple[dict[str, str], ...]:
-        """Summaries for accepted events whose projections could not be applied."""
-        return tuple(dict(error) for error in self._domain_projection_errors)
 
     def rebuild_domain_state(self) -> bool:
         """Rebuild deterministic built-in projections from accepted events."""
@@ -304,7 +306,12 @@ class BaseChain(DomainEventHandlersMixin, SubChain, ABC):
                     details=copy.deepcopy(details),
                     timestamp=timestamp,
                 )
+                if event_type.startswith("resource_") and not self._can_apply_resource_allocation(replay_event):
+                    logger.warning("Ignored %s for entity %s: it does not fit the entity state", event_type, entity_id)
+                    continue
                 handler(replay_event)
+            except (TypeError, ValueError) as error:
+                logger.warning("Ignored malformed %s for entity %s: %s", event_type, entity_id, error)
             except Exception as error:
                 projection_errors.append({
                     "entity_id": entity_id,
@@ -385,6 +392,8 @@ class BaseChain(DomainEventHandlersMixin, SubChain, ABC):
                 event_id = self.add_event(event_dict)
                 if not event_id:
                     return False
+            except (OrderingBackpressureError, OrderingUnavailableError):
+                raise
             except Exception:
                 logger.exception("Could not add domain event %s", event.event_type)
                 return False
@@ -475,9 +484,6 @@ class BaseChain(DomainEventHandlersMixin, SubChain, ABC):
                 transaction_step="complete" if transaction_id is not None else None,
             )
     
-    
-    
-    
     def _ensure_resource_list(self, entity_id: str, field: str) -> list[str]:
         """Ensure the entity has the requested resource list."""
         resources = self.entity_registry[entity_id].setdefault(field, [])
@@ -485,11 +491,6 @@ class BaseChain(DomainEventHandlersMixin, SubChain, ABC):
             raise TypeError("Entity resources must be a list")
         return resources
 
-
-    
-    
-    
-    
     def add_domain_rule(self, rule_name: str, rule_function: Callable[[Mapping[str, object], str], bool]) -> None:
         """
         Add a domain-specific business rule.

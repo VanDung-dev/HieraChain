@@ -55,10 +55,6 @@ class OperationMetricsTracker:
         elif status == "rejected":
             self._metrics["approvals_rejected"] += 1
 
-    def record_compliance_result(self, status: str) -> None:
-        if status == "non_compliant":
-            self._metrics["compliance_violations"] += 1
-
     # -- computed rates -------------------------------------------------
 
     @property

@@ -9,16 +9,9 @@ It ensures proper event structure following Ledger guidelines.
 import time
 from abc import ABC, abstractmethod
 from collections.abc import Mapping
-from typing import TypedDict, cast
+from typing import cast
 
 from hierachain.core.utils import validate_event_structure
-
-
-class EventSummary(TypedDict):
-    event_type: str
-    entity_id: str
-    timestamp: float
-    has_details: bool
 
 
 def mutable_event_details(details: Mapping[str, object] | None) -> dict[str, object]:
@@ -129,16 +122,6 @@ class BaseEvent(ABC):
             timestamp=cast(float | None, data.get("timestamp"))
         )
     
-    def add_detail(self, key: str, value: object) -> None:
-        """
-        Add a detail to the event.
-        
-        Args:
-            key: Detail key
-            value: Detail value
-        """
-        self.details[key] = value
-    
     def get_detail(self, key: str, default: object = None) -> object:
         """
         Get a detail from the event.
@@ -152,15 +135,6 @@ class BaseEvent(ABC):
         """
         return self.details.get(key, default)
     
-    def update_details(self, new_details: Mapping[str, object]) -> None:
-        """
-        Update event details.
-        
-        Args:
-            new_details: New details to merge with existing details
-        """
-        self.details.update(new_details)
-    
     def is_valid(self) -> bool:
         """
         Check if the event is valid according to all validation rules.
@@ -173,20 +147,6 @@ class BaseEvent(ABC):
             return self.validate_domain_specific()
         except ValueError:
             return False
-    
-    def get_event_summary(self) -> EventSummary:
-        """
-        Get a summary of the event (suitable for Main Chain metadata).
-        
-        Returns:
-            Summary dictionary with key event information
-        """
-        return {
-            "event_type": self.event_type,
-            "entity_id": self.entity_id,
-            "timestamp": self.timestamp,
-            "has_details": len(self.details) > 0
-        }
     
     def __str__(self) -> str:
         """String representation of the event."""
@@ -215,6 +175,3 @@ class BaseEvent(ABC):
         """Generate hash for the event."""
         return hash((self.entity_id, self.event_type, self.timestamp, 
                     tuple(sorted(self.details.items()))))
-
-
-

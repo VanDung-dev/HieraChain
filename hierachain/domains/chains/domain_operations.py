@@ -7,15 +7,14 @@ root while the public API remains unchanged.
 import logging
 from collections.abc import Mapping
 
-from hierachain.core.utils import get_block_events as _get_block_events
 from hierachain.domains.chains.base_chain import BaseChain, BaseDomainStatistics
 from hierachain.domains.chains.metrics import OperationMetricsTracker
 from hierachain.domains.chains.operation_validation import validate_operation_data
-from hierachain.domains.events.event_creators import (
-    create_approval,
-    create_quality_check,
-    create_resource_allocation,
-    create_status_update,
+from hierachain.domains.events.custom_events import (
+    ApprovalEvent,
+    QualityCheckEvent,
+    ResourceAllocationEvent,
+    StatusUpdateEvent,
 )
 
 logger = logging.getLogger(__name__)
@@ -119,6 +118,9 @@ class DomainOperationsMixin(BaseChain):
             True if operation was completed successfully
         """
         with self.lock:
+            entity = self.entity_registry.get(entity_id, {})
+            if not self._has_pending_operation(entity_id) and entity.get("current_operation") != operation_type:
+                return False
             success = self.complete_operation(
                 entity_id, operation_type, result, transaction_id=transaction_id
             )
@@ -148,7 +150,7 @@ class DomainOperationsMixin(BaseChain):
         Returns:
             True if resource was allocated successfully
         """
-        event = create_resource_allocation(
+        event = ResourceAllocationEvent(
             entity_id=entity_id,
             resource_type=resource_type,
             resource_id=resource_id,
@@ -179,7 +181,7 @@ class DomainOperationsMixin(BaseChain):
         Returns:
             True if quality check was recorded successfully
         """
-        event = create_quality_check(
+        event = QualityCheckEvent(
             entity_id=entity_id,
             check_type=check_type,
             check_result=check_result,
@@ -218,7 +220,7 @@ class DomainOperationsMixin(BaseChain):
 
             previous_status = entity_info.get("status", "unknown")
             old_status = previous_status if isinstance(previous_status, str) else "unknown"
-            event = create_status_update(
+            event = StatusUpdateEvent(
                 entity_id=entity_id,
                 old_status=old_status,
                 new_status=status,
@@ -257,7 +259,7 @@ class DomainOperationsMixin(BaseChain):
             ):
                 return False
 
-            event = create_approval(
+            event = ApprovalEvent(
                 entity_id=entity_id,
                 approval_type=approval_type,
                 approval_status=approval_status,
@@ -306,15 +308,3 @@ class DomainOperationsMixin(BaseChain):
             "quality_pass_rate": self._metrics.quality_pass_rate,
             "approval_rate": self._metrics.approval_rate,
         }
-
-    def _get_compliance_events(self, entity_id: str) -> list[dict[str, object]]:
-        """Filter compliance check events for a specific entity."""
-        compliance_events: list[dict[str, object]] = []
-        for block in self.chain:
-            for event in _get_block_events(block):
-                if (
-                    event.get("entity_id") == entity_id and
-                    event.get("event") == "compliance_check"
-                ):
-                    compliance_events.append(event)
-        return compliance_events

@@ -3,10 +3,13 @@ Two-phase-commit (2PC) transaction manager for HieraChain Ledger.
 """
 
 import copy
+import logging
 import time
 from collections import deque
 from collections.abc import Mapping
 from typing import TypedDict
+
+logger = logging.getLogger(__name__)
 
 
 class PendingTransaction(TypedDict):
@@ -62,6 +65,7 @@ class TransactionManager:
         try:
             payload_snapshot = copy.deepcopy(dict(payload))
         except Exception:
+            logger.exception("Could not store prepared transaction %s", transaction_id)
             return False
         self._pending[transaction_id] = {
             "payload": payload_snapshot,
