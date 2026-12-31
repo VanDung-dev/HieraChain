@@ -22,7 +22,6 @@ from hierachain.adapters.database.base.core import _SQLBaseCore
 from hierachain.adapters.database.sql_types import (
     SQLConnection,
     SQLCursor,
-    SQLRow,
     StoredBlock,
 )
 from hierachain.config.serialization import dumps_json, loads_json
@@ -71,14 +70,7 @@ class SQLBlockStorage(_SQLBaseCore):
         if block is not None:
             blocks.append(block)
         return blocks
-    @staticmethod
-    def _execute_fetch_block_rows(cursor: SQLCursor, chain_name: str) -> Sequence[SQLRow]:
-        """Default SQLite implementation."""
-        cursor.execute(
-            """SELECT * FROM blocks WHERE chain_name = ? ORDER BY "index" """,
-            (chain_name,),
-        )
-        return cursor.fetchall()
+
     def _execute_fetch_block_events(self, cursor: SQLCursor, block_hash: str) -> list[dict[str, object]]:
         """Default SQLite implementation."""
         cursor.execute(
@@ -89,6 +81,7 @@ class SQLBlockStorage(_SQLBaseCore):
             (block_hash,),
         )
         return [self._create_event_from_row(row) for row in cursor.fetchall()]
+
     def save_block(self, block_data: Mapping[str, object]) -> bool:
         """Append a block and its events into the database."""
         def _op() -> bool:
@@ -100,6 +93,7 @@ class SQLBlockStorage(_SQLBaseCore):
             chain_name=block_data.get("chain_name"),
         )
         return result if result is not None else False
+
     def _block_append_decision(
         self, cursor: SQLCursor, chain_name: str, block_data: Mapping[str, object], metadata: Mapping[str, object],
     ) -> bool | None:
@@ -131,6 +125,7 @@ class SQLBlockStorage(_SQLBaseCore):
             and dumps_json(existing["events"], sort_keys=True)
             == dumps_json(block_data.get("events", []), sort_keys=True)
         )
+
     @staticmethod
     def _block_metadata(block_data: Mapping[str, object]) -> dict[str, object]:
         metadata: object = block_data.get("metadata_json") or block_data.get("metadata") or {}
@@ -141,6 +136,7 @@ class SQLBlockStorage(_SQLBaseCore):
         if block_data.get("merkle_root") and "merkle_root" not in metadata:
             return {**metadata, "merkle_root": block_data["merkle_root"]}
         return cast(dict[str, object], metadata)
+
     def _execute_save_block(self, conn: SQLConnection, block_data: Mapping[str, object]) -> bool:
         """Default SQLite implementation — append block then insert events."""
         cursor = conn.cursor()
@@ -201,6 +197,7 @@ class SQLBlockStorage(_SQLBaseCore):
 
         conn.commit()
         return True
+
     def get_block_by_index(
         self, index: int, chain_name: str | None = None,
     ) -> StoredBlock | None:
@@ -208,13 +205,16 @@ class SQLBlockStorage(_SQLBaseCore):
         with self._get_connection() as conn:
             cursor = conn.cursor()
             return self._execute_get_block_by_index(cursor, index, chain_name)
+
     def get_blocks_from_index(
         self, start_index: int, chain_name: str | None = None,
     ) -> list[StoredBlock]:
         """Load headers and ordered events in one coherent SQL statement."""
         return list(self.iter_blocks_from_index(start_index, chain_name))
+
     def _open_block_range_cursor(self, conn: SQLConnection) -> SQLCursor:
         return conn.cursor()
+
     def iter_blocks_from_index(
         self, start_index: int, chain_name: str | None = None,
     ) -> Generator[StoredBlock, None, None]:
@@ -252,6 +252,7 @@ class SQLBlockStorage(_SQLBaseCore):
                     }))
             if block is not None:
                 yield block
+
     def _execute_get_block_by_index(
         self, cursor: SQLCursor, index: int, chain_name: str | None,
     ) -> StoredBlock | None:
@@ -268,6 +269,7 @@ class SQLBlockStorage(_SQLBaseCore):
             return None
         events = self._execute_fetch_block_events(cursor, cast(str, row["hash"]))
         return self._create_block_data(row, events)
+
     def get_latest_block(
         self, chain_name: str | None = None,
     ) -> StoredBlock | None:
@@ -275,6 +277,7 @@ class SQLBlockStorage(_SQLBaseCore):
         with self._get_connection() as conn:
             cursor = conn.cursor()
             return self._execute_get_latest_block(cursor, chain_name)
+
     def _execute_get_latest_block(
         self, cursor: SQLCursor, chain_name: str | None,
     ) -> StoredBlock | None:

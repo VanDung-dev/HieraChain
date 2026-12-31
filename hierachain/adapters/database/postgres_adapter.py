@@ -121,7 +121,7 @@ class PostgresAdapter(SQLBase):
                 "sub_chain_name": row['sub_chain_name'],
                 "proof_hash": row['proof_hash'],
                 "block_index": row['block_index'],
-                "metadata": _decode_jsonb(row["metadata"], {}),
+                "metadata": _decode_jsonb(cast(_JSONBValue, row["metadata"]), {}),
                 "submitted_at": row['submitted_at'],
             })
         return proofs
@@ -215,14 +215,6 @@ class PostgresAdapter(SQLBase):
     def _execute_fetch_chain_info(cursor: SQLCursor, chain_name: str) -> SQLRow | None:
         cursor.execute("SELECT * FROM chains WHERE name = %s", (chain_name,))
         return cursor.fetchone()
-
-    @staticmethod
-    def _execute_fetch_block_rows(cursor: SQLCursor, chain_name: str) -> Sequence[SQLRow]:
-        cursor.execute(
-            "SELECT * FROM blocks WHERE chain_name = %s ORDER BY \"index\" ASC",
-            (chain_name,)
-        )
-        return cursor.fetchall()
 
     def _execute_fetch_block_events(self, cursor: SQLCursor, block_hash: str) -> list[dict[str, object]]:
         cursor.execute(
