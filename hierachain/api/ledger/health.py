@@ -1,5 +1,6 @@
 """API Ledger — health-check and network-ping endpoints."""
 
+import logging
 import os
 import tempfile
 import time
@@ -13,6 +14,7 @@ from hierachain.consensus.ordering.types import OrderingStatus
 from hierachain.hierarchical.hierarchy_manager import HierarchyManager
 
 router = APIRouter(tags=["HieraChain"])
+logger = logging.getLogger(__name__)
 
 
 @router.get("/health", response_model=None)
@@ -31,12 +33,14 @@ def _database_ok(manager: object) -> bool:
                 connection.execute("SELECT 1")
             return True
         except Exception:
+            logger.exception("Ledger storage did not answer the readiness probe")
             return False
     ping = getattr(storage, "ping", None)
     if callable(ping):
         try:
             return bool(ping())
         except Exception:
+            logger.exception("Ledger storage did not answer the readiness probe")
             return False
     client = getattr(storage, "client", None)
     client_ping = getattr(client, "ping", None)
@@ -44,6 +48,7 @@ def _database_ok(manager: object) -> bool:
         try:
             return bool(client_ping())
         except Exception:
+            logger.exception("Ledger storage did not answer the readiness probe")
             return False
     return False
 
@@ -63,6 +68,7 @@ def _disk_writable() -> bool:
             os.fsync(probe.fileno())
         return True
     except OSError:
+        logger.exception("The data directory is not writable")
         return False
 
 

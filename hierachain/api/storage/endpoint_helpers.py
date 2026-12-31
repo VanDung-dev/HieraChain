@@ -28,6 +28,7 @@ class EventDetailsSource(Protocol):
     details_nonce: str | None
     details_metadata: dict[str, object] | None
 
+
 logger = SecureLogger("hierachain.storage.endpoint_helpers")
 
 # Global IPFS client (lazy initialized)
@@ -61,63 +62,6 @@ def get_ipfs_client() -> IPFSClient:
 def is_ipfs_enabled() -> bool:
     """Check if IPFS integration is enabled."""
     return settings.IPFS_ENABLED
-
-
-class UploadedCID(CIDFields):
-    size: int
-
-
-async def upload_to_ipfs_background(
-    data: Mapping[str, object],
-    metadata: Mapping[str, object] | None = None,
-    background_tasks: BackgroundTasks | None = None
-) -> UploadedCID:
-    """
-    Upload data to IPFS in background task.
-
-    Args:
-        data: Data to upload (will be JSON serialized)
-        metadata: Optional metadata for AAD encryption
-        background_tasks: FastAPI BackgroundTasks instance
-
-    Returns:
-        Dict with CID, nonce, and metadata
-
-    Raises:
-        IPFSError: If upload fails
-    """
-    if not is_ipfs_enabled():
-        raise IPFSError("IPFS is not enabled")
-
-    client = get_ipfs_client()
-
-    result = await asyncio.to_thread(
-        client.upload_json, data, encrypt=True, metadata=metadata
-    )
-
-    if background_tasks:
-        # Asynchronously log security event using background task
-        background_tasks.add_task(
-            logger.info,
-            "Data uploaded to IPFS (bg logged)",
-            cid=result["cid"],
-            size=result["size"],
-            encrypted=result["encrypted"]
-        )
-    else:
-        logger.info(
-            "Data uploaded to IPFS",
-            cid=result["cid"],
-            size=result["size"],
-            encrypted=result["encrypted"]
-        )
-
-    return {
-        "cid": result["cid"],
-        "nonce": result["nonce"],
-        "metadata": metadata,
-        "size": result["size"]
-    }
 
 
 async def download_from_ipfs(

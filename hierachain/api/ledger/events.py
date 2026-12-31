@@ -4,7 +4,6 @@ Add business events to a sub-chain with optional off-chain
 (IPFS) storage for large payloads.
 """
 
-import os
 import re
 import time
 from typing import Annotated, cast
@@ -14,97 +13,37 @@ from starlette.concurrency import run_in_threadpool
 
 from hierachain.api.ledger.access import authenticated_user_id, require_chain_read, require_chain_write
 from hierachain.api.ledger.depds import get_hierarchy_manager
-from hierachain.api.ledger.schemas import ChannelEventStatusResponse, EventRequest, EventResponse, EventStatusResponse
-from hierachain.api.storage.endpoint_helpers import process_event_details
+from hierachain.api.ledger.request_signature import verify_signed_payload
+from hierachain.api.ledger.schemas import (
+    ChannelEventStatusResponse,
+    EventRequest,
+    EventResponse,
+    EventStatusResponse,
+    PayloadUploadRequest,
+    PayloadUploadResponse,
+)
+from hierachain.api.storage.endpoint_helpers import get_ipfs_client, is_ipfs_enabled, process_event_details
+from hierachain.api.storage.ipfs_client import IPFSError
 from hierachain.api.storage.utils import CIDFields
 from hierachain.api.websocket.manager import ws_manager
 from hierachain.config.secure_logging import SecureLogger
-from hierachain.config.serialization import loads_json
 from hierachain.config.settings import get_settings
 from hierachain.consensus.ordering.types import OrderingBackpressureError, OrderingStatus, OrderingUnavailableError
 from hierachain.core.event_contract import EventConflictError, new_event_id, validate_event_id
 from hierachain.hierarchical.channel.types import ChannelEventResult
 from hierachain.hierarchical.hierarchy_manager import HierarchyManager
 from hierachain.security.verify.api_key_verifier import require_chain_access, require_event_access
-from hierachain.security.verify.signature_verifier import SignatureVerifier, normalize_ledger_event_fields
+from hierachain.security.verify.signature_verifier import normalize_ledger_event_fields
 
 router = APIRouter(tags=["HieraChain"])
 api_logger = SecureLogger("hierachain.api.ledger")
-signature_verifier = SignatureVerifier()
-
-
-_trusted_sender_keys: tuple[str, float, frozenset[str]] | None = None
-
-
-def _trusted_sender_key_set() -> frozenset[str] | None:
-    global _trusted_sender_keys
-    path = get_settings().BLOCK_TRUSTED_KEYS_FILE
-    if not path:
-        return None
-    try:
-        modified_at = os.path.getmtime(path)
-    except OSError:
-        return None
-    if (
-        _trusted_sender_keys is not None
-        and _trusted_sender_keys[0] == path
-        and _trusted_sender_keys[1] == modified_at
-    ):
-        return _trusted_sender_keys[2]
-    try:
-        with open(path, "rb") as trusted_file:
-            raw_keys = loads_json(trusted_file.read())
-    except (OSError, ValueError):
-        return None
-    if not isinstance(raw_keys, dict) or not raw_keys:
-        return None
-    keys = frozenset(
-        value.removeprefix("0x").lower()
-        for value in raw_keys.values()
-        if isinstance(value, str) and value
-    )
-    _trusted_sender_keys = (path, modified_at, keys)
-    return keys
-
 
 def _verify_request_signature(event_request: EventRequest) -> None:
-    if not event_request.signature:
-        if get_settings().env == "production":
-            raise HTTPException(
-                status_code=422,
-                detail="Signed events are required in production.",
-            )
-        return
-    if not event_request.sender:
-        raise HTTPException(
-            status_code=422,
-            detail="A sender is required for a signed event.",
-        )
-    trusted_senders = _trusted_sender_key_set()
-    if trusted_senders is None and get_settings().env == "production":
-        raise HTTPException(
-            status_code=422,
-            detail="Trusted identity registry is not configured for signed events.",
-        )
-    if trusted_senders is not None and event_request.sender.removeprefix("0x").lower() not in trusted_senders:
-        raise HTTPException(
-            status_code=422,
-            detail="Sender is not a registered trusted identity.",
-        )
-    signed_payload = event_request.model_dump(exclude_none=True)
-    assert isinstance(event_request.sender, str)
-    if not signature_verifier.verify_event_signature(signed_payload, event_request.sender):
-        raise HTTPException(
-            status_code=422,
-            detail="Cryptographic signature verification failed.",
-        )
+    verify_signed_payload(event_request.model_dump(exclude_none=True))
 
 
 def _auth_disabled() -> bool:
-    try:
-        return not get_settings().AUTH_ENABLED
-    except Exception:
-        return False
+    return not get_settings().AUTH_ENABLED
 
 
 def _resolve_submitter(auth_context: dict[str, object], fallback: str | None = None) -> str:
@@ -242,6 +181,32 @@ async def add_event(
             " (off-chain storage)" if cid_info else ""
         ),
         event_id=event_id
+    )
+
+
+@router.post(
+    "/chains/{chain_name}/payloads",
+    response_model=PayloadUploadResponse,
+    status_code=201,
+    dependencies=[Depends(require_chain_write)],
+)
+def upload_payload(
+    chain_name: str, payload: PayloadUploadRequest, manager: HierarchyManager = Depends(get_hierarchy_manager),
+) -> PayloadUploadResponse:
+    if manager.get_sub_chain(chain_name) is None:
+        raise HTTPException(status_code=404, detail=f"Sub-chain '{chain_name}' not found")
+    if not is_ipfs_enabled():
+        raise HTTPException(status_code=503, detail="IPFS storage is not enabled")
+    try:
+        cid, nonce = get_ipfs_client().upload_json(payload.details, payload.metadata)
+    except IPFSError as exc:
+        api_logger.error("Could not store payload in IPFS", chain_name=chain_name, error=str(exc))
+        raise HTTPException(status_code=503, detail="IPFS storage is unavailable") from exc
+    api_logger.audit(
+        action="upload_payload", resource="sub_chain", success=True, chain_name=chain_name, cid=cid,
+    )
+    return PayloadUploadResponse(
+        details_cid=cid, details_nonce=nonce, details_metadata=payload.metadata or None,
     )
 
 

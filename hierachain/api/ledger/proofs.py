@@ -5,7 +5,7 @@ Submit cryptographic proofs from a sub-chain to the main chain.
 
 from contextlib import nullcontext
 
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, Response, status
 from starlette.concurrency import run_in_threadpool
 
 from hierachain.api.ledger.access import require_chain_proof
@@ -25,9 +25,12 @@ api_logger = SecureLogger("hierachain.api.ledger")
     dependencies=[Depends(require_chain_proof)]
 )
 async def submit_proof(
-    chain_name: str, manager: HierarchyManager = Depends(get_hierarchy_manager)
+    chain_name: str, response: Response, manager: HierarchyManager = Depends(get_hierarchy_manager)
 ) -> ProofSubmissionResponse:
-    return await run_in_threadpool(_submit_proof, chain_name, manager)
+    result = await run_in_threadpool(_submit_proof, chain_name, manager)
+    if result.main_chain_block_index is None:
+        response.status_code = status.HTTP_202_ACCEPTED
+    return result
 
 
 def _submit_proof(chain_name: str, manager: HierarchyManager) -> ProofSubmissionResponse:
@@ -47,6 +50,13 @@ def _submit_proof(chain_name: str, manager: HierarchyManager) -> ProofSubmission
         with getattr(sub_chain, "lock", None) or nullcontext():
             tip = sub_chain.get_latest_block()
             if manager.submit_proof_to_main_chain(chain_name) is not True:
+                if main_chain.has_queued_proof(chain_name):
+                    return ProofSubmissionResponse(
+                        success=True,
+                        message=f"Proof from '{chain_name}' is queued until the federation finalizes it",
+                        proof_hash=tip.hash,
+                        sub_chain_block_index=tip.index,
+                    )
                 raise HTTPException(
                     status_code=500, detail="Failed to submit proof to main chain"
                 )

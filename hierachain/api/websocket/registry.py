@@ -66,9 +66,6 @@ class WebSocketConnection:
             return message_type not in {"block_added", "event", "chain_status"}
         return True
 
-    def has_resource_authorizer(self) -> bool:
-        return self.authorize_resource is not None
-
     def chain_name(self) -> str:
         return self.subscription.chain_name
 
@@ -175,6 +172,7 @@ class ConnectionRegistry:
                     pass
             self.active_connections.clear()
     
+
 def create_connection(
     connection_id: str,
     websocket: WebSocketTransport,

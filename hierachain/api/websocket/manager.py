@@ -8,8 +8,6 @@ bidirectional communication with HieraChain clients.
 import asyncio
 import logging
 from collections.abc import Callable, Mapping
-from dataclasses import dataclass, field
-from datetime import datetime
 from typing import TypedDict
 
 from hierachain.config.serialization import dumps_json
@@ -39,14 +37,6 @@ def _message_event_type(message: Mapping[str, object]) -> str | None:
             if isinstance(value, str) and value:
                 return value
     return None
-
-
-@dataclass 
-class WebSocketMessage:
-    """WebSocket message structure"""
-    type: str
-    data: object = None
-    timestamp: str = field(default_factory=lambda: datetime.now().isoformat())
 
 
 class ConnectionInfo(TypedDict):
@@ -309,8 +299,6 @@ class WebSocketManager:
                 except Exception as e:
                     logger.error(f"Broadcast error to {connection_id}: {e}")
 
-
-        
     async def broadcast_event(self, chain_name: str, event_data: Mapping[str, object]) -> None:
         """Broadcast a new event to chain subscribers."""
         message = build_event_message(chain_name, event_data)
@@ -322,8 +310,6 @@ class WebSocketManager:
             message = build_event_message(channel_id, event_data)
             await self._send_to_subscribers(subscribers, message, channel_id, is_channel=True)
         
-        
-
     async def send_to_connection(self, connection_id: str, message: Mapping[str, object]) -> bool:
         """Send a message to a specific connection"""
         conn = self._registry.get(connection_id)
@@ -373,7 +359,6 @@ ws_manager = WebSocketManager()
 __all__ = [
     'WebSocketConnection',
     'WebSocketManager',
-    'WebSocketMessage',
     'WebSocketMessageType',
     'WebSocketSubscription',
     'ws_manager',

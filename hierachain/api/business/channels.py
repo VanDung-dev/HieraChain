@@ -125,7 +125,10 @@ async def get_channel(
     return ChannelResponse(
         success=True,
         message=f"Channel '{channel_id}' found",
-        channel_id=channel_id
+        channel_id=channel_id,
+        status=channel.status.value,
+        organizations=list(channel.organizations),
+        private_collections=list(channel.private_collections),
     )
 
 

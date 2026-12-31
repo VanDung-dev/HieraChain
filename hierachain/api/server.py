@@ -11,10 +11,8 @@ error handling, CORS support, and comprehensive logging.
 
 import asyncio
 import ipaddress
-import json
 import logging
 import os
-import time
 import traceback
 import warnings
 from collections.abc import AsyncIterator
@@ -30,14 +28,11 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 from starlette.requests import HTTPConnection
 
-from hierachain.adapters.database.auth_state import (
-    RedisRevocationStore,
-    SQLiteRevocationStore,
-)
 from hierachain.api.admin.endpoints import router as admin_router
 from hierachain.api.business.router import business_router
 from hierachain.api.internal import anchor_router
-from hierachain.api.internal import router as internal_router
+from hierachain.api.internal_pof import POF_PATHS
+from hierachain.api.internal_pof import router as pof_router
 from hierachain.api.ledger.depds import close_hierarchy_manager
 from hierachain.api.ledger.router import ledger_router
 from hierachain.api.middleware import (
@@ -46,9 +41,9 @@ from hierachain.api.middleware import (
     add_request_logging,
     add_security_headers,
 )
+from hierachain.api.storage.endpoint_helpers import close_ipfs_client
 from hierachain.api.websocket.manager import ws_manager
 from hierachain.config.logging import LOGGING_CONFIG
-from hierachain.config.serialization import loads_json
 from hierachain.config.settings import (
     CORSConfig,
     Settings,
@@ -56,6 +51,7 @@ from hierachain.config.settings import (
     get_settings,
     validate_ledger_runtime,
 )
+from hierachain.security.key_file import KeyFile, open_revocation_store
 from hierachain.security.key_manager import KeyManager
 from hierachain.security.verify.api_key_verifier import APIKeyVerifier, require_admin_access
 
@@ -67,55 +63,21 @@ EXEMPT_PATHS = {
     "/api/ledger/ready",
     "/api/business/health",
     "/api/admin/verify-identity",
-    "/internal/pof/endorse",
-    "/internal/pof/append",
+    *POF_PATHS,
     "/docs",
     "/redoc",
     "/openapi.json",
 }
 
 
-def _load_production_key_manager() -> KeyManager:
+def _load_key_manager() -> KeyManager | None:
     path = os.getenv("HRC_API_KEYS_FILE", "").strip()
     if not path:
-        raise RuntimeError("Production authentication requires HRC_API_KEYS_FILE")
-    try:
-        records = loads_json(Path(path).read_bytes())
-    except (OSError, json.JSONDecodeError) as exc:
-        raise RuntimeError("Cannot load HRC_API_KEYS_FILE") from exc
-    if not isinstance(records, dict) or not records:
-        raise RuntimeError("HRC_API_KEYS_FILE must contain a nonempty key map")
-    expirations: list[int | float | None] = []
-    for api_key, details in records.items():
-        if not isinstance(details, dict):
-            raise RuntimeError("HRC_API_KEYS_FILE contains an invalid key record")
-        user_id = details.get("user_id")
-        permissions = details.get("permissions")
-        expires_at = details.get("expires_at")
-        if (
-            len(api_key) < 32
-            or set(details) - {"user_id", "permissions", "app_details", "created_at", "expires_at"}
-            or not isinstance(user_id, str)
-            or not user_id.strip()
-            or not isinstance(permissions, list)
-            or not permissions
-            or not all(isinstance(scope, str) and scope for scope in permissions)
-            or not isinstance(details.get("app_details", {}), dict)
-            or (expires_at is not None and not isinstance(expires_at, (int, float)))
-        ):
-            raise RuntimeError("HRC_API_KEYS_FILE contains an invalid key record")
-        expirations.append(expires_at)
-    if not any(expires_at is None or expires_at > time.time() for expires_at in expirations):
-        raise RuntimeError("HRC_API_KEYS_FILE contains no active API key")
-    if os.stat(path).st_mode & 0o077:
-        raise RuntimeError("HRC_API_KEYS_FILE must be owner-only (0600)")
-    settings = get_settings()
-    revocation_store = (
-        RedisRevocationStore(settings.AUTH_STATE_REDIS_URL)
-        if settings.AUTH_STATE_REDIS_URL
-        else SQLiteRevocationStore(settings.API_KEY_REVOCATIONS_DB)
-    )
-    return KeyManager(storage_backend=records, revocation_store=revocation_store)
+        if get_settings().env == "production":
+            raise RuntimeError("Production authentication requires HRC_API_KEYS_FILE")
+        logger.warning("HRC_API_KEYS_FILE is not set: every authenticated request will be rejected")
+        return None
+    return KeyManager(storage_backend=KeyFile(path), revocation_store=open_revocation_store())
 
 
 def _is_loopback_host(host: str) -> bool:
@@ -189,7 +151,10 @@ async def lifespan(_app: FastAPI) -> AsyncIterator[None]:
             await ws_manager.stop()
             logger.info("WebSocket manager stopped")
         finally:
-            await asyncio.to_thread(close_hierarchy_manager)
+            try:
+                await asyncio.to_thread(close_hierarchy_manager)
+            finally:
+                close_ipfs_client()
 
 
 def _check_cors_config(settings: Settings) -> None:
@@ -417,7 +382,7 @@ def register_routers(fast_app: FastAPI) -> None:
     _register_api_router(fast_app, ledger_router, "ledger")
     _register_api_router(fast_app, business_router, "business")
     _register_api_router(fast_app, admin_router, "admin")
-    _register_api_router(fast_app, internal_router, "internal")
+    _register_api_router(fast_app, pof_router, "internal")
     _register_api_router(fast_app, anchor_router, "remote-mainchain")
     _register_websocket_router(fast_app)
     _register_root_endpoint(fast_app)
@@ -444,9 +409,8 @@ def create_app() -> FastAPI:
     _validate_api_runtime(settings)
     api_config = settings.get_api_config()
 
-    key_manager = _load_production_key_manager() if settings.env == "production" else None
     verifier = (
-        APIKeyVerifier(settings.get_auth_config(), key_manager=key_manager)
+        APIKeyVerifier(settings.get_auth_config(), key_manager=_load_key_manager())
         if settings.AUTH_ENABLED else None
     )
 
@@ -482,9 +446,7 @@ def create_app() -> FastAPI:
 
     add_security_headers(fast_app, settings.env in ("dev", "development"))
     add_request_logging(fast_app)
-    add_rate_limit(
-        fast_app, settings, EXEMPT_PATHS - {"/internal/pof/endorse", "/internal/pof/append"}
-    )
+    add_rate_limit(fast_app, settings, EXEMPT_PATHS - POF_PATHS)
     add_payload_limit(fast_app)
 
     register_routers(fast_app)

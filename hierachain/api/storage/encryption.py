@@ -6,17 +6,11 @@ ensuring that even if CIDs are exposed, the underlying data remains secure.
 Only authorized nodes with the correct encryption keys can decrypt the data.
 """
 
-import json
 import os
-from collections.abc import Mapping
 
-from cryptography.hazmat.backends import default_backend
-from cryptography.hazmat.primitives import hashes
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM
-from cryptography.hazmat.primitives.kdf.pbkdf2 import PBKDF2HMAC
 
 from hierachain.config.secure_logging import SecureLogger
-from hierachain.config.serialization import JSONValue, dumps_canonical_json, loads_json
 
 logger = SecureLogger("hierachain.storage.encryption")
 
@@ -66,36 +60,6 @@ class AESEncryption:
     def key(self) -> bytes:
         """Get the encryption key (handle with care - sensitive material)."""
         return self._key
-
-    @classmethod
-    def from_password(cls, password: str, salt: bytes | None = None) -> 'AESEncryption':
-        """
-        Derive an encryption key from a password using PBKDF2.
-
-        Args:
-            password: User password
-            salt: Salt for key derivation. If None, generates random salt.
-                  Store this salt to recreate the same key later.
-
-        Returns:
-            AESEncryption instance with derived key
-
-        Note:
-            This is useful for development/testing but in production,
-            use proper key management systems (HSM, KMS, etc.)
-        """
-        effective_salt = salt if salt is not None else os.urandom(16)
-
-        kdf = PBKDF2HMAC(
-            algorithm=hashes.SHA256(),
-            length=32,
-            salt=effective_salt,
-            iterations=100000,
-            backend=default_backend()
-        )
-        key = kdf.derive(password.encode('utf-8'))
-
-        return cls(encryption_key=key)
 
     def encrypt(
         self,
@@ -172,46 +136,6 @@ class AESEncryption:
         except Exception as e:
             logger.error("Decryption failed", error=str(e))
             raise EncryptionError(f"Decryption failed (data may be tampered): {e!s}")
-
-    def encrypt_json(self, data: Mapping[str, object], associated_data: bytes | None = None) -> tuple[bytes, bytes]:
-        """
-        Convenience method to encrypt JSON-serializable data.
-
-        Args:
-            data: Dictionary to encrypt
-            associated_data: Optional AAD
-
-        Returns:
-            Tuple of (ciphertext, nonce)
-        """
-        try:
-            plaintext = dumps_canonical_json(data)
-            return self.encrypt(plaintext, associated_data)
-        except (TypeError, ValueError) as e:
-            raise EncryptionError(f"JSON serialization failed: {e!s}")
-
-    def decrypt_json(
-        self,
-        ciphertext: bytes,
-        nonce: bytes,
-        associated_data: bytes | None = None
-    ) -> JSONValue:
-        """
-        Convenience method to decrypt JSON data.
-
-        Args:
-            ciphertext: Encrypted JSON data
-            nonce: Nonce used during encryption
-            associated_data: Optional AAD
-
-        Returns:
-            Decrypted JSON value
-        """
-        plaintext = self.decrypt(ciphertext, nonce, associated_data)
-        try:
-            return loads_json(plaintext)
-        except (json.JSONDecodeError, UnicodeDecodeError) as e:
-            raise EncryptionError(f"JSON deserialization failed: {e!s}")
 
     @staticmethod
     def generate_key() -> bytes:

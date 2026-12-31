@@ -31,17 +31,6 @@ def _extract_events_for_specific_chain(
     return [{**event, "chain": chain_name} for event in trace_result.get("events", [])]
 
 
-def _extract_events_across_all_chains(
-    tracer: EntityTracer,
-    safe_entity_id: str
-) -> list[dict[str, object]]:
-    trace_result = tracer.trace_entity_across_chains(safe_entity_id)
-    events = []
-    for chain_events in trace_result.values():
-        events.extend(chain_events)
-    return events
-
-
 @router.get(
     "/entities/{entity_id}/trace",
     response_model=EntityTraceResponse,

@@ -71,20 +71,9 @@ class SubscriptionManager:
             return []
         return list(self.chain_subscribers[chain_name])
     
-    def get_event_type_subscribers(self, chain_name: str, event_type: str) -> list[str]:
-        """Get subscribers for an event type."""
-        key = (chain_name, event_type)
-        if key not in self.event_type_subscribers:
-            return []
-        return list(self.event_type_subscribers[key])
-    
     def get_all_subscribers(self) -> list[str]:
         """Get all subscribers."""
         return list(self.all_subscribers)
-    
-    def has_all_subscribers(self) -> bool:
-        """Check if there are any all subscribers."""
-        return bool(self.all_subscribers)
     
     def get_stats(self) -> SubscriptionStats:
         """Get subscription statistics."""

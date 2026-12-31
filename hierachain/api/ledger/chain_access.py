@@ -6,6 +6,7 @@ from pydantic import BaseModel, ConfigDict, Field
 from hierachain.api.ledger.access import authenticated_user_id
 from hierachain.api.ledger.depds import get_hierarchy_manager
 from hierachain.config.secure_logging import SecureLogger
+from hierachain.config.settings import get_settings
 from hierachain.hierarchical.hierarchy_manager import HierarchyManager
 from hierachain.security.verify.api_key_verifier import (
     ResourcePermissionChecker,
@@ -41,19 +42,12 @@ class ChainOrganizationAssignment(ChainOrganizationUpdate):
 
 
 def _auth_disabled() -> bool:
-    try:
-        from hierachain.config.settings import get_settings
-
-        return not get_settings().AUTH_ENABLED
-    except Exception:
-        return False
+    return not get_settings().AUTH_ENABLED
 
 
 def require_chain_management(
     context: dict[str, object] = Depends(require_chain_access),
 ) -> dict[str, object]:
-    if _auth_disabled() and authenticated_user_id(context) is None:
-        return context
     if authenticated_user_id(context) is None or not ResourcePermissionChecker.has_permission(
         context, "chains:manage"
     ):
@@ -61,6 +55,10 @@ def require_chain_management(
             status_code=403, detail="Chain assignments require chains:manage permission"
         )
     return context
+
+
+def require_chain_creation(context: dict[str, object] = Depends(require_chain_access)) -> dict[str, object]:
+    return context if _auth_disabled() and not context else require_chain_management(context)
 
 
 @router.get("/chains/{chain_name}/organizations", dependencies=[Depends(require_chain_management)], response_model=None)

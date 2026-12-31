@@ -312,14 +312,10 @@ async def get_status(manager: HierarchyManager = Depends(get_hierarchy_manager))
     else:
         uptime_str = f"{hours}h {minutes}m {seconds}s"
 
-    # Check license status (mocked as true)
-    license_active = True
-
     return NodeStatusResponse(
         status="active",
         version=get_version(),
         chains_active=chains_active,
-        license_active=license_active,
         uptime=uptime_str
     )
 

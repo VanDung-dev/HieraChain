@@ -12,11 +12,32 @@ IPFS Integration:
 - Backward compatible with existing on-chain data
 """
 
+from collections.abc import Mapping
 from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field, ValidationInfo, field_validator, model_validator
 
 from hierachain.config.serialization import dumps_json
+
+
+def check_event_details(details: Mapping[str, object]) -> None:
+    # Check size (approximate via string conversion)
+    if len(dumps_json(details).encode("utf-8")) > 1024 * 1024:
+        raise ValueError("Event details exceed 1MB size limit")
+
+    stack: list[tuple[object, int]] = [(details, 1)]
+    while stack:
+        current, depth = stack.pop()
+        if depth > 10:
+            raise ValueError("Event details are too deeply nested (max depth 10)")
+        if isinstance(current, dict):
+            for val in current.values():
+                if isinstance(val, (dict, list)):
+                    stack.append((val, depth + 1))
+        elif isinstance(current, list):
+            for item in current:
+                if isinstance(item, (dict, list)):
+                    stack.append((item, depth + 1))
 
 
 class EventRequest(BaseModel):
@@ -110,25 +131,7 @@ class EventRequest(BaseModel):
         """Prevent deeply nested structures and oversized payloads."""
         if v is None:
             return v
-        
-        # Check size (approximate via string conversion)
-        if len(dumps_json(v).encode("utf-8")) > 1024 * 1024:
-            raise ValueError("Event details exceed 1MB size limit")
-
-        stack: list[tuple[object, int]] = [(v, 1)]
-        while stack:
-            current, depth = stack.pop()
-            if depth > 10:
-                raise ValueError("Event details are too deeply nested (max depth 10)")
-            if isinstance(current, dict):
-                for val in current.values():
-                    if isinstance(val, (dict, list)):
-                        stack.append((val, depth + 1))
-            elif isinstance(current, list):
-                for item in current:
-                    if isinstance(item, (dict, list)):
-                        stack.append((item, depth + 1))
-
+        check_event_details(v)
         return v
 
     @field_validator('sender', 'signature')
@@ -198,6 +201,26 @@ class EventResponse(BaseModel):
     success: bool = Field(..., description="Whether the operation was successful")
     message: str = Field(..., description="Response message")
     event_id: str | None = Field(None, description="Generated event ID")
+
+
+class PayloadUploadRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    details: dict[str, object]
+    metadata: dict[str, object] | None = None
+
+    @field_validator("details", "metadata")
+    @classmethod
+    def validate_payload(cls, value: dict[str, object] | None) -> dict[str, object] | None:
+        if value is not None:
+            check_event_details(value)
+        return value
+
+
+class PayloadUploadResponse(BaseModel):
+    details_cid: str
+    details_nonce: str
+    details_metadata: dict[str, object] | None = None
 
 
 class EventStatusResponse(BaseModel):

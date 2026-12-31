@@ -11,9 +11,9 @@ IPFS Integration:
 - Backward compatible with existing on-chain data
 """
 
-from typing import Literal
+from typing import Annotated, Literal
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, JsonValue
 
 
 class ChannelCreateRequest(BaseModel):
@@ -56,6 +56,9 @@ class ChannelResponse(BaseModel):
     success: bool = Field(..., description="Whether the operation was successful")
     message: str = Field(..., description="Response message")
     channel_id: str | None = Field(None, description="Channel identifier")
+    status: str | None = Field(None, description="Channel status")
+    organizations: list[str] | None = Field(None, description="Organizations in the channel")
+    private_collections: list[str] | None = Field(None, description="Private collections in the channel")
 
 
 class PrivateCollectionCreateRequest(BaseModel):
@@ -145,3 +148,92 @@ class OrganizationMemberResponse(BaseModel):
     org_id: str
     member_id: str
     role: str
+
+
+PolicyName = Annotated[str, Field(min_length=1, max_length=64)]
+
+
+class PolicyChanges(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    read: PolicyName | None = None
+    write: PolicyName | None = None
+    endorsement: PolicyName | None = None
+
+
+class OrganizationReference(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    organization_id: str = Field(..., min_length=1, max_length=256)
+
+
+class SuspensionReason(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    reason: str = Field("", max_length=500)
+
+
+class NoParameters(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+
+class ProposalRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+
+class PolicyUpdateProposal(ProposalRequest):
+    action: Literal["update_policy"]
+    parameters: PolicyChanges
+
+
+class SuspendProposal(ProposalRequest):
+    action: Literal["suspend"]
+    parameters: SuspensionReason = SuspensionReason(reason="")
+
+
+class ResumeProposal(ProposalRequest):
+    action: Literal["resume"]
+    parameters: NoParameters = NoParameters()
+
+
+class OrganizationProposal(ProposalRequest):
+    action: Literal["add_organization", "remove_organization"]
+    parameters: OrganizationReference
+
+
+ChannelProposalRequest = Annotated[
+    PolicyUpdateProposal | SuspendProposal | ResumeProposal | OrganizationProposal,
+    Field(discriminator="action"),
+]
+
+
+class ChannelProposalResponse(BaseModel):
+    proposal_id: str
+    action: str
+    parameters: dict[str, JsonValue]
+    proposed_by: str
+    endorsements: dict[str, str] = Field(..., description="Endorsing user by organization")
+    created_at: float
+    status: Literal["pending", "applied"]
+
+
+class PrivateDataWriteRequest(BaseModel):
+    value: JsonValue = Field(..., description="Value to encrypt and share with the collection members")
+
+
+class PrivateDataEndorsementRequest(BaseModel):
+    value_hash: str = Field(..., pattern="^[0-9a-f]{64}$", description="Hash of the pending value being endorsed")
+
+
+class PrivateValueResponse(BaseModel):
+    value: JsonValue
+    value_hash: str
+    submitted_by: str
+    endorsements: list[str]
+    timestamp: float
+
+
+class PrivateDataResponse(BaseModel):
+    key: str
+    committed: PrivateValueResponse | None
+    pending: list[PrivateValueResponse]

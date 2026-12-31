@@ -18,7 +18,6 @@ from .handlers import (
 from .manager import (
     WebSocketConnection,
     WebSocketManager,
-    WebSocketMessage,
     WebSocketSubscription,
     ws_manager,
 )
@@ -40,7 +39,6 @@ __all__ = [
     'WebSocketManager',
     'WebSocketConnection', 
     'WebSocketSubscription',
-    'WebSocketMessage',
     'ws_manager',
     
     # Registry

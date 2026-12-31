@@ -53,45 +53,15 @@ class NodeStatusResponse(BaseModel):
                 "status": "active",
                 "version": "0.1.0",
                 "chains_active": 5,
-                "license_active": True,
                 "uptime": "1d 2h 30m"
             }
         }
     )
 
     status: str = Field(..., description="Current status of the node")
-    version: str = Field(..., description="Ledgerrsion")
+    version: str = Field(..., description="Ledger version")
     chains_active: int = Field(..., description="Number of currently active chains")
-    license_active: bool = Field(..., description="Whether a valid license is active")
     uptime: str = Field(..., description="Node uptime duration")
-
-
-class InjectLicenseRequest(BaseModel):
-    """Request schema for injecting a license key"""
-    model_config = ConfigDict(
-        json_schema_extra={
-            "example": {
-                "license_key": "abcdef123456..."
-            }
-        }
-    )
-
-    license_key: str = Field(..., description="License key string")
-
-
-class InjectLicenseResponse(BaseModel):
-    """Response schema for license injection"""
-    model_config = ConfigDict(
-        json_schema_extra={
-            "example": {
-                "status": "success",
-                "message": "License key injected successfully"
-            }
-        }
-    )
-
-    status: str = Field(..., description="Operation status")
-    message: str = Field(..., description="Status message")
 
 
 class SecureEventRequest(BaseModel):
