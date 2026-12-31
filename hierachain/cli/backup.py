@@ -51,14 +51,10 @@ def default_external_files() -> list[Path]:
     """Identity, trust, API-key and secret files that complete a node backup."""
     from hierachain.config.settings import get_settings
 
-    candidates: list[str] = []
-    try:
-        current = get_settings()
-        candidates.append(current.VALIDATOR_IDENTITY_PATH)
-        if current.BLOCK_TRUSTED_KEYS_FILE:
-            candidates.append(current.BLOCK_TRUSTED_KEYS_FILE)
-    except Exception:
-        pass
+    current = get_settings()
+    candidates: list[str] = [current.VALIDATOR_IDENTITY_PATH]
+    if current.BLOCK_TRUSTED_KEYS_FILE:
+        candidates.append(current.BLOCK_TRUSTED_KEYS_FILE)
     env_keys_file = os.getenv("HRC_API_KEYS_FILE", "").strip()
     if env_keys_file:
         candidates.append(env_keys_file)
