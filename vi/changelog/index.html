@@ -4548,11 +4548,12 @@
 </ul>
 </details>
 <details class="warning">
-<summary>Fix (92)</summary>
+<summary>Fix (93)</summary>
 <ul>
 <li>
 <p>2026-12-31</p>
 <ul>
+<li><strong>Phụ thuộc (Ngưỡng bảo mật PyArrow)</strong>: <code>pyproject.toml</code> nâng <code>pyarrow</code> từ <code>&gt;=25.0.0</code> lên <code>&gt;=26.0.1</code>, vì các phiên bản trước kèm bộ giải mã Brotli có lỗi ghi ngoài vùng nhớ (GHSA-9v8h-qqgm-4m35) mà một tệp Parquet được tạo có chủ đích có thể kích hoạt.</li>
 <li><strong>API Admin (Khởi động trên Python 3.11)</strong>: API server import được trở lại trên Python 3.11; <code>GET /api/admin/reconciliation</code> không còn dựng response model từ <code>TypedDict</code>, kiểu mà Pydantic từ chối trước Python 3.12 (<code>hierachain/api/admin/endpoints.py</code>).</li>
 <li><strong>Đồng thuận (Tiến triển của PoF)</strong>: chain PoF không còn dừng sau một giờ không có block; chỉ timestamp vượt quá xa về tương lai bị từ chối. Khi block MainChain thiếu quorum, chính block đó được đề xuất lại trong lượt của leader nên các endorsement đã cấp vẫn có giá trị (<code>hierachain/consensus/proof_of_federation.py</code>, <code>hierachain/hierarchical/main_chain/base.py</code>).</li>
 <li><strong>API Ledger (Tạo Chain Khi Tắt Xác thực)</strong>: khi <code>HRC_AUTH_ENABLED=false</code>, <code>POST /api/ledger/chains/{chain_name}/create</code> hoạt động trở lại thay vì luôn trả 403; việc gán tổ chức vẫn cần key đã xác thực (<code>hierachain/api/ledger/chain_access.py</code>, <code>hierachain/api/ledger/chains.py</code>).</li>

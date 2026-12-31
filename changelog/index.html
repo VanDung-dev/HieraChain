@@ -4517,11 +4517,12 @@
 </ul>
 </details>
 <details class="warning">
-<summary>Fix (92)</summary>
+<summary>Fix (93)</summary>
 <ul>
 <li>
 <p>2026-12-31</p>
 <ul>
+<li><strong>Dependencies (PyArrow Security Floor)</strong>: <code>pyproject.toml</code> raises <code>pyarrow</code> from <code>&gt;=25.0.0</code> to <code>&gt;=26.0.1</code>, because earlier versions bundle a Brotli decoder with an out-of-bounds write (GHSA-9v8h-qqgm-4m35) that a crafted Parquet file can trigger.</li>
 <li><strong>API Admin (Python 3.11 Startup)</strong>: the API server imports on Python 3.11 again; <code>GET /api/admin/reconciliation</code> no longer builds a response model from a <code>TypedDict</code>, which Pydantic rejects before Python 3.12 (<code>hierachain/api/admin/endpoints.py</code>).</li>
 <li><strong>Consensus (PoF Progress)</strong>: a PoF chain no longer stops after one hour without blocks; only timestamps too far in the future are rejected. When a MainChain block misses its quorum, the same block is proposed again within the leader's slot, so endorsements already given still count (<code>hierachain/consensus/proof_of_federation.py</code>, <code>hierachain/hierarchical/main_chain/base.py</code>).</li>
 <li><strong>API Ledger (Chain Creation without Authentication)</strong>: with <code>HRC_AUTH_ENABLED=false</code>, <code>POST /api/ledger/chains/{chain_name}/create</code> works again instead of always returning 403; organization assignments still need an authenticated key (<code>hierachain/api/ledger/chain_access.py</code>, <code>hierachain/api/ledger/chains.py</code>).</li>
