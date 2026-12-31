@@ -28,9 +28,6 @@
         <loc>https://docs.hierachain.org/architecture/deployment/</loc>
       </url>
       <url>
-        <loc>https://docs.hierachain.org/architecture/zk-proofs/</loc>
-      </url>
-      <url>
         <loc>https://docs.hierachain.org/workflows/overview/</loc>
       </url>
       <url>
@@ -46,9 +43,6 @@
         <loc>https://docs.hierachain.org/workflows/cross-chain-2pc/</loc>
       </url>
       <url>
-        <loc>https://docs.hierachain.org/workflows/bft-consensus/</loc>
-      </url>
-      <url>
         <loc>https://docs.hierachain.org/workflows/error-recovery/</loc>
       </url>
       <url>
@@ -61,22 +55,10 @@
         <loc>https://docs.hierachain.org/workflows/integrity-validation/</loc>
       </url>
       <url>
-        <loc>https://docs.hierachain.org/workflows/policy-enforcement/</loc>
-      </url>
-      <url>
         <loc>https://docs.hierachain.org/workflows/websocket-streaming/</loc>
       </url>
       <url>
         <loc>https://docs.hierachain.org/workflows/ipfs-storage/</loc>
-      </url>
-      <url>
-        <loc>https://docs.hierachain.org/workflows/risk-alerts/</loc>
-      </url>
-      <url>
-        <loc>https://docs.hierachain.org/workflows/erp-integration/</loc>
-      </url>
-      <url>
-        <loc>https://docs.hierachain.org/workflows/msp-identity/</loc>
       </url>
       <url>
         <loc>https://docs.hierachain.org/workflows/key-backup/</loc>
@@ -100,28 +82,13 @@
         <loc>https://docs.hierachain.org/modules/storage/</loc>
       </url>
       <url>
-        <loc>https://docs.hierachain.org/modules/error-mitigation/</loc>
-      </url>
-      <url>
-        <loc>https://docs.hierachain.org/modules/monitoring/</loc>
-      </url>
-      <url>
         <loc>https://docs.hierachain.org/modules/adapters/</loc>
-      </url>
-      <url>
-        <loc>https://docs.hierachain.org/modules/network/</loc>
-      </url>
-      <url>
-        <loc>https://docs.hierachain.org/modules/integration/</loc>
       </url>
       <url>
         <loc>https://docs.hierachain.org/modules/cluster/</loc>
       </url>
       <url>
         <loc>https://docs.hierachain.org/modules/domains/</loc>
-      </url>
-      <url>
-        <loc>https://docs.hierachain.org/modules/risk-management/</loc>
       </url>
       <url>
         <loc>https://docs.hierachain.org/modules/config/</loc>
@@ -151,9 +118,6 @@
         <loc>https://docs.hierachain.org/security/encryption-keys/</loc>
       </url>
       <url>
-        <loc>https://docs.hierachain.org/security/decentralized-zkp/</loc>
-      </url>
-      <url>
         <loc>https://docs.hierachain.org/consensus/base_consensus/</loc>
       </url>
       <url>
@@ -163,7 +127,7 @@
         <loc>https://docs.hierachain.org/consensus/pof/</loc>
       </url>
       <url>
-        <loc>https://docs.hierachain.org/consensus/bft_consensus/</loc>
+        <loc>https://docs.hierachain.org/consensus/pof-linking/</loc>
       </url>
       <url>
         <loc>https://docs.hierachain.org/consensus/ordering/</loc>
@@ -176,9 +140,6 @@
       </url>
       <url>
         <loc>https://docs.hierachain.org/reference/sdk-reference/</loc>
-      </url>
-      <url>
-        <loc>https://docs.hierachain.org/reference/graphql-api/</loc>
       </url>
       <url>
         <loc>https://docs.hierachain.org/reference/api-ledger/</loc>
@@ -215,12 +176,6 @@
       </url>
       <url>
         <loc>https://docs.hierachain.org/how-to/write-domain-contracts/</loc>
-      </url>
-      <url>
-        <loc>https://docs.hierachain.org/how-to/use-explorer/</loc>
-      </url>
-      <url>
-        <loc>https://docs.hierachain.org/how-to/use-demos/</loc>
       </url>
       <url>
         <loc>https://docs.hierachain.org/how-to/secure-deployment/</loc>

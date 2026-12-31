@@ -1,24 +1,20 @@
 
 <!doctype html>
-<html lang="vi" class="no-js">
+<html lang="en" class="no-js">
   <head>
     
       <meta charset="utf-8">
       <meta name="viewport" content="width=device-width,initial-scale=1">
       
-        <meta name="description" content="Hạ tầng truyền thông P2P hiệu năng cao: ZeroMQ Transport, Bảo mật CurveZMQ, và Xác thực MSP/Ed25519.">
+        <meta name="description" content="Event identity, durable acknowledgement, certification, reconciliation, and recovery in HieraChain.">
       
       
         <meta name="author" content="Nguyễn Lê Văn Dũng">
       
       
-        <link rel="canonical" href="https://docs.hierachain.org/vi/modules/network/">
+        <link rel="canonical" href="https://docs.hierachain.org/workflows/ledger-write-contract/">
       
       
-        <link rel="prev" href="../adapters/">
-      
-      
-        <link rel="next" href="../integration/">
       
       
         
@@ -33,7 +29,7 @@
     
     
       
-        <title>Network Module - HieraChain Docs</title>
+        <title>Ledger Write and Recovery Contract - HieraChain Docs</title>
       
     
     
@@ -85,12 +81,12 @@
     
     <input class="md-toggle" data-md-toggle="drawer" type="checkbox" id="__drawer" autocomplete="off">
     <input class="md-toggle" data-md-toggle="search" type="checkbox" id="__search" autocomplete="off">
-    <label class="md-overlay" for="__drawer" aria-label="Thanh điều hướng"></label>
+    <label class="md-overlay" for="__drawer" aria-label="Navigation"></label>
     <div data-md-component="skip">
       
         
-        <a href="#network-module-hierachainnetwork" class="md-skip">
-          Bỏ qua
+        <a href="#ledger-write-and-recovery-contract" class="md-skip">
+          Skip to content
         </a>
       
     </div>
@@ -102,14 +98,14 @@
       
 
 <header class="md-header" data-md-component="header">
-  <nav class="md-header__inner md-grid" aria-label="Đầu trang">
+  <nav class="md-header__inner md-grid" aria-label="Header">
     <a href="../.." title="HieraChain Docs" class="md-header__button md-logo" aria-label="HieraChain Docs" data-md-component="logo">
       
   
   <svg xmlns="http://www.w3.org/2000/svg" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="2" class="lucide lucide-book-open" viewBox="0 0 24 24"><path d="M12 5v16M20.001 19A2 2 0 0 0 22 17V5a2 2 0 0 0-1.999-2L16 3.002A5 5 0 0 0 12 5a5 5 0 0 0-4-2H4a2 2 0 0 0-2 2v12a2 2 0 0 0 1.999 2H8a5 5 0 0 1 4 2 5 5 0 0 1 4-2z"/></svg>
 
     </a>
-    <label class="md-header__button md-icon" for="__drawer" aria-label="Thanh điều hướng">
+    <label class="md-header__button md-icon" for="__drawer" aria-label="Navigation">
       
       <svg xmlns="http://www.w3.org/2000/svg" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="2" class="lucide lucide-menu" viewBox="0 0 24 24"><path d="M4 5h16M4 12h16M4 19h16"/></svg>
     </label>
@@ -123,7 +119,7 @@
         <div class="md-header__topic" data-md-component="header-topic">
           <span class="md-ellipsis">
             
-              Network Module
+              Ledger Write and Recovery Contract
             
           </span>
         </div>
@@ -173,7 +169,7 @@
       <div class="md-header__option">
   <div class="md-select">
     
-    <button class="md-header__button md-icon" aria-label="Chọn ngôn ngữ">
+    <button class="md-header__button md-icon" aria-label="Select language">
       <svg xmlns="http://www.w3.org/2000/svg" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="2" class="lucide lucide-languages" viewBox="0 0 24 24"><path d="m5 8 6 6M4 14l6-6 2-3M2 5h12M7 2h1M22 22l-5-10-5 10M14 18h6"/></svg>
     </button>
     <div class="md-select__inner">
@@ -199,20 +195,20 @@
     
       
       
-        <label class="md-header__button md-icon" for="__search" aria-label="Tìm kiếm">
+        <label class="md-header__button md-icon" for="__search" aria-label="Search">
           
           <svg xmlns="http://www.w3.org/2000/svg" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="2" class="lucide lucide-search" viewBox="0 0 24 24"><path d="m21 21-4.34-4.34"/><circle cx="11" cy="11" r="8"/></svg>
         </label>
-        <div class="md-search" data-md-component="search" role="dialog" aria-label="Tìm kiếm">
+        <div class="md-search" data-md-component="search" role="dialog" aria-label="Search">
   <button type="button" class="md-search__button">
-    Tìm kiếm
+    Search
   </button>
 </div>
       
     
     <div class="md-header__source">
       
-        <a href="https://github.com/VanDung-dev/HieraChain" title="Xem mã nguồn" class="md-source" data-md-component="source">
+        <a href="https://github.com/VanDung-dev/HieraChain" title="Go to repository" class="md-source" data-md-component="source">
   <div class="md-source__icon md-icon">
     
     <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512"><!--! Font Awesome Free 7.3.1 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2026 Fonticons, Inc.--><path fill="currentColor" d="M216.5 362.5c-66-8-112.5-55.5-112.5-117 0-25 9-52 24-70-6.5-16.5-5.5-51.5 2-66 20-2.5 47 8 63 22.5 19-6 39-9 63.5-9s44.5 3 62.5 8.5c15.5-14 43-24.5 63-22 7 13.5 8 48.5 1.5 65.5 16 19 24.5 44.5 24.5 70.5 0 61.5-46.5 108-113.5 116.5 17 11 28.5 35 28.5 62.5v52c0 15 12.5 23.5 27.5 17.5C441 459.5 512 369 512 257 512 115.5 397 0 255.5 0S0 115.5 0 257c0 111 70.5 203 165.5 237.5 13.5 5 26.5-4 26.5-17.5v-40c-7 3-16 5-24 5-33 0-52.5-18-66.5-51.5-5.5-13.5-11.5-21.5-23-23-6-.5-8-3-8-6 0-6 10-10.5 20-10.5 14.5 0 27 9 40 27.5 10 14.5 20.5 21 33 21s20.5-4.5 32-16c8.5-8.5 15-16 21-21"/></svg>
@@ -246,7 +242,7 @@
       <a href="../.." class="md-tabs__link">
         
   
-  Trang chủ
+  Home
 
       </a>
     </li>
@@ -275,7 +271,7 @@
         <a href="../../getting-started/install/" class="md-tabs__link">
           
   
-  Bắt đầu
+  Getting Started
 
         </a>
       </li>
@@ -311,7 +307,7 @@
         <a href="../../architecture/overview/" class="md-tabs__link">
           
   
-  Kiến trúc
+  Architecture
 
         </a>
       </li>
@@ -334,6 +330,46 @@
         
       
         
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+    
+    
+    
+    
+      <li class="md-tabs__item">
+        <a href="../overview/" class="md-tabs__link">
+          
+  
+  Workflows
+
+        </a>
+      </li>
+    
+  
+
+      
+        
+  
+  
+  
+  
+    
+      
       
         
       
@@ -368,69 +404,7 @@
     
     
       <li class="md-tabs__item">
-        <a href="../../workflows/overview/" class="md-tabs__link">
-          
-  
-  Luồng công việc
-
-        </a>
-      </li>
-    
-  
-
-      
-        
-  
-  
-  
-    
-  
-  
-    
-      
-      
-        
-      
-        
-      
-        
-      
-        
-      
-        
-      
-        
-      
-        
-      
-        
-      
-        
-      
-        
-      
-        
-      
-        
-      
-        
-      
-        
-      
-        
-      
-        
-      
-        
-      
-        
-      
-    
-    
-    
-    
-      <li class="md-tabs__item md-tabs__item--active">
-        <a href="../core/" class="md-tabs__link">
+        <a href="../../modules/core/" class="md-tabs__link">
           
   
   Modules
@@ -469,7 +443,7 @@
         <a href="../../security/authorization-access-control/" class="md-tabs__link">
           
   
-  Hệ thống Bảo mật
+  Security System
 
         </a>
       </li>
@@ -503,7 +477,7 @@
         <a href="../../consensus/base_consensus/" class="md-tabs__link">
           
   
-  Cơ chế đồng thuận
+  Consensus
 
         </a>
       </li>
@@ -518,8 +492,6 @@
   
     
       
-      
-        
       
         
       
@@ -547,7 +519,7 @@
         <a href="../../reference/code-map/" class="md-tabs__link">
           
   
-  Tham chiếu
+  Reference
 
         </a>
       </li>
@@ -562,10 +534,6 @@
   
     
       
-      
-        
-      
-        
       
         
       
@@ -595,7 +563,7 @@
         <a href="../../how-to/integrate-web2/" class="md-tabs__link">
           
   
-  Sử dụng
+  How-to Guides
 
         </a>
       </li>
@@ -627,7 +595,7 @@
         <a href="../../guides/performance/" class="md-tabs__link">
           
   
-  Hướng dẫn chung
+  Guides
 
         </a>
       </li>
@@ -659,7 +627,7 @@
         <a href="../../dev/contributing/" class="md-tabs__link">
           
   
-  Phát triển
+  Development
 
         </a>
       </li>
@@ -687,7 +655,7 @@
         <a href="../../other/faq/" class="md-tabs__link">
           
   
-  Khác
+  Other
 
         </a>
       </li>
@@ -715,7 +683,7 @@
   
 
 
-<nav class="md-nav md-nav--primary md-nav--lifted" aria-label="Thanh điều hướng" data-md-level="0">
+<nav class="md-nav md-nav--primary md-nav--lifted" aria-label="Navigation" data-md-level="0">
   <label class="md-nav__title" for="__drawer">
     <a href="../.." title="HieraChain Docs" class="md-nav__button md-logo" aria-label="HieraChain Docs" data-md-component="logo">
       
@@ -727,7 +695,7 @@
   </label>
   
     <div class="md-nav__source">
-      <a href="https://github.com/VanDung-dev/HieraChain" title="Xem mã nguồn" class="md-source" data-md-component="source">
+      <a href="https://github.com/VanDung-dev/HieraChain" title="Go to repository" class="md-source" data-md-component="source">
   <div class="md-source__icon md-icon">
     
     <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512"><!--! Font Awesome Free 7.3.1 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2026 Fonticons, Inc.--><path fill="currentColor" d="M216.5 362.5c-66-8-112.5-55.5-112.5-117 0-25 9-52 24-70-6.5-16.5-5.5-51.5 2-66 20-2.5 47 8 63 22.5 19-6 39-9 63.5-9s44.5 3 62.5 8.5c15.5-14 43-24.5 63-22 7 13.5 8 48.5 1.5 65.5 16 19 24.5 44.5 24.5 70.5 0 61.5-46.5 108-113.5 116.5 17 11 28.5 35 28.5 62.5v52c0 15 12.5 23.5 27.5 17.5C441 459.5 512 369 512 257 512 115.5 397 0 255.5 0S0 115.5 0 257c0 111 70.5 203 165.5 237.5 13.5 5 26.5-4 26.5-17.5v-40c-7 3-16 5-24 5-33 0-52.5-18-66.5-51.5-5.5-13.5-11.5-21.5-23-23-6-.5-8-3-8-6 0-6 10-10.5 20-10.5 14.5 0 27 9 40 27.5 10 14.5 20.5 21 33 21s20.5-4.5 32-16c8.5-8.5 15-16 21-21"/></svg>
@@ -754,7 +722,7 @@
   <span class="md-ellipsis">
     
   
-  Trang chủ
+  Home
 
     
   </span>
@@ -802,7 +770,7 @@
   <span class="md-ellipsis">
     
   
-  Bắt đầu
+  Getting Started
 
     
   </span>
@@ -817,7 +785,7 @@
             <span class="md-nav__icon md-icon"></span>
             
   
-  Bắt đầu
+  Getting Started
 
           </label>
           <ul class="md-nav__list" data-md-scrollfix>
@@ -838,7 +806,7 @@
   <span class="md-ellipsis">
     
   
-  Cài đặt
+  Installation
 
     
   </span>
@@ -867,7 +835,7 @@
   <span class="md-ellipsis">
     
   
-  Bắt đầu nhanh
+  Quickstart
 
     
   </span>
@@ -896,7 +864,7 @@
   <span class="md-ellipsis">
     
   
-  Khái niệm cơ bản
+  Basic Concepts
 
     
   </span>
@@ -958,7 +926,7 @@
   <span class="md-ellipsis">
     
   
-  Kiến trúc
+  Architecture
 
     
   </span>
@@ -973,7 +941,7 @@
             <span class="md-nav__icon md-icon"></span>
             
   
-  Kiến trúc
+  Architecture
 
           </label>
           <ul class="md-nav__list" data-md-scrollfix>
@@ -994,7 +962,7 @@
   <span class="md-ellipsis">
     
   
-  Tổng quan
+  Overview
 
     
   </span>
@@ -1052,7 +1020,7 @@
   <span class="md-ellipsis">
     
   
-  Phân cấp (chi tiết)
+  Hierarchy
 
     
   </span>
@@ -1081,7 +1049,7 @@
   <span class="md-ellipsis">
     
   
-  Bảo mật (chuyên sâu)
+  Security
 
     
   </span>
@@ -1110,7 +1078,7 @@
   <span class="md-ellipsis">
     
   
-  Triển khai
+  Deployment
 
     
   </span>
@@ -1130,11 +1098,9 @@
   
   
     <li class="md-nav__item">
-      <a href="../../architecture/zk-proofs/" class="md-nav__link">
+      <a href="../../architecture/zk-proofs.md" class="md-nav__link">
         
   
-  
-    <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M12 8a1 1 0 0 1 1 1 1 1 0 0 1-1 1 1 1 0 0 1-1-1 1 1 0 0 1 1-1m9 3c0 5.55-3.84 10.74-9 12-5.16-1.26-9-6.45-9-12V5l9-4 9 4zm-9-5a3 3 0 0 0-3 3c0 1.31.83 2.42 2 2.83V18h2v-2h2v-2h-2v-2.17c1.17-.41 2-1.52 2-2.83a3 3 0 0 0-3-3"/></svg>
   
   <span class="md-ellipsis">
     
@@ -1192,18 +1158,6 @@
       
         
       
-        
-      
-        
-      
-        
-      
-        
-      
-        
-      
-        
-      
     
     
     
@@ -1225,7 +1179,7 @@
   <span class="md-ellipsis">
     
   
-  Luồng công việc
+  Workflows
 
     
   </span>
@@ -1240,7 +1194,7 @@
             <span class="md-nav__icon md-icon"></span>
             
   
-  Luồng công việc
+  Workflows
 
           </label>
           <ul class="md-nav__list" data-md-scrollfix>
@@ -1252,7 +1206,7 @@
   
   
     <li class="md-nav__item">
-      <a href="../../workflows/overview/" class="md-nav__link">
+      <a href="../overview/" class="md-nav__link">
         
   
   
@@ -1261,7 +1215,7 @@
   <span class="md-ellipsis">
     
   
-  Tổng quan
+  Overview
 
     
   </span>
@@ -1281,7 +1235,7 @@
   
   
     <li class="md-nav__item">
-      <a href="../../workflows/consensus_mechanisms/" class="md-nav__link">
+      <a href="../consensus_mechanisms/" class="md-nav__link">
         
   
   
@@ -1290,7 +1244,7 @@
   <span class="md-ellipsis">
     
   
-  Cơ chế đồng thuận
+  Consensus Mechanisms
 
     
   </span>
@@ -1310,7 +1264,7 @@
   
   
     <li class="md-nav__item">
-      <a href="../../workflows/event-submission/" class="md-nav__link">
+      <a href="../event-submission/" class="md-nav__link">
         
   
   
@@ -1319,7 +1273,7 @@
   <span class="md-ellipsis">
     
   
-  Gửi Sự kiện
+  Event Submission
 
     
   </span>
@@ -1339,7 +1293,7 @@
   
   
     <li class="md-nav__item">
-      <a href="../../workflows/proof-anchoring/" class="md-nav__link">
+      <a href="../proof-anchoring/" class="md-nav__link">
         
   
   
@@ -1348,7 +1302,7 @@
   <span class="md-ellipsis">
     
   
-  Neo giữ Bằng chứng
+  Proof Anchoring
 
     
   </span>
@@ -1368,7 +1322,7 @@
   
   
     <li class="md-nav__item">
-      <a href="../../workflows/cross-chain-2pc/" class="md-nav__link">
+      <a href="../cross-chain-2pc/" class="md-nav__link">
         
   
   
@@ -1377,7 +1331,7 @@
   <span class="md-ellipsis">
     
   
-  Sự kiện Liên chuỗi (2PC)
+  Cross-Chain Event (2PC)
 
     
   </span>
@@ -1397,63 +1351,7 @@
   
   
     <li class="md-nav__item">
-      <a href="../../workflows/bft-consensus/" class="md-nav__link">
-        
-  
-  
-    <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M12 8a1 1 0 0 1 1 1 1 1 0 0 1-1 1 1 1 0 0 1-1-1 1 1 0 0 1 1-1m9 3c0 5.55-3.84 10.74-9 12-5.16-1.26-9-6.45-9-12V5l9-4 9 4zm-9-5a3 3 0 0 0-3 3c0 1.31.83 2.42 2 2.83V18h2v-2h2v-2h-2v-2.17c1.17-.41 2-1.52 2-2.83a3 3 0 0 0-3-3"/></svg>
-  
-  <span class="md-ellipsis">
-    
-  
-  Đồng thuận BFT
-
-    
-  </span>
-  
-  
-
-      </a>
-    </li>
-  
-
-              
-            
-              
-                
-  
-  
-  
-  
-    <li class="md-nav__item">
-      <a href="../../workflows/cluster-lockdown.md" class="md-nav__link">
-        
-  
-  
-  <span class="md-ellipsis">
-    
-  
-  Khóa băng Cụm
-
-    
-  </span>
-  
-  
-
-      </a>
-    </li>
-  
-
-              
-            
-              
-                
-  
-  
-  
-  
-    <li class="md-nav__item">
-      <a href="../../workflows/error-recovery/" class="md-nav__link">
+      <a href="../error-recovery/" class="md-nav__link">
         
   
   
@@ -1462,7 +1360,7 @@
   <span class="md-ellipsis">
     
   
-  Giảm thiểu Lỗi & Phục hồi
+  Error Mitigation & Recovery
 
     
   </span>
@@ -1482,7 +1380,7 @@
   
   
     <li class="md-nav__item">
-      <a href="../../workflows/entity-tracing/" class="md-nav__link">
+      <a href="../entity-tracing/" class="md-nav__link">
         
   
   
@@ -1491,7 +1389,7 @@
   <span class="md-ellipsis">
     
   
-  Truy vết Thực thể
+  Entity Tracing
 
     
   </span>
@@ -1511,7 +1409,7 @@
   
   
     <li class="md-nav__item">
-      <a href="../../workflows/chain-rehydration/" class="md-nav__link">
+      <a href="../chain-rehydration/" class="md-nav__link">
         
   
   
@@ -1520,7 +1418,7 @@
   <span class="md-ellipsis">
     
   
-  Khôi phục trạng thái chuỗi
+  Chain Rehydration
 
     
   </span>
@@ -1540,7 +1438,7 @@
   
   
     <li class="md-nav__item">
-      <a href="../../workflows/integrity-validation/" class="md-nav__link">
+      <a href="../integrity-validation/" class="md-nav__link">
         
   
   
@@ -1549,7 +1447,7 @@
   <span class="md-ellipsis">
     
   
-  Xác thực Tính toàn vẹn
+  System Integrity Validation
 
     
   </span>
@@ -1569,36 +1467,7 @@
   
   
     <li class="md-nav__item">
-      <a href="../../workflows/policy-enforcement/" class="md-nav__link">
-        
-  
-  
-    <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="m2.3 20.28 9.6-9.6-1.4-1.42-.72.71a.996.996 0 0 1-1.41 0l-.71-.71a.996.996 0 0 1 0-1.41l5.66-5.66a.996.996 0 0 1 1.41 0l.71.71c.39.39.39 1.02 0 1.41l-.71.69 1.42 1.43a.996.996 0 0 1 1.41 0c.39.39.39 1.03 0 1.42l1.41 1.41.71-.71c.39-.39 1.03-.39 1.42 0l.7.71c.39.39.39 1.03 0 1.42l-5.65 5.65c-.39.39-1.03.39-1.42 0l-.7-.7a.99.99 0 0 1 0-1.42l.7-.71-1.41-1.41-9.61 9.61a.996.996 0 0 1-1.41 0c-.39-.39-.39-1.03 0-1.42M20 19a2 2 0 0 1 2 2v1H12v-1a2 2 0 0 1 2-2z"/></svg>
-  
-  <span class="md-ellipsis">
-    
-  
-  Thực thi Chính sách
-
-    
-  </span>
-  
-  
-
-      </a>
-    </li>
-  
-
-              
-            
-              
-                
-  
-  
-  
-  
-    <li class="md-nav__item">
-      <a href="../../workflows/websocket-streaming/" class="md-nav__link">
+      <a href="../websocket-streaming/" class="md-nav__link">
         
   
   
@@ -1607,7 +1476,7 @@
   <span class="md-ellipsis">
     
   
-  Luồng dữ liệu WebSocket
+  WebSocket Real-Time Streaming
 
     
   </span>
@@ -1627,7 +1496,7 @@
   
   
     <li class="md-nav__item">
-      <a href="../../workflows/ipfs-storage/" class="md-nav__link">
+      <a href="../ipfs-storage/" class="md-nav__link">
         
   
   
@@ -1636,7 +1505,7 @@
   <span class="md-ellipsis">
     
   
-  Lưu trữ Mã hóa IPFS
+  IPFS Encrypted Storage
 
     
   </span>
@@ -1656,94 +1525,7 @@
   
   
     <li class="md-nav__item">
-      <a href="../../workflows/risk-alerts/" class="md-nav__link">
-        
-  
-  
-    <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M13 14h-2V9h2m0 9h-2v-2h2M1 21h22L12 2z"/></svg>
-  
-  <span class="md-ellipsis">
-    
-  
-  Cảnh báo Rủi ro
-
-    
-  </span>
-  
-  
-
-      </a>
-    </li>
-  
-
-              
-            
-              
-                
-  
-  
-  
-  
-    <li class="md-nav__item">
-      <a href="../../workflows/erp-integration/" class="md-nav__link">
-        
-  
-  
-    <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M10 2h4a2 2 0 0 1 2 2v2h4a2 2 0 0 1 2 2v11a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V8c0-1.11.89-2 2-2h4V4c0-1.11.89-2 2-2m4 4V4h-4v2z"/></svg>
-  
-  <span class="md-ellipsis">
-    
-  
-  Đồng bộ Tích hợp ERP
-
-    
-  </span>
-  
-  
-
-      </a>
-    </li>
-  
-
-              
-            
-              
-                
-  
-  
-  
-  
-    <li class="md-nav__item">
-      <a href="../../workflows/msp-identity/" class="md-nav__link">
-        
-  
-  
-    <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M2 3h20c1.05 0 2 .95 2 2v14c0 1.05-.95 2-2 2H2c-1.05 0-2-.95-2-2V5c0-1.05.95-2 2-2m12 3v1h8V6zm0 2v1h8V8zm0 2v1h7v-1zm-6 3.91C6 13.91 2 15 2 17v1h12v-1c0-2-4-3.09-6-3.09M8 6a3 3 0 0 0-3 3 3 3 0 0 0 3 3 3 3 0 0 0 3-3 3 3 0 0 0-3-3"/></svg>
-  
-  <span class="md-ellipsis">
-    
-  
-  Định danh & Ủy quyền MSP
-
-    
-  </span>
-  
-  
-
-      </a>
-    </li>
-  
-
-              
-            
-              
-                
-  
-  
-  
-  
-    <li class="md-nav__item">
-      <a href="../../workflows/key-backup/" class="md-nav__link">
+      <a href="../key-backup/" class="md-nav__link">
         
   
   
@@ -1752,7 +1534,7 @@
   <span class="md-ellipsis">
     
   
-  Sao lưu & Khôi phục Khóa
+  Key Backup & Restoration
 
     
   </span>
@@ -1776,20 +1558,10 @@
       
   
   
-    
   
   
-  
     
     
-      
-        
-      
-        
-      
-        
-      
-        
       
         
       
@@ -1823,20 +1595,17 @@
     
     
       
-        
-        
-      
       
     
     
-    <li class="md-nav__item md-nav__item--active md-nav__item--section md-nav__item--nested">
+    <li class="md-nav__item md-nav__item--nested">
       
         
         
-        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_5" checked>
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_5" >
         
           
-          <label class="md-nav__link" for="__nav_5" id="__nav_5_label" tabindex="">
+          <label class="md-nav__link" for="__nav_5" id="__nav_5_label" tabindex="0">
             
   
   
@@ -1853,7 +1622,7 @@
             <span class="md-nav__icon md-icon"></span>
           </label>
         
-        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_5_label" aria-expanded="true">
+        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_5_label" aria-expanded="false">
           <label class="md-nav__title" for="__nav_5">
             <span class="md-nav__icon md-icon"></span>
             
@@ -1870,7 +1639,7 @@
   
   
     <li class="md-nav__item">
-      <a href="../core/" class="md-nav__link">
+      <a href="../../modules/core/" class="md-nav__link">
         
   
   
@@ -1899,7 +1668,7 @@
   
   
     <li class="md-nav__item">
-      <a href="../hierarchical/" class="md-nav__link">
+      <a href="../../modules/hierarchical/" class="md-nav__link">
         
   
   
@@ -1928,7 +1697,7 @@
   
   
     <li class="md-nav__item">
-      <a href="../consensus/" class="md-nav__link">
+      <a href="../../modules/consensus/" class="md-nav__link">
         
   
   
@@ -1957,7 +1726,7 @@
   
   
     <li class="md-nav__item">
-      <a href="../security/" class="md-nav__link">
+      <a href="../../modules/security/" class="md-nav__link">
         
   
   
@@ -1986,7 +1755,7 @@
   
   
     <li class="md-nav__item">
-      <a href="../api/" class="md-nav__link">
+      <a href="../../modules/api/" class="md-nav__link">
         
   
   
@@ -2015,7 +1784,7 @@
   
   
     <li class="md-nav__item">
-      <a href="../storage/" class="md-nav__link">
+      <a href="../../modules/storage/" class="md-nav__link">
         
   
   
@@ -2044,11 +1813,9 @@
   
   
     <li class="md-nav__item">
-      <a href="../error-mitigation/" class="md-nav__link">
+      <a href="../../modules/error-mitigation.md" class="md-nav__link">
         
   
-  
-    <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M14 12h-4v-2h4m0 6h-4v-2h4m6-6h-2.81a6 6 0 0 0-1.82-1.96L17 4.41 15.59 3l-2.17 2.17a6 6 0 0 0-2.83 0L8.41 3 7 4.41l1.62 1.63C7.88 6.55 7.26 7.22 6.81 8H4v2h2.09c-.05.33-.09.66-.09 1v1H4v2h2v1c0 .34.04.67.09 1H4v2h2.81c1.04 1.79 2.97 3 5.19 3s4.15-1.21 5.19-3H20v-2h-2.09c.05-.33.09-.66.09-1v-1h2v-2h-2v-1c0-.34-.04-.67-.09-1H20z"/></svg>
   
   <span class="md-ellipsis">
     
@@ -2073,36 +1840,7 @@
   
   
     <li class="md-nav__item">
-      <a href="../monitoring/" class="md-nav__link">
-        
-  
-  
-    <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="m16 11.78 4.24-7.33 1.73 1-5.23 9.05-6.51-3.75L5.46 19H22v2H2V3h2v14.54L9.5 8z"/></svg>
-  
-  <span class="md-ellipsis">
-    
-  
-  Monitoring
-
-    
-  </span>
-  
-  
-
-      </a>
-    </li>
-  
-
-              
-            
-              
-                
-  
-  
-  
-  
-    <li class="md-nav__item">
-      <a href="../adapters/" class="md-nav__link">
+      <a href="../../modules/adapters/" class="md-nav__link">
         
   
   
@@ -2128,261 +1866,10 @@
                 
   
   
-    
-  
-  
-  
-    <li class="md-nav__item md-nav__item--active">
-      
-      
-      
-      
-        
-      
-      
-        <label class="md-nav__link md-nav__link--active" for="__toc">
-          
-  
-  
-    <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M4.93 3.93A9.97 9.97 0 0 0 2 11c0 2.76 1.12 5.26 2.93 7.07l1.41-1.41A7.94 7.94 0 0 1 4 11c0-2.21.89-4.22 2.34-5.66zm14.14 0-1.41 1.41A7.96 7.96 0 0 1 20 11c0 2.22-.89 4.22-2.34 5.66l1.41 1.41A9.97 9.97 0 0 0 22 11c0-2.76-1.12-5.26-2.93-7.07M7.76 6.76A5.98 5.98 0 0 0 6 11c0 1.65.67 3.15 1.76 4.24l1.41-1.41A4 4 0 0 1 8 11c0-1.11.45-2.11 1.17-2.83zm8.48 0-1.41 1.41A4 4 0 0 1 16 11c0 1.11-.45 2.11-1.17 2.83l1.41 1.41A5.98 5.98 0 0 0 18 11c0-1.65-.67-3.15-1.76-4.24M12 9a2 2 0 0 0-2 2 2 2 0 0 0 2 2 2 2 0 0 0 2-2 2 2 0 0 0-2-2m-1 6v4h-1a1 1 0 0 0-1 1H2v2h7a1 1 0 0 0 1 1h4a1 1 0 0 0 1-1h7v-2h-7a1 1 0 0 0-1-1h-1v-4z"/></svg>
-  
-  <span class="md-ellipsis">
-    
-  
-  Network
-
-    
-  </span>
-  
-  
-
-          <span class="md-nav__icon md-icon"></span>
-        </label>
-      
-      <a href="././" class="md-nav__link md-nav__link--active">
-        
-  
-  
-    <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M4.93 3.93A9.97 9.97 0 0 0 2 11c0 2.76 1.12 5.26 2.93 7.07l1.41-1.41A7.94 7.94 0 0 1 4 11c0-2.21.89-4.22 2.34-5.66zm14.14 0-1.41 1.41A7.96 7.96 0 0 1 20 11c0 2.22-.89 4.22-2.34 5.66l1.41 1.41A9.97 9.97 0 0 0 22 11c0-2.76-1.12-5.26-2.93-7.07M7.76 6.76A5.98 5.98 0 0 0 6 11c0 1.65.67 3.15 1.76 4.24l1.41-1.41A4 4 0 0 1 8 11c0-1.11.45-2.11 1.17-2.83zm8.48 0-1.41 1.41A4 4 0 0 1 16 11c0 1.11-.45 2.11-1.17 2.83l1.41 1.41A5.98 5.98 0 0 0 18 11c0-1.65-.67-3.15-1.76-4.24M12 9a2 2 0 0 0-2 2 2 2 0 0 0 2 2 2 2 0 0 0 2-2 2 2 0 0 0-2-2m-1 6v4h-1a1 1 0 0 0-1 1H2v2h7a1 1 0 0 0 1 1h4a1 1 0 0 0 1-1h7v-2h-7a1 1 0 0 0-1-1h-1v-4z"/></svg>
-  
-  <span class="md-ellipsis">
-    
-  
-  Network
-
-    
-  </span>
-  
-  
-
-      </a>
-      
-        
-
-
-<nav class="md-nav md-nav--secondary" aria-label="Mục lục">
-  
-  
-  
-    
-  
-  
-    <label class="md-nav__title" for="__toc">
-      <span class="md-nav__icon md-icon"></span>
-      Mục lục
-    </label>
-    <ul class="md-nav__list" data-md-component="toc" data-md-scrollfix>
-      
-        <li class="md-nav__item">
-  <a href="#tong-quan" class="md-nav__link">
-    <span class="md-ellipsis">
-      <span class="md-typeset">
-        Tổng quan
-      </span>
-    </span>
-  </a>
-  
-</li>
-      
-        <li class="md-nav__item">
-  <a href="#kien-truc-bao-mat-a-tang-layered-security" class="md-nav__link">
-    <span class="md-ellipsis">
-      <span class="md-typeset">
-        Kiến trúc Bảo mật Đa tầng (Layered Security)
-      </span>
-    </span>
-  </a>
-  
-</li>
-      
-        <li class="md-nav__item">
-  <a href="#cac-thanh-phan-cot-loi" class="md-nav__link">
-    <span class="md-ellipsis">
-      <span class="md-typeset">
-        Các thành phần cốt lõi
-      </span>
-    </span>
-  </a>
-  
-    <nav class="md-nav" aria-label="Các thành phần cốt lõi">
-      <ul class="md-nav__list">
-        
-          <li class="md-nav__item">
-  <a href="#1-zmq-transport-zmq_transportpy" class="md-nav__link">
-    <span class="md-ellipsis">
-      <span class="md-typeset">
-        1. ZMQ Transport (<code>zmq_transport.py</code>)
-      </span>
-    </span>
-  </a>
-  
-</li>
-        
-          <li class="md-nav__item">
-  <a href="#2-secure-connection-manager-secure_connectionpy" class="md-nav__link">
-    <span class="md-ellipsis">
-      <span class="md-typeset">
-        2. Secure Connection Manager (<code>secure_connection.py</code>)
-      </span>
-    </span>
-  </a>
-  
-</li>
-        
-          <li class="md-nav__item">
-  <a href="#3-peer-trust-manager-peer_trust_managerpy" class="md-nav__link">
-    <span class="md-ellipsis">
-      <span class="md-typeset">
-        3. Peer Trust Manager (<code>peer_trust_manager.py</code>)
-      </span>
-    </span>
-  </a>
-  
-</li>
-        
-      </ul>
-    </nav>
-  
-</li>
-      
-        <li class="md-nav__item">
-  <a href="#quy-trinh-thiet-lap-ket-noi-an-toan-secure-handshake" class="md-nav__link">
-    <span class="md-ellipsis">
-      <span class="md-typeset">
-        Quy trình Thiết lập Kết nối An toàn (Secure Handshake)
-      </span>
-    </span>
-  </a>
-  
-</li>
-      
-        <li class="md-nav__item">
-  <a href="#vi-du-su-dung" class="md-nav__link">
-    <span class="md-ellipsis">
-      <span class="md-typeset">
-        Ví dụ sử dụng
-      </span>
-    </span>
-  </a>
-  
-    <nav class="md-nav" aria-label="Ví dụ sử dụng">
-      <ul class="md-nav__list">
-        
-          <li class="md-nav__item">
-  <a href="#1-khoi-tao-node-bao-mat" class="md-nav__link">
-    <span class="md-ellipsis">
-      <span class="md-typeset">
-        1. Khởi tạo Node Bảo mật
-      </span>
-    </span>
-  </a>
-  
-</li>
-        
-          <li class="md-nav__item">
-  <a href="#2-gui-thong-iep-co-ky-so" class="md-nav__link">
-    <span class="md-ellipsis">
-      <span class="md-typeset">
-        2. Gửi thông điệp có ký số
-      </span>
-    </span>
-  </a>
-  
-</li>
-        
-      </ul>
-    </nav>
-  
-</li>
-      
-        <li class="md-nav__item">
-  <a href="#cau-hinh-p2p-environment-variables" class="md-nav__link">
-    <span class="md-ellipsis">
-      <span class="md-typeset">
-        Cấu hình P2P (Environment Variables)
-      </span>
-    </span>
-  </a>
-  
-</li>
-      
-        <li class="md-nav__item">
-  <a href="#lien-quan" class="md-nav__link">
-    <span class="md-ellipsis">
-      <span class="md-typeset">
-        Liên quan
-      </span>
-    </span>
-  </a>
-  
-</li>
-      
-    </ul>
-  
-</nav>
-      
-    </li>
-  
-
-              
-            
-              
-                
-  
-  
   
   
     <li class="md-nav__item">
-      <a href="../integration/" class="md-nav__link">
-        
-  
-  
-    <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M20.5 11H19V7a2 2 0 0 0-2-2h-4V3.5A2.5 2.5 0 0 0 10.5 1 2.5 2.5 0 0 0 8 3.5V5H4a2 2 0 0 0-2 2v3.8h1.5c1.5 0 2.7 1.2 2.7 2.7S5 16.2 3.5 16.2H2V20a2 2 0 0 0 2 2h3.8v-1.5c0-1.5 1.2-2.7 2.7-2.7s2.7 1.2 2.7 2.7V22H17a2 2 0 0 0 2-2v-4h1.5a2.5 2.5 0 0 0 2.5-2.5 2.5 2.5 0 0 0-2.5-2.5"/></svg>
-  
-  <span class="md-ellipsis">
-    
-  
-  Integration
-
-    
-  </span>
-  
-  
-
-      </a>
-    </li>
-  
-
-              
-            
-              
-                
-  
-  
-  
-  
-    <li class="md-nav__item">
-      <a href="../cluster/" class="md-nav__link">
+      <a href="../../modules/cluster/" class="md-nav__link">
         
   
   
@@ -2411,7 +1898,7 @@
   
   
     <li class="md-nav__item">
-      <a href="../domains/" class="md-nav__link">
+      <a href="../../modules/domains/" class="md-nav__link">
         
   
   
@@ -2440,36 +1927,7 @@
   
   
     <li class="md-nav__item">
-      <a href="../risk-management/" class="md-nav__link">
-        
-  
-  
-    <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M13 13h-2V7h2m0 10h-2v-2h2M12 2A10 10 0 0 0 2 12a10 10 0 0 0 10 10 10 10 0 0 0 10-10A10 10 0 0 0 12 2"/></svg>
-  
-  <span class="md-ellipsis">
-    
-  
-  Risk Management
-
-    
-  </span>
-  
-  
-
-      </a>
-    </li>
-  
-
-              
-            
-              
-                
-  
-  
-  
-  
-    <li class="md-nav__item">
-      <a href="../config/" class="md-nav__link">
+      <a href="../../modules/config/" class="md-nav__link">
         
   
   
@@ -2498,7 +1956,7 @@
   
   
     <li class="md-nav__item">
-      <a href="../cli/" class="md-nav__link">
+      <a href="../../modules/cli/" class="md-nav__link">
         
   
   
@@ -2527,7 +1985,7 @@
   
   
     <li class="md-nav__item">
-      <a href="../sdk/" class="md-nav__link">
+      <a href="../../modules/sdk/" class="md-nav__link">
         
   
   
@@ -2556,7 +2014,7 @@
   
   
     <li class="md-nav__item">
-      <a href="../units/" class="md-nav__link">
+      <a href="../../modules/units/" class="md-nav__link">
         
   
   
@@ -2627,7 +2085,7 @@
   <span class="md-ellipsis">
     
   
-  Hệ thống Bảo mật
+  Security System
 
     
   </span>
@@ -2642,7 +2100,7 @@
             <span class="md-nav__icon md-icon"></span>
             
   
-  Hệ thống Bảo mật
+  Security System
 
           </label>
           <ul class="md-nav__list" data-md-scrollfix>
@@ -2799,11 +2257,9 @@
   
   
     <li class="md-nav__item">
-      <a href="../../security/decentralized-zkp/" class="md-nav__link">
+      <a href="../../security/decentralized-zkp.md" class="md-nav__link">
         
   
-  
-    <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M21.33 12.91c.09 1.55-.62 3.04-1.89 3.95l.77 1.49c.23.45.26.98.06 1.45-.19.47-.58.84-1.06 1l-.79.25a1.687 1.687 0 0 1-1.86-.55L14.44 18c-.89-.15-1.73-.53-2.44-1.1-.5.15-1 .23-1.5.23-.88 0-1.76-.27-2.5-.79-.53.16-1.07.23-1.62.22-.79.01-1.57-.15-2.3-.45a4.1 4.1 0 0 1-2.43-3.61c-.08-.72.04-1.45.35-2.11-.29-.75-.32-1.57-.07-2.33C2.3 7.11 3 6.32 3.87 5.82c.58-1.69 2.21-2.82 4-2.7 1.6-1.5 4.05-1.66 5.83-.37.42-.11.86-.17 1.3-.17 1.36-.03 2.65.57 3.5 1.64 2.04.53 3.5 2.35 3.58 4.47.05 1.11-.25 2.2-.86 3.13.07.36.11.72.11 1.09m-5-1.41c.57.07 1.02.5 1.02 1.07a1 1 0 0 1-1 1h-.63c-.32.9-.88 1.69-1.62 2.29.25.09.51.14.77.21 5.13-.07 4.53-3.2 4.53-3.25a2.59 2.59 0 0 0-2.69-2.49 1 1 0 0 1-1-1 1 1 0 0 1 1-1c1.23.03 2.41.49 3.33 1.3.05-.29.08-.59.08-.89-.06-1.24-.62-2.32-2.87-2.53-1.25-2.96-4.4-1.32-4.4-.4-.03.23.21.72.25.75a1 1 0 0 1 1 1c0 .55-.45 1-1 1-.53-.02-1.03-.22-1.43-.56-.48.31-1.03.5-1.6.56-.57.05-1.04-.35-1.07-.9a.97.97 0 0 1 .88-1.1c.16-.02.94-.14.94-.77 0-.66.25-1.29.68-1.79-.92-.25-1.91.08-2.91 1.29C6.75 5 6 5.25 5.45 7.2 4.5 7.67 4 8 3.78 9c1.08-.22 2.19-.13 3.22.25.5.19.78.75.59 1.29-.19.52-.77.78-1.29.59-.73-.32-1.55-.34-2.3-.06-.32.27-.32.83-.32 1.27 0 .74.37 1.43 1 1.83.53.27 1.12.41 1.71.4q-.225-.39-.39-.81a1.038 1.038 0 0 1 1.96-.68c.4 1.14 1.42 1.92 2.62 2.05 1.37-.07 2.59-.88 3.19-2.13.23-1.38 1.34-1.5 2.56-1.5m2 7.47-.62-1.3-.71.16 1 1.25zm-4.65-8.61a1 1 0 0 0-.91-1.03c-.71-.04-1.4.2-1.93.67-.57.58-.87 1.38-.84 2.19a1 1 0 0 0 1 1c.57 0 1-.45 1-1 0-.27.07-.54.23-.76.12-.1.27-.15.43-.15.55.03 1.02-.38 1.02-.92"/></svg>
   
   <span class="md-ellipsis">
     
@@ -2868,7 +2324,7 @@
   <span class="md-ellipsis">
     
   
-  Cơ chế đồng thuận
+  Consensus
 
     
   </span>
@@ -2883,7 +2339,7 @@
             <span class="md-nav__icon md-icon"></span>
             
   
-  Cơ chế đồng thuận
+  Consensus
 
           </label>
           <ul class="md-nav__list" data-md-scrollfix>
@@ -2957,8 +2413,6 @@
         
   
   
-    <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M12 5a3.5 3.5 0 0 0-3.5 3.5A3.5 3.5 0 0 0 12 12a3.5 3.5 0 0 0 3.5-3.5A3.5 3.5 0 0 0 12 5m0 2a1.5 1.5 0 0 1 1.5 1.5A1.5 1.5 0 0 1 12 10a1.5 1.5 0 0 1-1.5-1.5A1.5 1.5 0 0 1 12 7M5.5 8A2.5 2.5 0 0 0 3 10.5c0 .94.53 1.75 1.29 2.18.36.2.77.32 1.21.32s.85-.12 1.21-.32c.37-.21.68-.51.91-.87A5.42 5.42 0 0 1 6.5 8.5v-.28c-.3-.14-.64-.22-1-.22m13 0c-.36 0-.7.08-1 .22v.28c0 1.2-.39 2.36-1.12 3.31.12.19.25.34.4.49a2.482 2.482 0 0 0 1.72.7c.44 0 .85-.12 1.21-.32.76-.43 1.29-1.24 1.29-2.18A2.5 2.5 0 0 0 18.5 8M12 14c-2.34 0-7 1.17-7 3.5V19h14v-1.5c0-2.33-4.66-3.5-7-3.5m-7.29.55C2.78 14.78 0 15.76 0 17.5V19h3v-1.93c0-1.01.69-1.85 1.71-2.52m14.58 0c1.02.67 1.71 1.51 1.71 2.52V19h3v-1.5c0-1.74-2.78-2.72-4.71-2.95M12 16c1.53 0 3.24.5 4.23 1H7.77c.99-.5 2.7-1 4.23-1"/></svg>
-  
   <span class="md-ellipsis">
     
   
@@ -2982,16 +2436,14 @@
   
   
     <li class="md-nav__item">
-      <a href="../../consensus/bft_consensus/" class="md-nav__link">
+      <a href="../../consensus/pof-linking/" class="md-nav__link">
         
   
-  
-    <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M12 8a1 1 0 0 1 1 1 1 1 0 0 1-1 1 1 1 0 0 1-1-1 1 1 0 0 1 1-1m9 3c0 5.55-3.84 10.74-9 12-5.16-1.26-9-6.45-9-12V5l9-4 9 4zm-9-5a3 3 0 0 0-3 3c0 1.31.83 2.42 2 2.83V18h2v-2h2v-2h-2v-2.17c1.17-.41 2-1.52 2-2.83a3 3 0 0 0-3-3"/></svg>
   
   <span class="md-ellipsis">
     
   
-  BFT Consensus
+  PoF Linking Layer over PoA
 
     
   </span>
@@ -3067,8 +2519,6 @@
       
         
       
-        
-      
     
     
     
@@ -3090,7 +2540,7 @@
   <span class="md-ellipsis">
     
   
-  Tham chiếu
+  Reference
 
     
   </span>
@@ -3105,7 +2555,7 @@
             <span class="md-nav__icon md-icon"></span>
             
   
-  Tham chiếu
+  Reference
 
           </label>
           <ul class="md-nav__list" data-md-scrollfix>
@@ -3126,7 +2576,7 @@
   <span class="md-ellipsis">
     
   
-  Codebase map
+  Codebase Map
 
     
   </span>
@@ -3185,35 +2635,6 @@
     
   
   Python SDK
-
-    
-  </span>
-  
-  
-
-      </a>
-    </li>
-  
-
-              
-            
-              
-                
-  
-  
-  
-  
-    <li class="md-nav__item">
-      <a href="../../reference/graphql-api/" class="md-nav__link">
-        
-  
-  
-    <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="m12 5.37-.44-.06L6 14.9c.24.21.4.48.47.78h11.06c.07-.3.23-.57.47-.78l-5.56-9.59zM6.6 16.53l4.28 2.53c.29-.27.69-.43 1.12-.43s.83.16 1.12.43l4.28-2.53zM12 22a1.68 1.68 0 0 1-1.68-1.68l.09-.56-4.3-2.55c-.31.36-.76.58-1.27.58a1.68 1.68 0 0 1-1.68-1.68c0-.79.53-1.45 1.26-1.64V9.36c-.83-.11-1.47-.82-1.47-1.68A1.68 1.68 0 0 1 4.63 6c.55 0 1.03.26 1.34.66l4.41-2.53-.06-.45c0-.93.75-1.68 1.68-1.68s1.68.75 1.68 1.68l-.06.45 4.41 2.53c.31-.4.79-.66 1.34-.66a1.68 1.68 0 0 1 1.68 1.68c0 .86-.64 1.57-1.47 1.68v5.11c.73.19 1.26.85 1.26 1.64a1.68 1.68 0 0 1-1.68 1.68c-.51 0-.96-.22-1.27-.58l-4.3 2.55.09.56A1.68 1.68 0 0 1 12 22M10.8 4.86 6.3 7.44l.02.24c0 .71-.44 1.32-1.06 1.57l.03 5.25zm2.4 0 5.51 9.64.03-5.25c-.62-.25-1.06-.86-1.06-1.57l.02-.24z"/></svg>
-  
-  <span class="md-ellipsis">
-    
-  
-  GraphQL API
 
     
   </span>
@@ -3387,7 +2808,7 @@
   <span class="md-ellipsis">
     
   
-  Thuật ngữ
+  Glossary
 
     
   </span>
@@ -3436,10 +2857,6 @@
       
         
       
-        
-      
-        
-      
     
     
     
@@ -3461,7 +2878,7 @@
   <span class="md-ellipsis">
     
   
-  Sử dụng
+  How-to Guides
 
     
   </span>
@@ -3476,7 +2893,7 @@
             <span class="md-nav__icon md-icon"></span>
             
   
-  Sử dụng
+  How-to Guides
 
           </label>
           <ul class="md-nav__list" data-md-scrollfix>
@@ -3497,7 +2914,7 @@
   <span class="md-ellipsis">
     
   
-  Tích hợp vào Web2
+  Integrate into Web2
 
     
   </span>
@@ -3526,7 +2943,7 @@
   <span class="md-ellipsis">
     
   
-  Tạo Sub-Chain
+  Create a Sub-Chain
 
     
   </span>
@@ -3555,7 +2972,7 @@
   <span class="md-ellipsis">
     
   
-  Thêm Endpoint
+  Add an Endpoint
 
     
   </span>
@@ -3584,7 +3001,7 @@
   <span class="md-ellipsis">
     
   
-  Sử dụng WebSocket
+  Use WebSocket
 
     
   </span>
@@ -3613,7 +3030,7 @@
   <span class="md-ellipsis">
     
   
-  Thêm/Tùy biến Consensus
+  Add/Customize Consensus
 
     
   </span>
@@ -3642,65 +3059,7 @@
   <span class="md-ellipsis">
     
   
-  Viết Domain Contracts
-
-    
-  </span>
-  
-  
-
-      </a>
-    </li>
-  
-
-              
-            
-              
-                
-  
-  
-  
-  
-    <li class="md-nav__item">
-      <a href="../../how-to/use-explorer/" class="md-nav__link">
-        
-  
-  
-    <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M21 16V4H3v12zm0-14a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2h-7v2h2v2H8v-2h2v-2H3a2 2 0 0 1-2-2V4c0-1.11.89-2 2-2zM5 6h9v5H5zm10 0h4v2h-4zm4 3v5h-4V9zM5 12h4v2H5zm5 0h4v2h-4z"/></svg>
-  
-  <span class="md-ellipsis">
-    
-  
-  Sử dụng Explorer
-
-    
-  </span>
-  
-  
-
-      </a>
-    </li>
-  
-
-              
-            
-              
-                
-  
-  
-  
-  
-    <li class="md-nav__item">
-      <a href="../../how-to/use-demos/" class="md-nav__link">
-        
-  
-  
-    <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M10 16.5v-9l6 4.5M12 2A10 10 0 0 0 2 12a10 10 0 0 0 10 10 10 10 0 0 0 10-10A10 10 0 0 0 12 2"/></svg>
-  
-  <span class="md-ellipsis">
-    
-  
-  Hướng dẫn chạy Demo
+  Write Domain Contracts
 
     
   </span>
@@ -3729,7 +3088,7 @@
   <span class="md-ellipsis">
     
   
-  Triển khai an toàn
+  Secure Deployment
 
     
   </span>
@@ -3758,7 +3117,7 @@
   <span class="md-ellipsis">
     
   
-  Khắc phục sự cố
+  Troubleshooting
 
     
   </span>
@@ -3787,7 +3146,7 @@
   <span class="md-ellipsis">
     
   
-  Khôi phục sau thảm họa
+  Disaster Recovery
 
     
   </span>
@@ -3816,7 +3175,7 @@
   <span class="md-ellipsis">
     
   
-  Sự kiện Liên chuỗi
+  Cross-Chain Events
 
     
   </span>
@@ -3874,7 +3233,7 @@
   <span class="md-ellipsis">
     
   
-  Hướng dẫn chung
+  Guides
 
     
   </span>
@@ -3889,7 +3248,7 @@
             <span class="md-nav__icon md-icon"></span>
             
   
-  Hướng dẫn chung
+  Guides
 
           </label>
           <ul class="md-nav__list" data-md-scrollfix>
@@ -3910,7 +3269,7 @@
   <span class="md-ellipsis">
     
   
-  Hiệu năng
+  Performance
 
     
   </span>
@@ -3939,7 +3298,7 @@
   <span class="md-ellipsis">
     
   
-  Độ tin cậy
+  Reliability
 
     
   </span>
@@ -3968,7 +3327,7 @@
   <span class="md-ellipsis">
     
   
-  Thực hành bảo mật
+  Security Best Practices
 
     
   </span>
@@ -3997,7 +3356,7 @@
   <span class="md-ellipsis">
     
   
-  Giao thức HTTP & Proxy
+  HTTP & Proxy Protocol
 
     
   </span>
@@ -4055,7 +3414,7 @@
   <span class="md-ellipsis">
     
   
-  Phát triển
+  Development
 
     
   </span>
@@ -4070,7 +3429,7 @@
             <span class="md-nav__icon md-icon"></span>
             
   
-  Phát triển
+  Development
 
           </label>
           <ul class="md-nav__list" data-md-scrollfix>
@@ -4091,7 +3450,7 @@
   <span class="md-ellipsis">
     
   
-  Đóng góp
+  Contributing
 
     
   </span>
@@ -4120,7 +3479,7 @@
   <span class="md-ellipsis">
     
   
-  Kiểm thử
+  Testing
 
     
   </span>
@@ -4149,7 +3508,7 @@
   <span class="md-ellipsis">
     
   
-  Quy trình phát hành
+  Release Process
 
     
   </span>
@@ -4232,7 +3591,7 @@
   <span class="md-ellipsis">
     
   
-  Khác
+  Other
 
     
   </span>
@@ -4247,7 +3606,7 @@
             <span class="md-nav__icon md-icon"></span>
             
   
-  Khác
+  Other
 
           </label>
           <ul class="md-nav__list" data-md-scrollfix>
@@ -4344,7 +3703,7 @@
                     
 
 
-<nav class="md-nav md-nav--secondary" aria-label="Mục lục">
+<nav class="md-nav md-nav--secondary" aria-label="On this page">
   
   
   
@@ -4353,15 +3712,15 @@
   
     <label class="md-nav__title" for="__toc">
       <span class="md-nav__icon md-icon"></span>
-      Mục lục
+      On this page
     </label>
     <ul class="md-nav__list" data-md-component="toc" data-md-scrollfix>
       
         <li class="md-nav__item">
-  <a href="#tong-quan" class="md-nav__link">
+  <a href="#1-identity-and-admission" class="md-nav__link">
     <span class="md-ellipsis">
       <span class="md-typeset">
-        Tổng quan
+        1. Identity and admission
       </span>
     </span>
   </a>
@@ -4369,10 +3728,10 @@
 </li>
       
         <li class="md-nav__item">
-  <a href="#kien-truc-bao-mat-a-tang-layered-security" class="md-nav__link">
+  <a href="#2-durable-acknowledgement-and-final-status" class="md-nav__link">
     <span class="md-ellipsis">
       <span class="md-typeset">
-        Kiến trúc Bảo mật Đa tầng (Layered Security)
+        2. Durable acknowledgement and final status
       </span>
     </span>
   </a>
@@ -4380,60 +3739,10 @@
 </li>
       
         <li class="md-nav__item">
-  <a href="#cac-thanh-phan-cot-loi" class="md-nav__link">
+  <a href="#3-verification-and-reconciliation" class="md-nav__link">
     <span class="md-ellipsis">
       <span class="md-typeset">
-        Các thành phần cốt lõi
-      </span>
-    </span>
-  </a>
-  
-    <nav class="md-nav" aria-label="Các thành phần cốt lõi">
-      <ul class="md-nav__list">
-        
-          <li class="md-nav__item">
-  <a href="#1-zmq-transport-zmq_transportpy" class="md-nav__link">
-    <span class="md-ellipsis">
-      <span class="md-typeset">
-        1. ZMQ Transport (<code>zmq_transport.py</code>)
-      </span>
-    </span>
-  </a>
-  
-</li>
-        
-          <li class="md-nav__item">
-  <a href="#2-secure-connection-manager-secure_connectionpy" class="md-nav__link">
-    <span class="md-ellipsis">
-      <span class="md-typeset">
-        2. Secure Connection Manager (<code>secure_connection.py</code>)
-      </span>
-    </span>
-  </a>
-  
-</li>
-        
-          <li class="md-nav__item">
-  <a href="#3-peer-trust-manager-peer_trust_managerpy" class="md-nav__link">
-    <span class="md-ellipsis">
-      <span class="md-typeset">
-        3. Peer Trust Manager (<code>peer_trust_manager.py</code>)
-      </span>
-    </span>
-  </a>
-  
-</li>
-        
-      </ul>
-    </nav>
-  
-</li>
-      
-        <li class="md-nav__item">
-  <a href="#quy-trinh-thiet-lap-ket-noi-an-toan-secure-handshake" class="md-nav__link">
-    <span class="md-ellipsis">
-      <span class="md-typeset">
-        Quy trình Thiết lập Kết nối An toàn (Secure Handshake)
+        3. Verification and reconciliation
       </span>
     </span>
   </a>
@@ -4441,60 +3750,10 @@
 </li>
       
         <li class="md-nav__item">
-  <a href="#vi-du-su-dung" class="md-nav__link">
+  <a href="#4-upgrade-and-verification" class="md-nav__link">
     <span class="md-ellipsis">
       <span class="md-typeset">
-        Ví dụ sử dụng
-      </span>
-    </span>
-  </a>
-  
-    <nav class="md-nav" aria-label="Ví dụ sử dụng">
-      <ul class="md-nav__list">
-        
-          <li class="md-nav__item">
-  <a href="#1-khoi-tao-node-bao-mat" class="md-nav__link">
-    <span class="md-ellipsis">
-      <span class="md-typeset">
-        1. Khởi tạo Node Bảo mật
-      </span>
-    </span>
-  </a>
-  
-</li>
-        
-          <li class="md-nav__item">
-  <a href="#2-gui-thong-iep-co-ky-so" class="md-nav__link">
-    <span class="md-ellipsis">
-      <span class="md-typeset">
-        2. Gửi thông điệp có ký số
-      </span>
-    </span>
-  </a>
-  
-</li>
-        
-      </ul>
-    </nav>
-  
-</li>
-      
-        <li class="md-nav__item">
-  <a href="#cau-hinh-p2p-environment-variables" class="md-nav__link">
-    <span class="md-ellipsis">
-      <span class="md-typeset">
-        Cấu hình P2P (Environment Variables)
-      </span>
-    </span>
-  </a>
-  
-</li>
-      
-        <li class="md-nav__item">
-  <a href="#lien-quan" class="md-nav__link">
-    <span class="md-ellipsis">
-      <span class="md-typeset">
-        Liên quan
+        4. Upgrade and verification
       </span>
     </span>
   </a>
@@ -4516,7 +3775,7 @@
                 
                   
   
-    <a href="https://github.com/VanDung-dev/HieraChain/tree/main/docs/vi/modules/network.md" title="Chỉnh sửa" class="md-content__button md-icon" rel="edit">
+    <a href="https://github.com/VanDung-dev/HieraChain/tree/main/docs/en/workflows/ledger-write-contract.md" title="Edit this page" class="md-content__button md-icon" rel="edit">
       
       <svg xmlns="http://www.w3.org/2000/svg" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="2" class="lucide lucide-file-pen" viewBox="0 0 24 24"><path d="M12.659 22H18a2 2 0 0 0 2-2V8a2.4 2.4 0 0 0-.706-1.706l-3.588-3.588A2.4 2.4 0 0 0 14 2H6a2 2 0 0 0-2 2v9.34"/><path d="M14 2v5a1 1 0 0 0 1 1h5M10.378 12.622a1 1 0 0 1 3 3.003L8.36 20.637a2 2 0 0 1-.854.506l-2.867.837a.5.5 0 0 1-.62-.62l.836-2.869a2 2 0 0 1 .506-.853z"/></svg>
     </a>
@@ -4525,161 +3784,66 @@
     
       
     
-    <a href="https://github.com/VanDung-dev/HieraChain/tree/main/docs/vi/modules/network.md" title="Xem mã nguồn của trang" class="md-content__button md-icon">
+    <a href="https://github.com/VanDung-dev/HieraChain/tree/main/docs/en/workflows/ledger-write-contract.md" title="View source of this page" class="md-content__button md-icon">
       
       <svg xmlns="http://www.w3.org/2000/svg" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="2" class="lucide lucide-file-code-2" viewBox="0 0 24 24"><path d="M4 12.15V4a2 2 0 0 1 2-2h8a2.4 2.4 0 0 1 1.706.706l3.588 3.588A2.4 2.4 0 0 1 20 8v12a2 2 0 0 1-2 2h-3.35"/><path d="M14 2v5a1 1 0 0 0 1 1h5M5 16l-3 3 3 3M9 22l3-3-3-3"/></svg>
     </a>
   
 
 
-<h1 id="network-module-hierachainnetwork">Network Module (<code>hierachain/network/*</code>)</h1>
-<h2 id="tong-quan">Tổng quan</h2>
-<p>Module <strong>Network</strong> quản lý giao tiếp giữa các node HieraChain qua <strong>ZeroMQ</strong>. <code>SecureConnectionManager</code> cung cấp tùy chọn mã hóa transport bằng CurveZMQ, MSP handshake và kiểm tra chữ ký thông điệp. <code>NetworkClient</code> của API server tạo trực tiếp <code>ZmqNode</code>, nên luồng này không tự chạy handshake hoặc kiểm tra chữ ký của manager.</p>
-<hr />
-<h2 id="kien-truc-bao-mat-a-tang-layered-security">Kiến trúc Bảo mật Đa tầng (Layered Security)</h2>
-<p><code>SecureConnectionManager</code> cung cấp các thành phần bảo mật này khi ứng dụng sử dụng nó; chúng không tự động hoạt động trên mọi kết nối <code>NetworkClient</code>:</p>
-<div class="grid cards">
+<h1 id="ledger-write-and-recovery-contract">Ledger write and recovery contract</h1>
+<h2 id="1-identity-and-admission">1. Identity and admission</h2>
 <ul>
-<li>
-<p><span class="twemoji lg middle"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M19 13c.34 0 .67.04 1 .09V10a2 2 0 0 0-2-2h-1V6c0-2.76-2.24-5-5-5S7 3.24 7 6v2H6a2 2 0 0 0-2 2v10c0 1.11.89 2 2 2h7.81c-.51-.88-.81-1.9-.81-3 0-3.31 2.69-6 6-6M9 6c0-1.66 1.34-3 3-3s3 1.34 3 3v2H9zm3 11a2 2 0 1 1 2-2c0 1.11-.89 2-2 2m10.5.25L17.75 22 15 19l1.16-1.16 1.59 1.59 3.59-3.59z"/></svg></span> <strong>Lớp 1: CurveZMQ (Transport)</strong></p>
-<hr />
-<p><strong>Công nghệ</strong>: Curve25519</p>
-<ul>
-<li>Mã hóa đường truyền giữa các socket ZeroMQ khi được cấu hình với transport key cục bộ và public key của peer.</li>
-<li>Đảm bảo tính riêng tư (Privacy) và chống nghe lén trên mạng Web2.</li>
-<li><code>SecureConnectionManager</code> tạo CurveZMQ keypair cho transport; <code>NetworkClient</code> riêng của API server dùng các transport key được cấu hình cho <code>ZmqNode</code>.</li>
+<li>An event is identified by its scope and <code>event_id</code>. A scope is one Sub-Chain or one Channel. The same ID may be used independently in different scopes.</li>
+<li>Within a scope, a retry with the same ID and canonical content refers to the original event. Reusing the ID with different content returns HTTP 409. A reliable Sub-Chain retry supplies the original <code>event_id</code> and <code>timestamp</code>. A Channel assigns its own recording timestamp and compares the original signed content when present.</li>
+<li>Validate the stored representation before acknowledging a new event. <code>event_type</code> supports 100 characters. <code>event_id</code>, <code>entity_id</code>, and the stored submitter support 255 characters. Event strings must be valid UTF-8 and free of null characters. These limits apply after normalization and also govern new writes on SQLite and Redis.</li>
+<li>Keep authorization and request signatures at the ingress. Ordering retains the signed envelope and rechecks it during certification and replay where applicable.</li>
 </ul>
-</li>
-<li>
-<p><span class="twemoji lg middle"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="m21.1 12.5 1.4 1.41-6.53 6.59L12.5 17l1.4-1.41 2.07 2.08zM10 17l3 3H3v-2c0-2.21 3.58-4 8-4l1.89.11zm1-13a4 4 0 0 1 4 4 4 4 0 0 1-4 4 4 4 0 0 1-4-4 4 4 0 0 1 4-4"/></svg></span> <strong>Lớp 2: MSP Handshake (Identity)</strong></p>
-<hr />
-<p><strong>Công nghệ</strong>: Ed25519 + Certificates</p>
-<ul>
-<li>Xác thực danh tính nút qua chứng chỉ MSP (Membership Service Provider) khi handshake được chạy.</li>
-<li>Chỉ cho phép các nút thuộc tổ chức (Organization) hợp lệ tham gia mạng lưới.</li>
-<li>Quy trình Handshake 2 bước: <code>INIT</code> và <code>ACK</code>.</li>
-<li>Ràng buộc subject và khóa ký của chứng chỉ còn hiệu lực với routing ID
-  ZeroMQ và danh tính tổ chức đã đăng ký.</li>
-</ul>
-</li>
-<li>
-<p><span class="twemoji lg middle"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M18 12a6.4 6.4 0 0 1 2.87.67A12 12 0 0 0 21 11V5l-9-4-9 4v6c0 5.55 3.84 10.74 9 12 .35-.09.7-.2 1-.32a6.42 6.42 0 0 1-1.5-4.18A6.5 6.5 0 0 1 18 12m0 2.5V13l-2.25 2.25L18 17.5V16a2.5 2.5 0 0 1 2.24 3.62l1.09 1.09A4 4 0 0 0 18 14.5m0 6.5a2.5 2.5 0 0 1-2.24-3.62l-1.09-1.09A4 4 0 0 0 18 22.5V24l2.25-2.25L18 19.5Z"/></svg></span> <strong>Lớp 3: Integrity &amp; Replay Protection</strong></p>
-<hr />
-<p><strong>Công nghệ</strong>: Ed25519 + Nonce + Timestamp</p>
-<ul>
-<li>Kiểm tra chữ ký thông điệp dữ liệu do <code>require_signatures</code> điều khiển; mặc định là <code>False</code> trong base, development và test settings, và <code>True</code> trong <code>ProductionSettings</code>.</li>
-<li>Chống tấn công lặp lại (Replay Attacks) bằng cách kiểm tra Nonce duy nhất và Timestamp trong cửa sổ cho phép (60s).</li>
-<li>Chữ ký handshake được kiểm tra riêng; các thông điệp này có <code>timestamp</code> và <code>nonce</code> đã ký, được replay gate của transport chấp nhận.</li>
-</ul>
-</li>
-</ul>
-</div>
-<hr />
-<h2 id="cac-thanh-phan-cot-loi">Các thành phần cốt lõi</h2>
-<h3 id="1-zmq-transport-zmq_transportpy">1. ZMQ Transport (<code>zmq_transport.py</code>)</h3>
-<p>Hiện thực hóa mô hình P2P không đồng bộ sử dụng Socket <strong>ROUTER</strong> (để nhận) và <strong>DEALER</strong> (để gửi). </p>
-<ul>
-<li><strong>Truyền tải</strong>: Dùng socket không đồng bộ; broadcast gửi tuần tự tới các peer đã đăng ký.</li>
-<li><strong>Identity Management</strong>: Quản lý định danh các nút ở mức socket để định tuyến chính xác.</li>
-<li><strong>Replay buffer</strong>: Giữ tối đa 1.000 cặp timestamp/nonce với nonce dạng chuỗi dài tối đa 128 ký tự. Khi tất cả mục vẫn nằm trong cửa sổ 60 giây, thông điệp mới bị từ chối cho đến khi có mục hết hạn.</li>
-</ul>
-<p><code>NetworkClient</code> theo dõi seed và peer đăng ký thủ công trong cùng registry. Gỡ peer cũng đóng socket DEALER gửi đi của peer đó. Peer được xem là healthy trong 60 giây đầu sau khi đăng ký; mỗi thông điệp nhận vào hợp lệ từ định danh socket đã đăng ký sẽ gia hạn khoảng này. Peer im lặng chuyển unhealthy khi đọc trạng thái hoặc danh sách peer. Chỉ báo health này không xác thực peer hay xác nhận thông điệp gửi đi đã được nhận.</p>
-<p>Nếu <code>ZmqNode.start()</code> thất bại, nó đóng socket và context của transport trước khi ném <code>NetworkError</code>. <code>NetworkClient.start()</code> giải phóng transport khởi tạo dở và trả về <code>False</code>; sau khi xử lý nguyên nhân, gọi lại <code>start()</code> sẽ tạo transport mới. <code>NetworkClient.stop()</code> cũng dọn transport chưa chuyển sang trạng thái chạy và có thể được gọi nhiều lần.</p>
-<h3 id="2-secure-connection-manager-secure_connectionpy">2. Secure Connection Manager (<code>secure_connection.py</code>)</h3>
-<p>Điều phối quy trình thiết lập kết nối an toàn:</p>
-<ol>
-<li>Thiết lập kênh mã hóa Curve25519.</li>
-<li>Thực hiện Handshake để trao đổi và xác thực chứng chỉ MSP.</li>
-<li>Quản lý danh sách các Peer đã được xác thực (<code>authenticated_peers</code>).</li>
-</ol>
-<p><code>NetworkClient</code> của API server hiện không nối manager này vào transport <code>ZmqNode</code>.</p>
-<h3 id="3-peer-trust-manager-peer_trust_managerpy">3. Peer Trust Manager (<code>peer_trust_manager.py</code>)</h3>
-<p>Quản lý độ tin cậy của các nút lân cận:</p>
-<ul>
-<li><strong>Policy Enforcement</strong>: Hỗ trợ <code>open</code> và <code>strict</code>. <code>open</code> tin cậy peer trừ khi peer nằm trong blocklist; <code>strict</code> yêu cầu peer có trong allowlist.</li>
-<li><strong>Peer lists</strong>: Allowlist và blocklist được quản lý tường minh; manager không chấm điểm reputation hay tự ngắt kết nối peer vì spam.</li>
-<li><strong>Signed messages</strong>: <code>SecureConnectionManager</code> loại bỏ chữ ký thông điệp dữ liệu không hợp lệ khi bật kiểm tra chữ ký.</li>
-</ul>
-<hr />
-<h2 id="quy-trinh-thiet-lap-ket-noi-an-toan-secure-handshake">Quy trình Thiết lập Kết nối An toàn (Secure Handshake)</h2>
-<pre class="mermaid"><code>sequenceDiagram
-    participant NodeA as Node A (Initiator)
-    participant NodeB as Node B (Responder)
-
-    Note over NodeA, NodeB: 1. Curve25519 Encrypted Channel Established
-
-    NodeA-&gt;&gt;NodeB: HANDSHAKE_INIT (MSP Cert + Ed25519 Sig)
-
-    Note right of NodeB: Verify Trust Policy&lt;br/&gt;Verify MSP Certificate&lt;br/&gt;Verify Handshake Signature
-
-    NodeB--&gt;&gt;NodeA: HANDSHAKE_ACK (Success + Ed25519 Sig)
-
-    Note left of NodeA: Verify ACK Signature
-
-    Note over NodeA, NodeB: 2. Authenticated P2P Channel Ready</code></pre>
-<p>Responder gửi lại nonce của <code>HANDSHAKE_INIT</code> trong ACK đã ký. Initiator chỉ
-nhận ACK khi đang có handshake gửi đi tương ứng, peer vượt qua chính sách tin
-cậy đã cấu hình, và chứng chỉ ACK còn hiệu lực, được ràng buộc với routing ID
-cùng khóa ký của peer. Chứng chỉ CA, bản ghi danh tính, tổ chức hoặc khóa bị
-thiếu hay không khớp đều bị từ chối.</p>
-<hr />
-<h2 id="vi-du-su-dung">Ví dụ sử dụng</h2>
-<h3 id="1-khoi-tao-node-bao-mat">1. Khởi tạo Node Bảo mật</h3>
-<div class="highlight"><pre><span></span><code><a id="__codelineno-0-1" name="__codelineno-0-1" href="#__codelineno-0-1"></a><span class="kn">from</span><span class="w"> </span><span class="nn">hierachain.network.secure_connection</span><span class="w"> </span><span class="kn">import</span> <span class="n">SecureConnectionManager</span>
-<a id="__codelineno-0-2" name="__codelineno-0-2" href="#__codelineno-0-2"></a>
-<a id="__codelineno-0-3" name="__codelineno-0-3" href="#__codelineno-0-3"></a><span class="c1"># Initialize manager with MSP integration</span>
-<a id="__codelineno-0-4" name="__codelineno-0-4" href="#__codelineno-0-4"></a><span class="n">secure_node</span> <span class="o">=</span> <span class="n">SecureConnectionManager</span><span class="p">(</span>
-<a id="__codelineno-0-5" name="__codelineno-0-5" href="#__codelineno-0-5"></a>    <span class="n">node_id</span><span class="o">=</span><span class="s2">"node_001"</span><span class="p">,</span>
-<a id="__codelineno-0-6" name="__codelineno-0-6" href="#__codelineno-0-6"></a>    <span class="n">port</span><span class="o">=</span><span class="mi">5001</span><span class="p">,</span>
-<a id="__codelineno-0-7" name="__codelineno-0-7" href="#__codelineno-0-7"></a>    <span class="n">msp</span><span class="o">=</span><span class="n">msp_instance</span><span class="p">,</span>
-<a id="__codelineno-0-8" name="__codelineno-0-8" href="#__codelineno-0-8"></a>    <span class="n">identity_mgr</span><span class="o">=</span><span class="n">identity_instance</span>
-<a id="__codelineno-0-9" name="__codelineno-0-9" href="#__codelineno-0-9"></a><span class="p">)</span>
-<a id="__codelineno-0-10" name="__codelineno-0-10" href="#__codelineno-0-10"></a>
-<a id="__codelineno-0-11" name="__codelineno-0-11" href="#__codelineno-0-11"></a><span class="k">async</span> <span class="k">def</span><span class="w"> </span><span class="nf">start_configured_node</span><span class="p">()</span> <span class="o">-&gt;</span> <span class="kc">None</span><span class="p">:</span>
-<a id="__codelineno-0-12" name="__codelineno-0-12" href="#__codelineno-0-12"></a>    <span class="k">await</span> <span class="n">secure_node</span><span class="o">.</span><span class="n">start</span><span class="p">()</span>
-</code></pre></div>
-<h3 id="2-gui-thong-iep-co-ky-so">2. Gửi thông điệp có ký số</h3>
-<div class="highlight"><pre><span></span><code><a id="__codelineno-1-1" name="__codelineno-1-1" href="#__codelineno-1-1"></a><span class="c1"># Automatically signs and sends over the encrypted channel</span>
-<a id="__codelineno-1-2" name="__codelineno-1-2" href="#__codelineno-1-2"></a><span class="k">async</span> <span class="k">def</span><span class="w"> </span><span class="nf">send_proposal</span><span class="p">()</span> <span class="o">-&gt;</span> <span class="nb">bool</span><span class="p">:</span>
-<a id="__codelineno-1-3" name="__codelineno-1-3" href="#__codelineno-1-3"></a>    <span class="n">payload</span> <span class="o">=</span> <span class="p">{</span><span class="s2">"event"</span><span class="p">:</span> <span class="s2">"block_proposal"</span><span class="p">,</span> <span class="s2">"data"</span><span class="p">:</span> <span class="p">{</span><span class="s2">"block_index"</span><span class="p">:</span> <span class="mi">1</span><span class="p">}}</span>
-<a id="__codelineno-1-4" name="__codelineno-1-4" href="#__codelineno-1-4"></a>    <span class="k">return</span> <span class="k">await</span> <span class="n">secure_node</span><span class="o">.</span><span class="n">send_secure</span><span class="p">(</span><span class="s2">"peer_002"</span><span class="p">,</span> <span class="n">payload</span><span class="p">)</span>
-</code></pre></div>
-<hr />
-<h2 id="cau-hinh-p2p-environment-variables">Cấu hình P2P (Environment Variables)</h2>
+<h2 id="2-durable-acknowledgement-and-final-status">2. Durable acknowledgement and final status</h2>
 <table>
 <thead>
 <tr>
-<th style="text-align: left;">Biến môi trường</th>
-<th style="text-align: left;">Chức năng</th>
-<th style="text-align: left;">Giá trị khuyến nghị (Prod)</th>
+<th>Stage</th>
+<th>Sub-Chain</th>
+<th>Channel with durable storage</th>
 </tr>
 </thead>
 <tbody>
 <tr>
-<td style="text-align: left;"><code>HRC_P2P_TRUST_POLICY</code></td>
-<td style="text-align: left;">Chính sách tin cậy</td>
-<td style="text-align: left;"><code>strict</code></td>
+<td>Acknowledged</td>
+<td>The event is fsynced to its ordering journal.</td>
+<td>The event record is persisted in the Channel journal.</td>
 </tr>
 <tr>
-<td style="text-align: left;"><code>HRC_P2P_REQUIRE_SIGNATURES</code></td>
-<td style="text-align: left;">Bắt buộc chữ ký Ed25519</td>
-<td style="text-align: left;"><code>true</code></td>
+<td>Intermediate</td>
+<td><code>pending</code>, <code>processing</code>, or <code>certified</code>.</td>
+<td><code>pending</code>.</td>
 </tr>
 <tr>
-<td style="text-align: left;"><code>HRC_P2P_PEER_ALLOWLIST</code></td>
-<td style="text-align: left;">Danh sách Peer ID tin cậy</td>
-<td style="text-align: left;">(Danh sách ID cụ thể)</td>
+<td><code>ordered</code></td>
+<td>The signed block containing the event has been stored.</td>
+<td>The signed block has been appended to the Channel journal.</td>
+</tr>
+<tr>
+<td><code>rejected</code></td>
+<td>An ordering rejection has been written to the rejection journal.</td>
+<td>Validation or authorization errors are returned before acknowledgement.</td>
 </tr>
 </tbody>
 </table>
-<hr />
-<h2 id="lien-quan">Liên quan</h2>
+<p>Use the returned <code>event_id</code> to query the corresponding scope through the <a href="../../modules/api/">ledger API</a>. A successful submission or event notification acknowledges admission. Poll for a final status when another operation depends on the block being durable. On HTTP 503, preserve the ID and original request when retrying. A Sub-Chain backpressure response carries <code>journaled</code> when the orderer can report whether the event was already durable.</p>
+<h2 id="3-verification-and-reconciliation">3. Verification and reconciliation</h2>
 <ul>
-<li><a href=".././security/">Bảo mật và MSP (Security)</a></li>
-<li><a href="../../consensus/bft_consensus/">Đồng thuận BFT (Consensus)</a></li>
-<li><a href=".././monitoring/">Giám sát mạng (Monitoring)</a></li>
+<li>For Sub-Chain recovery, verify the signed, contiguous block history, then replay outstanding journal records in order. Admission, lookup, and replay resolve stored events within the same Sub-Chain. Recovery preserves the original admission time for timestamp checks.</li>
+<li>Replay skips an already stored event only when its canonical content matches the journal entry. A mismatch keeps the orderer in maintenance so an operator can reconcile the journal with signed history.</li>
+<li>For PostgreSQL, a legacy journal event whose content cannot be represented is assigned a durable rejection so valid events can continue. Database and journal availability errors remain recoverable failures. Previously committed blocks keep their original hashes and payloads.</li>
+<li>Proof submission uses one Sub-Chain tip for submission and durable read-back. The proof receipt identifies the stored proof and its MainChain and Sub-Chain block indices where available. In consistency reports, <code>tip_anchored</code> means an exact tip match. <code>consistent</code> also covers a verified anchor whose remaining blocks contain only acknowledgement and consensus metadata.</li>
+<li>Manual and automatic proof submission apply the same MainChain anchor rule. The Sub-Chain acknowledgement is a separate event with its own admission timestamp. If its write is interrupted, the writer can recover it from the verified MainChain proof.</li>
+<li>A durable cross-chain <code>COMMIT</code> decision is completed by retrying its participants after they recover. The hierarchy coordinator retries unresolved decisions while it runs. It closes the retry worker before releasing the participant resources and journal.</li>
 </ul>
-<p>ZeroMQ nhận frame tối đa 1 MiB và đúng hai frame ứng dụng (định danh bên gửi và nội dung); frame thừa được đọc bỏ, không gom vào danh sách multipart Python. Kết nối secure xác minh danh tính và chữ ký trước khi lưu replay, với cache riêng tối đa 1.000 mục mỗi peer đã xác minh. Transport plain yêu cầu peer ID đã cấu hình và tách cache theo peer; không bảo đảm danh tính bằng chữ ký. Các giới hạn này cần đi cùng kiểm soát kết nối và băng thông ở tầng triển khai.</p>
+<h2 id="4-upgrade-and-verification">4. Upgrade and verification</h2>
+<p>Stop the writer before switching versions and back up the database and journal volume together. The schema change adds scoped lookup indexes. Existing event records and signed blocks remain readable. Older versions use an unscoped lookup, so a rollback should use a compatible backup if IDs have since been reused across scopes.</p>
+<p>Verify that each scope can use the same ID independently, retries within one scope are idempotent across restart, and an invalid event leaves a following valid event able to commit. Check the proof receipt against MainChain storage. Exercise cross-chain recovery with an unavailable participant that becomes available again.</p>
 
 
 
@@ -4708,51 +3872,13 @@ thiếu hay không khớp đều bị từ chối.</p>
           <button type="button" class="md-top md-icon" data-md-component="top" hidden>
   
   <svg xmlns="http://www.w3.org/2000/svg" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="2" class="lucide lucide-circle-arrow-up" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"/><path d="m16 12-4-4-4 4M12 16V8"/></svg>
-  Trở lại mục lục
+  Back to top
 </button>
         
       </main>
       
         <footer class="md-footer">
   
-    
-      
-      <nav class="md-footer__inner md-grid" aria-label="Chân trang" >
-        
-          
-          <a href="../adapters/" class="md-footer__link md-footer__link--prev" aria-label="Trước: Adapters">
-            <div class="md-footer__button md-icon">
-              
-              <svg xmlns="http://www.w3.org/2000/svg" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="2" class="lucide lucide-arrow-left" viewBox="0 0 24 24"><path d="m12 19-7-7 7-7M19 12H5"/></svg>
-            </div>
-            <div class="md-footer__title">
-              <span class="md-footer__direction">
-                Trước
-              </span>
-              <div class="md-ellipsis">
-                Adapters
-              </div>
-            </div>
-          </a>
-        
-        
-          
-          <a href="../integration/" class="md-footer__link md-footer__link--next" aria-label="Sau: Integration">
-            <div class="md-footer__title">
-              <span class="md-footer__direction">
-                Sau
-              </span>
-              <div class="md-ellipsis">
-                Integration
-              </div>
-            </div>
-            <div class="md-footer__button md-icon">
-              
-              <svg xmlns="http://www.w3.org/2000/svg" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="2" class="lucide lucide-arrow-right" viewBox="0 0 24 24"><path d="M5 12h14M12 5l7 7-7 7"/></svg>
-            </div>
-          </a>
-        
-      </nav>
     
   
   <div class="md-footer-meta md-typeset">
@@ -4792,7 +3918,7 @@ thiếu hay không khớp đều bị từ chối.</p>
     
       
       
-      <script id="__config" type="application/json">{"annotate":null,"base":"../..","features":["navigation.tabs","announce.dismiss","content.action.edit","content.action.view","content.code.annotate","content.code.copy","content.code.select","content.tooltips","navigation.footer","navigation.indexes","navigation.top","navigation.tracking","search.highlight","search.suggest"],"search":"../../assets/javascripts/workers/search.7d14d953.min.js","tags":null,"translations":{"clipboard.copied":"Đã sao chép","clipboard.copy":"Sao chép vào bộ nhớ tạm","search.result.more.one":"1 từ khác trong trang","search.result.more.other":"# từ khác trong trang","search.result.none":"Không tìm thấy tài liệu liên quan","search.result.one":"1 tài liệu liên quan","search.result.other":"# tài liệu liên quan","search.result.placeholder":"Nhập để bắt đầu tìm kiếm","search.result.term.missing":"Không","select.version":"Chọn phiên bản"},"version":null}</script>
+      <script id="__config" type="application/json">{"annotate":null,"base":"../..","features":["navigation.tabs","announce.dismiss","content.action.edit","content.action.view","content.code.annotate","content.code.copy","content.code.select","content.tooltips","navigation.footer","navigation.indexes","navigation.top","navigation.tracking","search.highlight","search.suggest"],"search":"../../assets/javascripts/workers/search.7d14d953.min.js","tags":null,"translations":{"clipboard.copied":"Copied to clipboard","clipboard.copy":"Copy to clipboard","search.result.more.one":"1 more on this page","search.result.more.other":"# more on this page","search.result.none":"No matching documents","search.result.one":"1 matching document","search.result.other":"# matching documents","search.result.placeholder":"Type to start searching","search.result.term.missing":"Missing","select.version":"Select version"},"version":null}</script>
     
     
       <script src="../../assets/javascripts/bundle.6970bfe9.min.js"></script>

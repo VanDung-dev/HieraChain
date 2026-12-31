@@ -6,19 +6,15 @@
       <meta charset="utf-8">
       <meta name="viewport" content="width=device-width,initial-scale=1">
       
-        <meta name="description" content="Guide to the Blockchain Explorer UI performance monitoring and Block analysis tools.">
+        <meta name="description" content="Durable event journaling for the hierarchical ledger.">
       
       
         <meta name="author" content="Nguyễn Lê Văn Dũng">
       
       
-        <link rel="canonical" href="https://docs.hierachain.org/how-to/use-explorer/">
+        <link rel="canonical" href="https://docs.hierachain.org/modules/journal/">
       
       
-        <link rel="prev" href="../write-domain-contracts/">
-      
-      
-        <link rel="next" href="../use-demos/">
       
       
         
@@ -33,7 +29,7 @@
     
     
       
-        <title>Using the Blockchain Explorer - HieraChain Docs</title>
+        <title>Journal Module - HieraChain Docs</title>
       
     
     
@@ -89,7 +85,7 @@
     <div data-md-component="skip">
       
         
-        <a href="#using-the-blockchain-explorer" class="md-skip">
+        <a href="#journal-module-hierachainjournal" class="md-skip">
           Skip to content
         </a>
       
@@ -123,7 +119,7 @@
         <div class="md-header__topic" data-md-component="header-topic">
           <span class="md-ellipsis">
             
-              Using the Blockchain Explorer
+              Journal Module
             
           </span>
         </div>
@@ -351,18 +347,6 @@
       
         
       
-        
-      
-        
-      
-        
-      
-        
-      
-        
-      
-        
-      
     
     
     
@@ -415,20 +399,12 @@
       
         
       
-        
-      
-        
-      
-        
-      
-        
-      
     
     
     
     
       <li class="md-tabs__item">
-        <a href="../../modules/core/" class="md-tabs__link">
+        <a href="../core/" class="md-tabs__link">
           
   
   Modules
@@ -535,8 +511,6 @@
       
         
       
-        
-      
     
     
     
@@ -557,8 +531,6 @@
   
   
   
-    
-  
   
     
       
@@ -583,16 +555,12 @@
       
         
       
-        
-      
-        
-      
     
     
     
     
-      <li class="md-tabs__item md-tabs__item--active">
-        <a href="../integrate-web2/" class="md-tabs__link">
+      <li class="md-tabs__item">
+        <a href="../../how-to/integrate-web2/" class="md-tabs__link">
           
   
   How-to Guides
@@ -1130,11 +1098,9 @@
   
   
     <li class="md-nav__item">
-      <a href="../../architecture/zk-proofs/" class="md-nav__link">
+      <a href="../../architecture/zk-proofs.md" class="md-nav__link">
         
   
-  
-    <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M12 8a1 1 0 0 1 1 1 1 1 0 0 1-1 1 1 1 0 0 1-1-1 1 1 0 0 1 1-1m9 3c0 5.55-3.84 10.74-9 12-5.16-1.26-9-6.45-9-12V5l9-4 9 4zm-9-5a3 3 0 0 0-3 3c0 1.31.83 2.42 2 2.83V18h2v-2h2v-2h-2v-2.17c1.17-.41 2-1.52 2-2.83a3 3 0 0 0-3-3"/></svg>
   
   <span class="md-ellipsis">
     
@@ -1167,18 +1133,6 @@
   
     
     
-      
-        
-      
-        
-      
-        
-      
-        
-      
-        
-      
-        
       
         
       
@@ -1397,62 +1351,6 @@
   
   
     <li class="md-nav__item">
-      <a href="../../workflows/bft-consensus/" class="md-nav__link">
-        
-  
-  
-    <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M12 8a1 1 0 0 1 1 1 1 1 0 0 1-1 1 1 1 0 0 1-1-1 1 1 0 0 1 1-1m9 3c0 5.55-3.84 10.74-9 12-5.16-1.26-9-6.45-9-12V5l9-4 9 4zm-9-5a3 3 0 0 0-3 3c0 1.31.83 2.42 2 2.83V18h2v-2h2v-2h-2v-2.17c1.17-.41 2-1.52 2-2.83a3 3 0 0 0-3-3"/></svg>
-  
-  <span class="md-ellipsis">
-    
-  
-  BFT Consensus
-
-    
-  </span>
-  
-  
-
-      </a>
-    </li>
-  
-
-              
-            
-              
-                
-  
-  
-  
-  
-    <li class="md-nav__item">
-      <a href="../../workflows/cluster-lockdown.md" class="md-nav__link">
-        
-  
-  
-  <span class="md-ellipsis">
-    
-  
-  Cluster Lockdown & Recovery
-
-    
-  </span>
-  
-  
-
-      </a>
-    </li>
-  
-
-              
-            
-              
-                
-  
-  
-  
-  
-    <li class="md-nav__item">
       <a href="../../workflows/error-recovery/" class="md-nav__link">
         
   
@@ -1569,35 +1467,6 @@
   
   
     <li class="md-nav__item">
-      <a href="../../workflows/policy-enforcement/" class="md-nav__link">
-        
-  
-  
-    <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="m2.3 20.28 9.6-9.6-1.4-1.42-.72.71a.996.996 0 0 1-1.41 0l-.71-.71a.996.996 0 0 1 0-1.41l5.66-5.66a.996.996 0 0 1 1.41 0l.71.71c.39.39.39 1.02 0 1.41l-.71.69 1.42 1.43a.996.996 0 0 1 1.41 0c.39.39.39 1.03 0 1.42l1.41 1.41.71-.71c.39-.39 1.03-.39 1.42 0l.7.71c.39.39.39 1.03 0 1.42l-5.65 5.65c-.39.39-1.03.39-1.42 0l-.7-.7a.99.99 0 0 1 0-1.42l.7-.71-1.41-1.41-9.61 9.61a.996.996 0 0 1-1.41 0c-.39-.39-.39-1.03 0-1.42M20 19a2 2 0 0 1 2 2v1H12v-1a2 2 0 0 1 2-2z"/></svg>
-  
-  <span class="md-ellipsis">
-    
-  
-  Policy Enforcement
-
-    
-  </span>
-  
-  
-
-      </a>
-    </li>
-  
-
-              
-            
-              
-                
-  
-  
-  
-  
-    <li class="md-nav__item">
       <a href="../../workflows/websocket-streaming/" class="md-nav__link">
         
   
@@ -1637,93 +1506,6 @@
     
   
   IPFS Encrypted Storage
-
-    
-  </span>
-  
-  
-
-      </a>
-    </li>
-  
-
-              
-            
-              
-                
-  
-  
-  
-  
-    <li class="md-nav__item">
-      <a href="../../workflows/risk-alerts/" class="md-nav__link">
-        
-  
-  
-    <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M13 14h-2V9h2m0 9h-2v-2h2M1 21h22L12 2z"/></svg>
-  
-  <span class="md-ellipsis">
-    
-  
-  Risk Alerts
-
-    
-  </span>
-  
-  
-
-      </a>
-    </li>
-  
-
-              
-            
-              
-                
-  
-  
-  
-  
-    <li class="md-nav__item">
-      <a href="../../workflows/erp-integration/" class="md-nav__link">
-        
-  
-  
-    <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M10 2h4a2 2 0 0 1 2 2v2h4a2 2 0 0 1 2 2v11a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V8c0-1.11.89-2 2-2h4V4c0-1.11.89-2 2-2m4 4V4h-4v2z"/></svg>
-  
-  <span class="md-ellipsis">
-    
-  
-  ERP Integration Sync
-
-    
-  </span>
-  
-  
-
-      </a>
-    </li>
-  
-
-              
-            
-              
-                
-  
-  
-  
-  
-    <li class="md-nav__item">
-      <a href="../../workflows/msp-identity/" class="md-nav__link">
-        
-  
-  
-    <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M2 3h20c1.05 0 2 .95 2 2v14c0 1.05-.95 2-2 2H2c-1.05 0-2-.95-2-2V5c0-1.05.95-2 2-2m12 3v1h8V6zm0 2v1h8V8zm0 2v1h7v-1zm-6 3.91C6 13.91 2 15 2 17v1h12v-1c0-2-4-3.09-6-3.09M8 6a3 3 0 0 0-3 3 3 3 0 0 0 3 3 3 3 0 0 0 3-3 3 3 0 0 0-3-3"/></svg>
-  
-  <span class="md-ellipsis">
-    
-  
-  MSP Identity & Authorization
 
     
   </span>
@@ -1809,14 +1591,6 @@
       
         
       
-        
-      
-        
-      
-        
-      
-        
-      
     
     
     
@@ -1865,7 +1639,7 @@
   
   
     <li class="md-nav__item">
-      <a href="../../modules/core/" class="md-nav__link">
+      <a href="../core/" class="md-nav__link">
         
   
   
@@ -1894,7 +1668,7 @@
   
   
     <li class="md-nav__item">
-      <a href="../../modules/hierarchical/" class="md-nav__link">
+      <a href="../hierarchical/" class="md-nav__link">
         
   
   
@@ -1923,7 +1697,7 @@
   
   
     <li class="md-nav__item">
-      <a href="../../modules/consensus/" class="md-nav__link">
+      <a href="../consensus/" class="md-nav__link">
         
   
   
@@ -1952,7 +1726,7 @@
   
   
     <li class="md-nav__item">
-      <a href="../../modules/security/" class="md-nav__link">
+      <a href="../security/" class="md-nav__link">
         
   
   
@@ -1981,7 +1755,7 @@
   
   
     <li class="md-nav__item">
-      <a href="../../modules/api/" class="md-nav__link">
+      <a href="../api/" class="md-nav__link">
         
   
   
@@ -2010,7 +1784,7 @@
   
   
     <li class="md-nav__item">
-      <a href="../../modules/storage/" class="md-nav__link">
+      <a href="../storage/" class="md-nav__link">
         
   
   
@@ -2039,11 +1813,9 @@
   
   
     <li class="md-nav__item">
-      <a href="../../modules/error-mitigation/" class="md-nav__link">
+      <a href="../error-mitigation.md" class="md-nav__link">
         
   
-  
-    <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M14 12h-4v-2h4m0 6h-4v-2h4m6-6h-2.81a6 6 0 0 0-1.82-1.96L17 4.41 15.59 3l-2.17 2.17a6 6 0 0 0-2.83 0L8.41 3 7 4.41l1.62 1.63C7.88 6.55 7.26 7.22 6.81 8H4v2h2.09c-.05.33-.09.66-.09 1v1H4v2h2v1c0 .34.04.67.09 1H4v2h2.81c1.04 1.79 2.97 3 5.19 3s4.15-1.21 5.19-3H20v-2h-2.09c.05-.33.09-.66.09-1v-1h2v-2h-2v-1c0-.34-.04-.67-.09-1H20z"/></svg>
   
   <span class="md-ellipsis">
     
@@ -2068,36 +1840,7 @@
   
   
     <li class="md-nav__item">
-      <a href="../../modules/monitoring/" class="md-nav__link">
-        
-  
-  
-    <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="m16 11.78 4.24-7.33 1.73 1-5.23 9.05-6.51-3.75L5.46 19H22v2H2V3h2v14.54L9.5 8z"/></svg>
-  
-  <span class="md-ellipsis">
-    
-  
-  Monitoring
-
-    
-  </span>
-  
-  
-
-      </a>
-    </li>
-  
-
-              
-            
-              
-                
-  
-  
-  
-  
-    <li class="md-nav__item">
-      <a href="../../modules/adapters/" class="md-nav__link">
+      <a href="../adapters/" class="md-nav__link">
         
   
   
@@ -2126,65 +1869,7 @@
   
   
     <li class="md-nav__item">
-      <a href="../../modules/network/" class="md-nav__link">
-        
-  
-  
-    <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M4.93 3.93A9.97 9.97 0 0 0 2 11c0 2.76 1.12 5.26 2.93 7.07l1.41-1.41A7.94 7.94 0 0 1 4 11c0-2.21.89-4.22 2.34-5.66zm14.14 0-1.41 1.41A7.96 7.96 0 0 1 20 11c0 2.22-.89 4.22-2.34 5.66l1.41 1.41A9.97 9.97 0 0 0 22 11c0-2.76-1.12-5.26-2.93-7.07M7.76 6.76A5.98 5.98 0 0 0 6 11c0 1.65.67 3.15 1.76 4.24l1.41-1.41A4 4 0 0 1 8 11c0-1.11.45-2.11 1.17-2.83zm8.48 0-1.41 1.41A4 4 0 0 1 16 11c0 1.11-.45 2.11-1.17 2.83l1.41 1.41A5.98 5.98 0 0 0 18 11c0-1.65-.67-3.15-1.76-4.24M12 9a2 2 0 0 0-2 2 2 2 0 0 0 2 2 2 2 0 0 0 2-2 2 2 0 0 0-2-2m-1 6v4h-1a1 1 0 0 0-1 1H2v2h7a1 1 0 0 0 1 1h4a1 1 0 0 0 1-1h7v-2h-7a1 1 0 0 0-1-1h-1v-4z"/></svg>
-  
-  <span class="md-ellipsis">
-    
-  
-  Network
-
-    
-  </span>
-  
-  
-
-      </a>
-    </li>
-  
-
-              
-            
-              
-                
-  
-  
-  
-  
-    <li class="md-nav__item">
-      <a href="../../modules/integration/" class="md-nav__link">
-        
-  
-  
-    <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M20.5 11H19V7a2 2 0 0 0-2-2h-4V3.5A2.5 2.5 0 0 0 10.5 1 2.5 2.5 0 0 0 8 3.5V5H4a2 2 0 0 0-2 2v3.8h1.5c1.5 0 2.7 1.2 2.7 2.7S5 16.2 3.5 16.2H2V20a2 2 0 0 0 2 2h3.8v-1.5c0-1.5 1.2-2.7 2.7-2.7s2.7 1.2 2.7 2.7V22H17a2 2 0 0 0 2-2v-4h1.5a2.5 2.5 0 0 0 2.5-2.5 2.5 2.5 0 0 0-2.5-2.5"/></svg>
-  
-  <span class="md-ellipsis">
-    
-  
-  Integration
-
-    
-  </span>
-  
-  
-
-      </a>
-    </li>
-  
-
-              
-            
-              
-                
-  
-  
-  
-  
-    <li class="md-nav__item">
-      <a href="../../modules/cluster/" class="md-nav__link">
+      <a href="../cluster/" class="md-nav__link">
         
   
   
@@ -2213,7 +1898,7 @@
   
   
     <li class="md-nav__item">
-      <a href="../../modules/domains/" class="md-nav__link">
+      <a href="../domains/" class="md-nav__link">
         
   
   
@@ -2242,36 +1927,7 @@
   
   
     <li class="md-nav__item">
-      <a href="../../modules/risk-management/" class="md-nav__link">
-        
-  
-  
-    <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M13 13h-2V7h2m0 10h-2v-2h2M12 2A10 10 0 0 0 2 12a10 10 0 0 0 10 10 10 10 0 0 0 10-10A10 10 0 0 0 12 2"/></svg>
-  
-  <span class="md-ellipsis">
-    
-  
-  Risk Management
-
-    
-  </span>
-  
-  
-
-      </a>
-    </li>
-  
-
-              
-            
-              
-                
-  
-  
-  
-  
-    <li class="md-nav__item">
-      <a href="../../modules/config/" class="md-nav__link">
+      <a href="../config/" class="md-nav__link">
         
   
   
@@ -2300,7 +1956,7 @@
   
   
     <li class="md-nav__item">
-      <a href="../../modules/cli/" class="md-nav__link">
+      <a href="../cli/" class="md-nav__link">
         
   
   
@@ -2329,7 +1985,7 @@
   
   
     <li class="md-nav__item">
-      <a href="../../modules/sdk/" class="md-nav__link">
+      <a href="../sdk/" class="md-nav__link">
         
   
   
@@ -2358,7 +2014,7 @@
   
   
     <li class="md-nav__item">
-      <a href="../../modules/units/" class="md-nav__link">
+      <a href="../units/" class="md-nav__link">
         
   
   
@@ -2601,11 +2257,9 @@
   
   
     <li class="md-nav__item">
-      <a href="../../security/decentralized-zkp/" class="md-nav__link">
+      <a href="../../security/decentralized-zkp.md" class="md-nav__link">
         
   
-  
-    <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M21.33 12.91c.09 1.55-.62 3.04-1.89 3.95l.77 1.49c.23.45.26.98.06 1.45-.19.47-.58.84-1.06 1l-.79.25a1.687 1.687 0 0 1-1.86-.55L14.44 18c-.89-.15-1.73-.53-2.44-1.1-.5.15-1 .23-1.5.23-.88 0-1.76-.27-2.5-.79-.53.16-1.07.23-1.62.22-.79.01-1.57-.15-2.3-.45a4.1 4.1 0 0 1-2.43-3.61c-.08-.72.04-1.45.35-2.11-.29-.75-.32-1.57-.07-2.33C2.3 7.11 3 6.32 3.87 5.82c.58-1.69 2.21-2.82 4-2.7 1.6-1.5 4.05-1.66 5.83-.37.42-.11.86-.17 1.3-.17 1.36-.03 2.65.57 3.5 1.64 2.04.53 3.5 2.35 3.58 4.47.05 1.11-.25 2.2-.86 3.13.07.36.11.72.11 1.09m-5-1.41c.57.07 1.02.5 1.02 1.07a1 1 0 0 1-1 1h-.63c-.32.9-.88 1.69-1.62 2.29.25.09.51.14.77.21 5.13-.07 4.53-3.2 4.53-3.25a2.59 2.59 0 0 0-2.69-2.49 1 1 0 0 1-1-1 1 1 0 0 1 1-1c1.23.03 2.41.49 3.33 1.3.05-.29.08-.59.08-.89-.06-1.24-.62-2.32-2.87-2.53-1.25-2.96-4.4-1.32-4.4-.4-.03.23.21.72.25.75a1 1 0 0 1 1 1c0 .55-.45 1-1 1-.53-.02-1.03-.22-1.43-.56-.48.31-1.03.5-1.6.56-.57.05-1.04-.35-1.07-.9a.97.97 0 0 1 .88-1.1c.16-.02.94-.14.94-.77 0-.66.25-1.29.68-1.79-.92-.25-1.91.08-2.91 1.29C6.75 5 6 5.25 5.45 7.2 4.5 7.67 4 8 3.78 9c1.08-.22 2.19-.13 3.22.25.5.19.78.75.59 1.29-.19.52-.77.78-1.29.59-.73-.32-1.55-.34-2.3-.06-.32.27-.32.83-.32 1.27 0 .74.37 1.43 1 1.83.53.27 1.12.41 1.71.4q-.225-.39-.39-.81a1.038 1.038 0 0 1 1.96-.68c.4 1.14 1.42 1.92 2.62 2.05 1.37-.07 2.59-.88 3.19-2.13.23-1.38 1.34-1.5 2.56-1.5m2 7.47-.62-1.3-.71.16 1 1.25zm-4.65-8.61a1 1 0 0 0-.91-1.03c-.71-.04-1.4.2-1.93.67-.57.58-.87 1.38-.84 2.19a1 1 0 0 0 1 1c.57 0 1-.45 1-1 0-.27.07-.54.23-.76.12-.1.27-.15.43-.15.55.03 1.02-.38 1.02-.92"/></svg>
   
   <span class="md-ellipsis">
     
@@ -2759,8 +2413,6 @@
         
   
   
-    <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M12 5a3.5 3.5 0 0 0-3.5 3.5A3.5 3.5 0 0 0 12 12a3.5 3.5 0 0 0 3.5-3.5A3.5 3.5 0 0 0 12 5m0 2a1.5 1.5 0 0 1 1.5 1.5A1.5 1.5 0 0 1 12 10a1.5 1.5 0 0 1-1.5-1.5A1.5 1.5 0 0 1 12 7M5.5 8A2.5 2.5 0 0 0 3 10.5c0 .94.53 1.75 1.29 2.18.36.2.77.32 1.21.32s.85-.12 1.21-.32c.37-.21.68-.51.91-.87A5.42 5.42 0 0 1 6.5 8.5v-.28c-.3-.14-.64-.22-1-.22m13 0c-.36 0-.7.08-1 .22v.28c0 1.2-.39 2.36-1.12 3.31.12.19.25.34.4.49a2.482 2.482 0 0 0 1.72.7c.44 0 .85-.12 1.21-.32.76-.43 1.29-1.24 1.29-2.18A2.5 2.5 0 0 0 18.5 8M12 14c-2.34 0-7 1.17-7 3.5V19h14v-1.5c0-2.33-4.66-3.5-7-3.5m-7.29.55C2.78 14.78 0 15.76 0 17.5V19h3v-1.93c0-1.01.69-1.85 1.71-2.52m14.58 0c1.02.67 1.71 1.51 1.71 2.52V19h3v-1.5c0-1.74-2.78-2.72-4.71-2.95M12 16c1.53 0 3.24.5 4.23 1H7.77c.99-.5 2.7-1 4.23-1"/></svg>
-  
   <span class="md-ellipsis">
     
   
@@ -2784,16 +2436,14 @@
   
   
     <li class="md-nav__item">
-      <a href="../../consensus/bft_consensus/" class="md-nav__link">
+      <a href="../../consensus/pof-linking/" class="md-nav__link">
         
   
-  
-    <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M12 8a1 1 0 0 1 1 1 1 1 0 0 1-1 1 1 1 0 0 1-1-1 1 1 0 0 1 1-1m9 3c0 5.55-3.84 10.74-9 12-5.16-1.26-9-6.45-9-12V5l9-4 9 4zm-9-5a3 3 0 0 0-3 3c0 1.31.83 2.42 2 2.83V18h2v-2h2v-2h-2v-2.17c1.17-.41 2-1.52 2-2.83a3 3 0 0 0-3-3"/></svg>
   
   <span class="md-ellipsis">
     
   
-  BFT Consensus
+  PoF Linking Layer over PoA
 
     
   </span>
@@ -2850,8 +2500,6 @@
   
     
     
-      
-        
       
         
       
@@ -2987,35 +2635,6 @@
     
   
   Python SDK
-
-    
-  </span>
-  
-  
-
-      </a>
-    </li>
-  
-
-              
-            
-              
-                
-  
-  
-  
-  
-    <li class="md-nav__item">
-      <a href="../../reference/graphql-api/" class="md-nav__link">
-        
-  
-  
-    <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="m12 5.37-.44-.06L6 14.9c.24.21.4.48.47.78h11.06c.07-.3.23-.57.47-.78l-5.56-9.59zM6.6 16.53l4.28 2.53c.29-.27.69-.43 1.12-.43s.83.16 1.12.43l4.28-2.53zM12 22a1.68 1.68 0 0 1-1.68-1.68l.09-.56-4.3-2.55c-.31.36-.76.58-1.27.58a1.68 1.68 0 0 1-1.68-1.68c0-.79.53-1.45 1.26-1.64V9.36c-.83-.11-1.47-.82-1.47-1.68A1.68 1.68 0 0 1 4.63 6c.55 0 1.03.26 1.34.66l4.41-2.53-.06-.45c0-.93.75-1.68 1.68-1.68s1.68.75 1.68 1.68l-.06.45 4.41 2.53c.31-.4.79-.66 1.34-.66a1.68 1.68 0 0 1 1.68 1.68c0 .86-.64 1.57-1.47 1.68v5.11c.73.19 1.26.85 1.26 1.64a1.68 1.68 0 0 1-1.68 1.68c-.51 0-.96-.22-1.27-.58l-4.3 2.55.09.56A1.68 1.68 0 0 1 12 22M10.8 4.86 6.3 7.44l.02.24c0 .71-.44 1.32-1.06 1.57l.03 5.25zm2.4 0 5.51 9.64.03-5.25c-.62-.25-1.06-.86-1.06-1.57l.02-.24z"/></svg>
-  
-  <span class="md-ellipsis">
-    
-  
-  GraphQL API
 
     
   </span>
@@ -3213,16 +2832,10 @@
       
   
   
-    
   
   
-  
     
     
-      
-        
-      
-        
       
         
       
@@ -3248,20 +2861,17 @@
     
     
       
-        
-        
-      
       
     
     
-    <li class="md-nav__item md-nav__item--active md-nav__item--section md-nav__item--nested">
+    <li class="md-nav__item md-nav__item--nested">
       
         
         
-        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_9" checked>
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_9" >
         
           
-          <label class="md-nav__link" for="__nav_9" id="__nav_9_label" tabindex="">
+          <label class="md-nav__link" for="__nav_9" id="__nav_9_label" tabindex="0">
             
   
   
@@ -3278,7 +2888,7 @@
             <span class="md-nav__icon md-icon"></span>
           </label>
         
-        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_9_label" aria-expanded="true">
+        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_9_label" aria-expanded="false">
           <label class="md-nav__title" for="__nav_9">
             <span class="md-nav__icon md-icon"></span>
             
@@ -3295,7 +2905,7 @@
   
   
     <li class="md-nav__item">
-      <a href="../integrate-web2/" class="md-nav__link">
+      <a href="../../how-to/integrate-web2/" class="md-nav__link">
         
   
   
@@ -3324,7 +2934,7 @@
   
   
     <li class="md-nav__item">
-      <a href="../add-domain-chain/" class="md-nav__link">
+      <a href="../../how-to/add-domain-chain/" class="md-nav__link">
         
   
   
@@ -3353,7 +2963,7 @@
   
   
     <li class="md-nav__item">
-      <a href="../add-endpoint/" class="md-nav__link">
+      <a href="../../how-to/add-endpoint/" class="md-nav__link">
         
   
   
@@ -3382,7 +2992,7 @@
   
   
     <li class="md-nav__item">
-      <a href="../add-websocket/" class="md-nav__link">
+      <a href="../../how-to/add-websocket/" class="md-nav__link">
         
   
   
@@ -3411,7 +3021,7 @@
   
   
     <li class="md-nav__item">
-      <a href="../add-consensus/" class="md-nav__link">
+      <a href="../../how-to/add-consensus/" class="md-nav__link">
         
   
   
@@ -3440,7 +3050,7 @@
   
   
     <li class="md-nav__item">
-      <a href="../write-domain-contracts/" class="md-nav__link">
+      <a href="../../how-to/write-domain-contracts/" class="md-nav__link">
         
   
   
@@ -3466,167 +3076,10 @@
                 
   
   
-    
-  
-  
-  
-    <li class="md-nav__item md-nav__item--active">
-      
-      
-      
-      
-        
-      
-      
-        <label class="md-nav__link md-nav__link--active" for="__toc">
-          
-  
-  
-    <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M21 16V4H3v12zm0-14a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2h-7v2h2v2H8v-2h2v-2H3a2 2 0 0 1-2-2V4c0-1.11.89-2 2-2zM5 6h9v5H5zm10 0h4v2h-4zm4 3v5h-4V9zM5 12h4v2H5zm5 0h4v2h-4z"/></svg>
-  
-  <span class="md-ellipsis">
-    
-  
-  Use Explorer
-
-    
-  </span>
-  
-  
-
-          <span class="md-nav__icon md-icon"></span>
-        </label>
-      
-      <a href="././" class="md-nav__link md-nav__link--active">
-        
-  
-  
-    <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M21 16V4H3v12zm0-14a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2h-7v2h2v2H8v-2h2v-2H3a2 2 0 0 1-2-2V4c0-1.11.89-2 2-2zM5 6h9v5H5zm10 0h4v2h-4zm4 3v5h-4V9zM5 12h4v2H5zm5 0h4v2h-4z"/></svg>
-  
-  <span class="md-ellipsis">
-    
-  
-  Use Explorer
-
-    
-  </span>
-  
-  
-
-      </a>
-      
-        
-
-
-<nav class="md-nav md-nav--secondary" aria-label="On this page">
-  
-  
-  
-    
-  
-  
-    <label class="md-nav__title" for="__toc">
-      <span class="md-nav__icon md-icon"></span>
-      On this page
-    </label>
-    <ul class="md-nav__list" data-md-component="toc" data-md-scrollfix>
-      
-        <li class="md-nav__item">
-  <a href="#chain-explorer" class="md-nav__link">
-    <span class="md-ellipsis">
-      <span class="md-typeset">
-        Chain Explorer
-      </span>
-    </span>
-  </a>
-  
-    <nav class="md-nav" aria-label="Chain Explorer">
-      <ul class="md-nav__list">
-        
-          <li class="md-nav__item">
-  <a href="#1-explorer-components" class="md-nav__link">
-    <span class="md-ellipsis">
-      <span class="md-typeset">
-        1. Explorer Components
-      </span>
-    </span>
-  </a>
-  
-</li>
-        
-          <li class="md-nav__item">
-  <a href="#ipfs-features-in-the-explorer" class="md-nav__link">
-    <span class="md-ellipsis">
-      <span class="md-typeset">
-        IPFS Features in the Explorer
-      </span>
-    </span>
-  </a>
-  
-</li>
-        
-          <li class="md-nav__item">
-  <a href="#2-render-the-dashboard-via-api" class="md-nav__link">
-    <span class="md-ellipsis">
-      <span class="md-typeset">
-        2. Render the Dashboard via API
-      </span>
-    </span>
-  </a>
-  
-</li>
-        
-      </ul>
-    </nav>
-  
-</li>
-      
-    </ul>
-  
-</nav>
-      
-    </li>
-  
-
-              
-            
-              
-                
-  
-  
   
   
     <li class="md-nav__item">
-      <a href="../use-demos/" class="md-nav__link">
-        
-  
-  
-    <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M10 16.5v-9l6 4.5M12 2A10 10 0 0 0 2 12a10 10 0 0 0 10 10 10 10 0 0 0 10-10A10 10 0 0 0 12 2"/></svg>
-  
-  <span class="md-ellipsis">
-    
-  
-  Run Demos
-
-    
-  </span>
-  
-  
-
-      </a>
-    </li>
-  
-
-              
-            
-              
-                
-  
-  
-  
-  
-    <li class="md-nav__item">
-      <a href="../secure-deployment/" class="md-nav__link">
+      <a href="../../how-to/secure-deployment/" class="md-nav__link">
         
   
   
@@ -3655,7 +3108,7 @@
   
   
     <li class="md-nav__item">
-      <a href="../troubleshooting/" class="md-nav__link">
+      <a href="../../how-to/troubleshooting/" class="md-nav__link">
         
   
   
@@ -3684,7 +3137,7 @@
   
   
     <li class="md-nav__item">
-      <a href="../disaster-recovery/" class="md-nav__link">
+      <a href="../../how-to/disaster-recovery/" class="md-nav__link">
         
   
   
@@ -3713,7 +3166,7 @@
   
   
     <li class="md-nav__item">
-      <a href="../cross-chain-transactions/" class="md-nav__link">
+      <a href="../../how-to/cross-chain-transactions/" class="md-nav__link">
         
   
   
@@ -4264,52 +3717,35 @@
     <ul class="md-nav__list" data-md-component="toc" data-md-scrollfix>
       
         <li class="md-nav__item">
-  <a href="#chain-explorer" class="md-nav__link">
+  <a href="#1-overview" class="md-nav__link">
     <span class="md-ellipsis">
       <span class="md-typeset">
-        Chain Explorer
-      </span>
-    </span>
-  </a>
-  
-    <nav class="md-nav" aria-label="Chain Explorer">
-      <ul class="md-nav__list">
-        
-          <li class="md-nav__item">
-  <a href="#1-explorer-components" class="md-nav__link">
-    <span class="md-ellipsis">
-      <span class="md-typeset">
-        1. Explorer Components
+        1. Overview
       </span>
     </span>
   </a>
   
 </li>
-        
-          <li class="md-nav__item">
-  <a href="#ipfs-features-in-the-explorer" class="md-nav__link">
+      
+        <li class="md-nav__item">
+  <a href="#2-event-journaling-journalpy" class="md-nav__link">
     <span class="md-ellipsis">
       <span class="md-typeset">
-        IPFS Features in the Explorer
+        2. Event journaling (<code>journal.py</code>)
       </span>
     </span>
   </a>
   
 </li>
-        
-          <li class="md-nav__item">
-  <a href="#2-render-the-dashboard-via-api" class="md-nav__link">
+      
+        <li class="md-nav__item">
+  <a href="#related" class="md-nav__link">
     <span class="md-ellipsis">
       <span class="md-typeset">
-        2. Render the Dashboard via API
+        Related
       </span>
     </span>
   </a>
-  
-</li>
-        
-      </ul>
-    </nav>
   
 </li>
       
@@ -4328,7 +3764,7 @@
                 
                   
   
-    <a href="https://github.com/VanDung-dev/HieraChain/tree/main/docs/en/how-to/use-explorer.md" title="Edit this page" class="md-content__button md-icon" rel="edit">
+    <a href="https://github.com/VanDung-dev/HieraChain/tree/main/docs/en/modules/journal.md" title="Edit this page" class="md-content__button md-icon" rel="edit">
       
       <svg xmlns="http://www.w3.org/2000/svg" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="2" class="lucide lucide-file-pen" viewBox="0 0 24 24"><path d="M12.659 22H18a2 2 0 0 0 2-2V8a2.4 2.4 0 0 0-.706-1.706l-3.588-3.588A2.4 2.4 0 0 0 14 2H6a2 2 0 0 0-2 2v9.34"/><path d="M14 2v5a1 1 0 0 0 1 1h5M10.378 12.622a1 1 0 0 1 3 3.003L8.36 20.637a2 2 0 0 1-.854.506l-2.867.837a.5.5 0 0 1-.62-.62l.836-2.869a2 2 0 0 1 .506-.853z"/></svg>
     </a>
@@ -4337,53 +3773,38 @@
     
       
     
-    <a href="https://github.com/VanDung-dev/HieraChain/tree/main/docs/en/how-to/use-explorer.md" title="View source of this page" class="md-content__button md-icon">
+    <a href="https://github.com/VanDung-dev/HieraChain/tree/main/docs/en/modules/journal.md" title="View source of this page" class="md-content__button md-icon">
       
       <svg xmlns="http://www.w3.org/2000/svg" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="2" class="lucide lucide-file-code-2" viewBox="0 0 24 24"><path d="M4 12.15V4a2 2 0 0 1 2-2h8a2.4 2.4 0 0 1 1.706.706l3.588 3.588A2.4 2.4 0 0 1 20 8v12a2 2 0 0 1-2 2h-3.35"/><path d="M14 2v5a1 1 0 0 0 1 1h5M5 16l-3 3 3 3M9 22l3-3-3-3"/></svg>
     </a>
   
 
 
-<h1 id="using-the-blockchain-explorer">Using the Blockchain Explorer</h1>
-<h2 id="chain-explorer">Chain Explorer</h2>
-<p><code>BlockchainExplorer</code> in <code>hierachain/api/blockchain_explorer.py</code> returns dashboard data as JSON. A web view can use this data to display chain activity and verification results.</p>
-<h3 id="1-explorer-components">1. Explorer Components</h3>
-<p>The rendered data can include these four components:</p>
-<ul>
-<li><strong>Chain Overview Component (<code>chain_overview</code>)</strong>: Displays block height, event counts across Main-Chain and Sub-Chains, and recent activity.</li>
-<li><strong>Entity Tracer Component (<code>entity_tracer</code>)</strong>: Searches for an entity ID and shows related blocks and events.</li>
-<li><strong>Event Analytics Component (<code>event_analytics</code>)</strong>: Shows event counts by type, an hourly timeline for the last 24 hours based on Main-Chain blocks, and total event counts by chain.</li>
-<li><strong>Proof Visualizer Component (<code>proof_visualizer</code>)</strong>: Shows recent proof submissions, a validation summary, and the block hierarchy for Main-Chain and Sub-Chains.</li>
-</ul>
-<h3 id="ipfs-features-in-the-explorer">IPFS Features in the Explorer</h3>
-<p>The Explorer supports visualizing data stored off-chain:</p>
-<ul>
-<li>
-<p><strong>Data Detection</strong>: Displays badges for events stored on IPFS.</p>
-<ul>
-<li><strong>Yellow</strong>: Unresolved CID data.</li>
-<li><strong>Green</strong>: Data has been fetched and decrypted (Resolved).</li>
-</ul>
-</li>
-<li>
-<p><strong>Data Loading</strong>: The current <strong>"Load Details"</strong> handler requests block data with <code>resolve_cid=true</code>, but reads a top-level <code>details</code> field. The blocks endpoint returns resolved records inside <code>blocks</code>, so this handler does not display those event details.</p>
-</li>
-<li><strong>Decryption</strong>: When IPFS is enabled, the API can resolve and decrypt details in block responses. The current Explorer handler does not render those resolved details.</li>
-</ul>
-<h3 id="2-render-the-dashboard-via-api">2. Render the Dashboard via API</h3>
-<p>Developers can integrate the Dashboard directly into their Server-side Rendering:</p>
-<div class="highlight"><pre><span></span><code><a id="__codelineno-0-1" name="__codelineno-0-1" href="#__codelineno-0-1"></a><span class="kn">from</span><span class="w"> </span><span class="nn">hierachain.api.blockchain_explorer</span><span class="w"> </span><span class="kn">import</span> <span class="n">BlockchainExplorer</span>
+<h1 id="journal-module-hierachainjournal">Journal Module (<code>hierachain/journal/*</code>)</h1>
+<h2 id="1-overview">1. Overview</h2>
+<p>The <code>journal</code> package provides durable event journaling. Operational restoration remains owned by the deployment layer.</p>
+<h2 id="2-event-journaling-journalpy">2. Event journaling (<code>journal.py</code>)</h2>
+<p><code>EventJournal</code> provides write-ahead persistence:</p>
+<ol>
+<li>Durable writes: Appends CRC32-checksummed framed Arrow records and fsyncs them on disk before blocks finalize; legacy unchecksummed frames and Parquet remain readable. Startup repair truncates at the first corrupt frame, and rotated archives whose records are all confirmed are compacted away on shutdown.</li>
+<li>Schema enforcement: Guarantees every journal record matches the required event schema.</li>
+<li>Replay ability: Replays logged events from disk into the ordering pipeline during node restart.</li>
+</ol>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-0-1" name="__codelineno-0-1" href="#__codelineno-0-1"></a><span class="kn">from</span><span class="w"> </span><span class="nn">hierachain.journal.journal</span><span class="w"> </span><span class="kn">import</span> <span class="n">EventJournal</span>
 <a id="__codelineno-0-2" name="__codelineno-0-2" href="#__codelineno-0-2"></a>
-<a id="__codelineno-0-3" name="__codelineno-0-3" href="#__codelineno-0-3"></a><span class="c1"># Attach the module to the existing Core structure</span>
-<a id="__codelineno-0-4" name="__codelineno-0-4" href="#__codelineno-0-4"></a><span class="n">explorer</span> <span class="o">=</span> <span class="n">BlockchainExplorer</span><span class="p">(</span><span class="n">chain</span><span class="o">=</span><span class="n">my_hierarchy_manager_instance</span><span class="p">)</span>
-<a id="__codelineno-0-5" name="__codelineno-0-5" href="#__codelineno-0-5"></a>
-<a id="__codelineno-0-6" name="__codelineno-0-6" href="#__codelineno-0-6"></a><span class="c1"># Render a full dashboard page containing Chain Overview, Entity Tracer, Event Analytics</span>
-<a id="__codelineno-0-7" name="__codelineno-0-7" href="#__codelineno-0-7"></a><span class="n">dashboard_data</span> <span class="o">=</span> <span class="n">explorer</span><span class="o">.</span><span class="n">render</span><span class="p">()</span>
-<a id="__codelineno-0-8" name="__codelineno-0-8" href="#__codelineno-0-8"></a>
-<a id="__codelineno-0-9" name="__codelineno-0-9" href="#__codelineno-0-9"></a><span class="c1"># Or render just the "Entity Tracer" section</span>
-<a id="__codelineno-0-10" name="__codelineno-0-10" href="#__codelineno-0-10"></a><span class="n">tracer_form_ui</span> <span class="o">=</span> <span class="n">explorer</span><span class="o">.</span><span class="n">render</span><span class="p">(</span><span class="n">component_id</span><span class="o">=</span><span class="s2">"entity_tracer"</span><span class="p">)</span>
+<a id="__codelineno-0-3" name="__codelineno-0-3" href="#__codelineno-0-3"></a><span class="n">journal</span> <span class="o">=</span> <span class="n">EventJournal</span><span class="p">(</span><span class="n">storage_dir</span><span class="o">=</span><span class="s2">"data/journal"</span><span class="p">)</span>
+<a id="__codelineno-0-4" name="__codelineno-0-4" href="#__codelineno-0-4"></a><span class="n">journal</span><span class="o">.</span><span class="n">log_event</span><span class="p">(</span><span class="n">event_dict</span><span class="p">)</span>
 </code></pre></div>
-<p>The returned JSON lets front-end developers (React/Vue/HTML5) render cards with metrics and related blocks.</p>
+<p><code>read_since(cursor=None)</code> flushes the active writer and fsyncs it only when its file state is unknown or has changed. Successful appends are already fsynced before <code>log_event()</code> returns; frames from other threads that still wait for their fsync are left for a later read. It reads durable frames and returns <code>(records, (inode, byte_offset))</code>. The first call scans history, including legacy Parquet; later calls read new Arrow frames and follow file rotation. A missing active file, missing or truncated cursor file, corrupt frame, or required fsync error rejects read-back. Archive filenames are still enumerated on each call, so cost depends on archive count as well as new records.</p>
+<p>Each append records its starting offset. If writing or fsyncing a frame fails, the journal truncates to that offset and fsyncs the truncation before allowing another append. Concurrent appends share one fsync, so a failed fsync truncates to the first frame of the group and rejects all of its events. If truncation or its fsync fails, the writer is poisoned and rejects writes until it is reopened through <code>_open_journal()</code> or the journal is cleared. Reopening the same instance resets the poison flag; startup also repairs an incomplete active tail. Replay enumerates legacy archives before timestamped rotated files and orders the rotated files numerically by timestamp.</p>
+<p>The journal fsyncs directory entries after creation and rotation. New journal frames preserve typed <code>details</code> and original field presence in the binary envelope, so domain registration and stable-ID retries survive replay. The updated reader accepts older envelopes and legacy Parquet archives; older readers do not understand the extended envelope, so upgrade the reader before writing the new format. Metadata omitted from historical registration events cannot be reconstructed. Each journal path requires one owning process; see <a href="../../consensus/ordering/#local-journal-ownership">local journal ownership</a>.</p>
+<p>Journal directory walks and file opens reject symlinks using directory descriptors and no-follow flags.</p>
+<h2 id="related">Related</h2>
+<ul>
+<li><a href=".././adapters/">Adapters Module</a></li>
+<li><a href=".././core/">Core Module</a></li>
+<li><a href="../../consensus/ordering/">Ordering</a></li>
+</ul>
 
 
 
@@ -4419,44 +3840,6 @@
       
         <footer class="md-footer">
   
-    
-      
-      <nav class="md-footer__inner md-grid" aria-label="Footer" >
-        
-          
-          <a href="../write-domain-contracts/" class="md-footer__link md-footer__link--prev" aria-label="Previous: Write Domain Contracts">
-            <div class="md-footer__button md-icon">
-              
-              <svg xmlns="http://www.w3.org/2000/svg" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="2" class="lucide lucide-arrow-left" viewBox="0 0 24 24"><path d="m12 19-7-7 7-7M19 12H5"/></svg>
-            </div>
-            <div class="md-footer__title">
-              <span class="md-footer__direction">
-                Previous
-              </span>
-              <div class="md-ellipsis">
-                Write Domain Contracts
-              </div>
-            </div>
-          </a>
-        
-        
-          
-          <a href="../use-demos/" class="md-footer__link md-footer__link--next" aria-label="Next: Run Demos">
-            <div class="md-footer__title">
-              <span class="md-footer__direction">
-                Next
-              </span>
-              <div class="md-ellipsis">
-                Run Demos
-              </div>
-            </div>
-            <div class="md-footer__button md-icon">
-              
-              <svg xmlns="http://www.w3.org/2000/svg" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="2" class="lucide lucide-arrow-right" viewBox="0 0 24 24"><path d="M5 12h14M12 5l7 7-7 7"/></svg>
-            </div>
-          </a>
-        
-      </nav>
     
   
   <div class="md-footer-meta md-typeset">
