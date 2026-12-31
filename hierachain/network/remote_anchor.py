@@ -59,7 +59,6 @@ def build_anchor_envelope(
     block: Block,
     metadata: Mapping[str, object],
     signing_keypair: KeyPair,
-    zk_proof: bytes | None = None,
 ) -> dict[str, object]:
     unsigned: dict[str, object] = {
         "device_id": device_id,
@@ -70,7 +69,6 @@ def build_anchor_envelope(
         "merkle_root": block.merkle_root,
         "metadata": dict(metadata),
         "block": {key: value for key, value in block.to_dict().items() if key != "events"},
-        "zk_proof_hex": zk_proof.hex() if zk_proof is not None else None,
     }
     return {**unsigned, "signature": signing_keypair.sign(anchor_signature_message(unsigned))}
 
