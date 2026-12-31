@@ -12,7 +12,7 @@ Requires running HieraChain nodes with IPFS enabled.
 import os
 import random
 import time
-from typing import Any
+from typing import NotRequired, TypedDict
 
 import pytest
 
@@ -47,7 +47,19 @@ def _check_ipfs() -> bool:
         return False
 
 
-def _preload_ipfs_data(count: int) -> list[dict[str, Any]]:
+class IPFSReference(TypedDict):
+    cid: str
+    nonce: str | None
+    metadata: dict[str, str]
+    expected_data: NotRequired[dict[str, str | int | float]]
+
+
+class IPFSSubmission(TypedDict):
+    status: int
+    body: object
+
+
+def _preload_ipfs_data(count: int) -> list[IPFSReference]:
     """Pre-load data to IPFS and return list of {cid, nonce, metadata} dicts."""
     key_hex = os.getenv("HRC_IPFS_ENCRYPTION_KEY")
     if key_hex is None or len(key_hex) != 64 or any(
@@ -58,24 +70,20 @@ def _preload_ipfs_data(count: int) -> list[dict[str, Any]]:
             "set to the stable 64-character hex key shared with the HieraChain nodes"
         )
 
-    client = IPFSClient(
-        ipfs_host=IPFS_HOST,
-        encryption_key=bytes.fromhex(key_hex),
-        auto_pin=True,
-    )
-    results = []
+    client = IPFSClient(ipfs_host=IPFS_HOST, encryption_key=bytes.fromhex(key_hex))
+    results: list[IPFSReference] = []
     try:
         for i in range(count):
-            data = {
+            data: dict[str, str | int | float] = {
                 "stress_id": i,
                 "payload": "x" * random.randint(100, 500),
                 "timestamp": time.time(),
             }
             metadata = {"stress_run": str(int(time.time()))}
-            result = client.upload_json(data, encrypt=True, metadata=metadata)
+            cid, nonce = client.upload_json(data, metadata)
             results.append({
-                "cid": result["cid"],
-                "nonce": result["nonce"],
+                "cid": cid,
+                "nonce": nonce,
                 "metadata": metadata,
                 "expected_data": data,
             })
@@ -84,16 +92,26 @@ def _preload_ipfs_data(count: int) -> list[dict[str, Any]]:
     return results
 
 
-def _generate_ipfs_event(ipfs_ref: dict[str, Any]) -> dict[str, Any]:
+def _generate_ipfs_event(ipfs_ref: IPFSReference, entity_id: str) -> dict[str, object]:
     """Generate an event referencing IPFS data."""
-    event_id = f"ipfs_stress_{int(time.time() * 1_000_000)}_{random.randint(0, 99999)}"
-    return {
-        "entity_id": f"ipfs_stress_entity_{event_id}",
+    from docker.stress.real_stress_client import (
+        _canonicalize_for_signing,
+        _get_stress_signer,
+    )
+
+    _, sender_hex = _get_stress_signer()
+    event: dict[str, object] = {
+        "entity_id": entity_id,
         "event_type": "ipfs_stress_test",
         "details_cid": ipfs_ref["cid"],
         "details_nonce": ipfs_ref["nonce"],
         "details_metadata": ipfs_ref["metadata"],
+        "sender": sender_hex,
     }
+    signing_key, _ = _get_stress_signer()
+    signature = signing_key.sign(_canonicalize_for_signing(event))
+    event["signature"] = "0x" + signature.signature.hex()
+    return event
 
 
 class TestIPFSStress:
@@ -104,10 +122,9 @@ class TestIPFSStress:
         return client.create_chains_on_nodes(CHAIN_NAME)
 
     def _submit_ipfs_event(
-        self, node_url: str, entity_id: str, ipfs_ref: dict[str, Any], client: RealStressClient
-    ) -> dict[str, Any]:
-        event = _generate_ipfs_event(ipfs_ref)
-        event["entity_id"] = entity_id
+        self, node_url: str, entity_id: str, ipfs_ref: IPFSReference, client: RealStressClient
+    ) -> IPFSSubmission:
+        event = _generate_ipfs_event(ipfs_ref, entity_id)
         resp = client.session.post(
             f"{node_url}/api/ledger/chains/{CHAIN_NAME}/events",
             json=event,
@@ -119,7 +136,7 @@ class TestIPFSStress:
         not _check_ipfs(),
         reason="IPFS daemon not available",
     )
-    def test_ipfs_connectivity(self):
+    def test_ipfs_connectivity(self) -> None:
         """Verify IPFS daemon is reachable before stress tests."""
         with IPFSClient(ipfs_host=IPFS_HOST) as client:
             version = client.get_daemon_version()
@@ -130,16 +147,16 @@ class TestIPFSStress:
         not _check_ipfs(),
         reason="IPFS daemon not available",
     )
-    def test_ipfs_upload_stress(self):
+    def test_ipfs_upload_stress(self) -> None:
         """Stress test IPFS upload throughput."""
         COUNT = 50
-        with IPFSClient(ipfs_host=IPFS_HOST, auto_pin=True) as client:
+        with IPFSClient(ipfs_host=IPFS_HOST) as client:
             start = time.time()
             results = []
             for i in range(COUNT):
-                data = {"index": i, "data": "y" * 1000}
+                data: dict[str, str | int | float] = {"index": i, "data": "y" * 1000}
                 t0 = time.time()
-                client.upload_json(data, encrypt=True)
+                client.upload_json(data)
                 results.append(time.time() - t0)
 
             total = time.time() - start
@@ -153,7 +170,7 @@ class TestIPFSStress:
         not (_check_ipfs() and RealStressClient().wait_for_nodes(timeout=10)),
         reason="Both IPFS and HieraChain API required",
     )
-    def test_ipfs_event_stress(self):
+    def test_ipfs_event_stress(self) -> None:
         """Submit events with IPFS CIDs under load.
 
         Pre-loads data to IPFS, then submits events referencing CIDs.
@@ -176,8 +193,8 @@ class TestIPFSStress:
         node_url = stress_client.node_status[node_id].url
 
         # Submit events
-        success = 0
-        fail = 0
+        success: int = 0
+        fail: int = 0
         times = []
         entity_id = f"ipfs_stress_run_{int(time.time())}"
 
@@ -206,7 +223,7 @@ class TestIPFSStress:
         not (_check_ipfs() and RealStressClient().wait_for_nodes(timeout=10)),
         reason="Both IPFS and HieraChain API required",
     )
-    def test_ipfs_resolve_stress(self):
+    def test_ipfs_resolve_stress(self) -> None:
         """Query blocks with resolve_cid=true under load.
 
         Submits events with IPFS CIDs, then queries blocks

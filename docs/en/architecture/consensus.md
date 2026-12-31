@@ -1,6 +1,6 @@
 ---
 title: "Consensus & Ordering"
-description: "Overview of PoA/PoF/BFT and Ordering Service in HieraChain; configuration, flow, and invariants."
+description: "PoA block finalization, PoF linking verification and local ordering in HieraChain."
 icon: material/sync
 ---
 
@@ -12,10 +12,9 @@ This page describes the consensus mechanisms and the Ordering Service that Hiera
 
 ## Architecture and concepts
 
-* Base Consensus: `hierachain/consensus/base_consensus.py` defines the base interface for PoA and PoF; BFT uses a separate API.
-* Proof of Authority (PoA): `hierachain/consensus/proof_of_authority.py` provides intra-organization consensus with a single MainChain that manages internal domain Sub-Chains.
-* Proof of Federation (PoF): `hierachain/consensus/proof_of_federation.py` implements federation membership, rotating leader validation and a leader signature for consortium integration; ordinary block validation does not collect multi-party quorum votes.
-* BFT Consensus: `hierachain/consensus/bft/` contains a separate implementation. The runtime paths for MainChain and SubChain use PoA or PoF.
+* Base consensus: `hierachain/consensus/base_consensus.py` defines the block interface used by PoA and the PoF linking verifier.
+* Proof of Authority (PoA): `hierachain/consensus/proof_of_authority.py` is the internal consensus of each node and chain, covering local block creation, ordering and creator signing under the node's own authority identity.
+* PoF Linking Layer over PoA: `hierachain/consensus/proof_of_federation.py` links PoA nodes by verifying the scheduled leader and its endorsement over the pre-finalization block, added on top of the block's PoA creator signature ([PoF Linking Layer over PoA](../consensus/pof-linking.md)). [PoF sharing](../consensus/pof.md) uses a separate issuer channel over PoA Sub-Chains.
 * Ordering Service: `hierachain/consensus/ordering/` orders events before block creation and is built from several components (Processor, Certifier, BlockBuilder).
 
 ### Typical flow
@@ -24,7 +23,7 @@ This page describes the consensus mechanisms and the Ordering Service that Hiera
 sequenceDiagram
     participant SC as Sub-Chain
     participant OS as Ordering Service
-    participant C as Consensus (PoA/PoF)
+    participant C as PoA Finalizer
     participant MC as Main Chain
 
     SC->>OS: 1. Submit Event
@@ -42,30 +41,26 @@ sequenceDiagram
 
 1. A Sub-Chain receives an event and pushes it to the Ordering Service queue.
 2. The Ordering Service batches events by size and time thresholds, creates a block, runs its configured consensus finalizer, signs the header and persists the block before queueing it.
-3. The Sub-Chain consumer validates and applies the persisted block without changing its index, hash or signature. Sub-Chain consensus is PoA by default or PoF when configured.
+3. The Sub-Chain consumer validates and applies the stored block with its original index, hash and signature. Sub-Chains always use PoA.
 4. If Main Chain anchoring is enabled, the Sub-Chain sends a proof containing the latest Sub-Chain block hash to the Main Chain for recording.
 
 ## Configuration
 
 Variables in `hierachain/config/settings.py`:
 
-* `CONSENSUS_TYPE`: `proof_of_authority` (default) or `proof_of_federation`.
-* `BFT_ENABLED`: the `Settings` class defines this attribute, but it does not select consensus for MainChain or SubChain. It is not an environment variable.
-* `VALIDATOR_TIMEOUT`: declared validator timeout exposed by the settings helper; it does not configure the BFT view-change timer.
-* `CONSENSUS_FEDERATION_CONFIG`: declared federation defaults; current MainChain/SubChain constructors do not apply this dictionary to PoF. Configure the actual consensus instance consistently across nodes.
+* `HRC_MAINCHAIN_CONSENSUS` selects MainChain consensus and falls back to `HRC_CONSENSUS_TYPE`. `proof_of_authority` is the default. `proof_of_federation` lets several nodes agree on one MainChain; Sub-Chains always use PoA ([PoF Linking Layer over PoA](../consensus/pof-linking.md)).
+* `HRC_BLOCK_INTERVAL` sets additional PoA block spacing. The PoF linking implementation keeps its own instance configuration.
 
 Environment example:
 
 ```dotenv
 HRC_CONSENSUS_TYPE=proof_of_authority
-HRC_ZK_REQUIRED_MAINCHAIN=false
 ```
 
 ## Features and limitations
 
 * PoA trusts registered authorities. Throughput depends on batching, journal synchronization and storage.
-* PoF balances trust and distribution, but it requires federation membership to be managed.
-* The BFT implementation lives under `hierachain/consensus/bft/` and is separate from the MainChain and SubChain runtime paths.
+* PoF linking verification requires matching validator membership and public keys for the block height. A block is final after a quorum has endorsed it and voted twice for it; another member takes over when the leader does not finish its slot. See [PoF Linking Layer over PoA](../consensus/pof-linking.md).
 * Ordering keeps event order and batching stable before a block is finalized.
 
 ## Related

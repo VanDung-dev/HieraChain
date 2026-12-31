@@ -42,7 +42,7 @@ sequenceDiagram
     participant API as HieraChain API
     participant Sub as Sub-Chain (Orders)
 
-    Web->>API: POST /chains/orders/events
+    Web->>API: POST /api/ledger/chains/orders/events
     Note right of Web: Payload: {order_id, items...}
     API->>API: Validate API Key
     API->>Sub: Record Event (Add Event)
@@ -153,6 +153,7 @@ try:
     assert manager.create_sub_chain("supply_chain", "supply_chain")
     chain = manager.get_sub_chain("supply_chain")
     assert chain.register_entity("PROD-001", {"product": "sample"})
+    chain.flush_pending_and_finalize(timeout=10.0)
     assert manager.start_operation(
         "supply_chain", "PROD-001", "production_start", {"quantity": 100}
     )
@@ -168,9 +169,7 @@ finally:
 
 ## Cách 3: ERP Adapter
 
-Dùng thư viện mapping/scheduler với adapter ERP do ứng dụng cấp. Connector vendor có sẵn chỉ mô phỏng.
-
-Xem chi tiết tại: [Mô-đun Tích hợp](../modules/integration.md).
+HieraChain không cung cấp connector ERP. Xây dựng lớp mapping và lập lịch trong ứng dụng của bạn, rồi gửi event nghiệp vụ qua REST ledger API hoặc Python SDK.
 
 ## Lưu ý Quan trọng
 
@@ -181,4 +180,4 @@ Xem chi tiết tại: [Mô-đun Tích hợp](../modules/integration.md).
 ## Liên quan
 
 * Tài liệu API Ledger: [API Ledger](../reference/api-ledger.md)
-* Mô-đun Tích hợp: [Integration](../modules/integration.md)
+* SDK: [Module SDK](../modules/sdk.md)

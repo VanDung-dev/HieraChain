@@ -9,22 +9,32 @@ the event-based model and hierarchical structure principles.
 import logging
 import re
 from abc import ABC, abstractmethod
-from typing import Any
+from collections.abc import Mapping
+from typing import TypedDict
 
 import pyarrow as pa
 
-from hierachain.config.settings import settings
-from hierachain.core.block import Block
-from hierachain.security.verify.zk_verifier import get_zk_verifier
+from hierachain.config.settings import Settings, settings
+from hierachain.core.block import Block, calculate_merkle_from_list
 
 logger = logging.getLogger(__name__)
 
 
-def _is_event_structure_valid(event: Any) -> bool:
+def _is_event_structure_valid(event: object) -> bool:
     """Check if basic event structure and required fields are present."""
     if not isinstance(event, dict):
         return False
     return "event" in event and "timestamp" in event
+
+
+class ConsensusConfig(TypedDict, total=False):
+    block_interval: float
+    require_authority_signature: bool
+    max_authorities: int
+    min_validators: int
+    enforce_rotation: bool
+    max_clock_drift_seconds: float
+    view_seconds: float
 
 
 class BaseConsensus(ABC):
@@ -35,7 +45,7 @@ class BaseConsensus(ABC):
     in the HieraChain Ledger. It ensures that consensus algorithms
     work with the event-based model and support the hierarchical structure.
     """
-    __slots__ = ('config', 'name')
+    __slots__ = ('_settings', 'config', 'name')
 
     # Terms that should not appear in non-technical event fields
     FORBIDDEN_TERMS = ["transaction", "mining", "coin", "token", "wallet", "fee"]
@@ -55,14 +65,22 @@ class BaseConsensus(ABC):
         "timestamp"
     }
 
-    def __init__(self, name: str):
+    def __init__(self, name: str, settings_obj: Settings = settings) -> None:
         """
         Initialize the consensus mechanism.
         Args:
             name: Name of the consensus mechanism
+            settings_obj: Settings source (injectable for tests/hosts)
         """
-        self.name = name
-        self.config: dict[str, Any] = {}
+        self.name: str = name
+        self.config: ConsensusConfig = {}
+        self._settings: Settings = settings_obj
+
+    def block_spacing(self) -> float:
+        interval = self.config.get("block_interval", 0.0)
+        if not isinstance(interval, (int, float)) or isinstance(interval, bool):
+            return 0.0
+        return float(interval)
 
     def get_validator_count(self) -> int:
         """
@@ -108,7 +126,7 @@ class BaseConsensus(ABC):
         """
         raise NotImplementedError("Subclasses must implement can_create_block()")
 
-    def _contains_forbidden_terms(self, value: Any) -> bool:
+    def _contains_forbidden_terms(self, value: object) -> bool:
         """
         Check if a value contains any forbidden cryptocurrency-related terms.
         Uses word-boundary matching to avoid false positives
@@ -126,7 +144,7 @@ class BaseConsensus(ABC):
             for term in self.FORBIDDEN_TERMS
         )
 
-    def _check_content_fields(self, data: dict[str, Any]) -> bool:
+    def _check_content_fields(self, data: Mapping[str, object]) -> bool:
         """Validate a dictionary of fields for forbidden content."""
         return not any(
             self._contains_forbidden_terms(value)
@@ -134,7 +152,7 @@ class BaseConsensus(ABC):
             if key not in self.EXCLUDED_CONTENT_FIELDS
         )
 
-    def _validate_details_content(self, details: Any) -> bool:
+    def _validate_details_content(self, details: object) -> bool:
         """Validate the details field content."""
         if isinstance(details, dict):
             return self._check_content_fields(details)
@@ -142,7 +160,7 @@ class BaseConsensus(ABC):
             return not self._contains_forbidden_terms(details)
         return True
 
-    def validate_event_for_consensus(self, event: dict[str, Any]) -> bool:
+    def validate_event_for_consensus(self, event: Mapping[str, object]) -> bool:
         """
         Validate an event according to consensus-specific rules.
 
@@ -168,91 +186,15 @@ class BaseConsensus(ABC):
         return f"{self.__class__.__name__}(name={self.name}, config={self.config})"
 
 
-def _extract_zk_proof_data(block: Block) -> tuple[str | None, dict[str, Any]]:
-    """Extract ZK proof and details from block events."""
-    events = block.to_event_list() if hasattr(block, 'to_event_list') else []
-    for event in events:
-        if event.get("event") == "consensus_finalization":
-            details = event.get("details", {})
-            return details.get("zk_proof"), details
-    return None, {}
+def _trailing_consensus_events(events: list[dict[str, object]]) -> list[dict[str, object]]:
+    """Return the contiguous consensus_finalization tail, in block order."""
+    end: int = len(events)
+    while end > 0 and events[end - 1].get("event") == "consensus_finalization":
+        end -= 1
+    return events[end:]
 
 
-def _build_public_inputs(
-    block: Block,
-    previous_block: Block | None,
-    details: dict[str, Any]
-) -> dict[str, Any]:
-    """Build public inputs for ZK verification."""
-    old_state = details.get("previous_state")
-    if old_state is None and previous_block:
-        old_state = getattr(previous_block, 'merkle_root', None) or "genesis"
-
-    return {
-        "old_state_root": old_state or "",
-        "new_state_root": (
-            details.get("current_state")
-            or getattr(block, 'merkle_root', None)
-            or block.hash
-        ),
-        "block_index": block.index
-    }
-
-
-def _verify_block_zk_proof(block: Block, previous_block: Block | None = None) -> bool:
-    """
-    Verify ZK proof attached to a block's consensus event.
-
-    Returns:
-        True if ZK proof is valid or not required, False otherwise
-    """
-    if not settings.ENABLE_ZK_PROOFS:
-        return True
-
-    zk_proof, details = _extract_zk_proof_data(block)
-
-    if zk_proof is None:
-        if settings.ZK_PROOF_REQUIRED_FOR_MAINCHAIN:
-            proof_events = [
-                event for event in block.to_event_list()
-                if event.get("event") == "proof_submission"
-            ]
-            if proof_events:
-                try:
-                    verifier = get_zk_verifier()
-                    for event in proof_events:
-                        metadata = event.get("metadata", {})
-                        encoded = event.get("zk_proof")
-                        if not isinstance(metadata, dict) or not isinstance(encoded, str):
-                            return False
-                        proof_bytes = bytes.fromhex(encoded)
-                        if not verifier.verify(proof_bytes, {
-                            "old_state_root": metadata.get("previous_merkle_root", ""),
-                            "new_state_root": metadata.get("latest_merkle_root", ""),
-                            "block_index": metadata.get("latest_block_index", 0),
-                            "sub_chain_name": event.get("sub_chain"),
-                        }):
-                            return False
-                except Exception:
-                    logger.exception("Could not verify proof submissions in block %s", block.index)
-                    return False
-                return True
-            logger.warning(
-                "Block %s: ZK proof required but missing",
-                block.index
-            )
-            return False
-        return True
-
-    try:
-        verifier = get_zk_verifier()
-        public_inputs = _build_public_inputs(
-            block, previous_block, details
-        )
-
-        zk_proof_bytes = bytes.fromhex(zk_proof)
-        return verifier.verify(zk_proof_bytes, public_inputs)
-
-    except Exception as e:
-        logger.error("ZK verification error in block %s: %s", block.index, e)
-        return False
+def _unfinalized_merkle_root(block: Block) -> str:
+    events = block.to_event_list()
+    unfinalized = events[: len(events) - len(_trailing_consensus_events(events))]
+    return calculate_merkle_from_list(unfinalized)

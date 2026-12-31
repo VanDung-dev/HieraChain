@@ -12,11 +12,32 @@ IPFS Integration:
 - Backward compatible with existing on-chain data
 """
 
-from typing import Any
+from collections.abc import Mapping
+from typing import Literal
 
-from pydantic import BaseModel, ConfigDict, Field, field_validator
+from pydantic import BaseModel, ConfigDict, Field, ValidationInfo, field_validator, model_validator
 
-from hierachain.serialization import dumps_json
+from hierachain.config.serialization import dumps_json
+
+
+def check_event_details(details: Mapping[str, object]) -> None:
+    # Check size (approximate via string conversion)
+    if len(dumps_json(details).encode("utf-8")) > 1024 * 1024:
+        raise ValueError("Event details exceed 1MB size limit")
+
+    stack: list[tuple[object, int]] = [(details, 1)]
+    while stack:
+        current, depth = stack.pop()
+        if depth > 10:
+            raise ValueError("Event details are too deeply nested (max depth 10)")
+        if isinstance(current, dict):
+            for val in current.values():
+                if isinstance(val, (dict, list)):
+                    stack.append((val, depth + 1))
+        elif isinstance(current, list):
+            for item in current:
+                if isinstance(item, (dict, list)):
+                    stack.append((item, depth + 1))
 
 
 class EventRequest(BaseModel):
@@ -27,7 +48,7 @@ class EventRequest(BaseModel):
     - On-chain: Provide 'details' as a dict (traditional approach)
     - Off-chain: Provide 'details_cid' as IPFS CID and 'details_nonce' for decryption
 
-    Note: If both 'details' and 'details_cid' are provided, 'details_cid' takes precedence.
+    Inline details and off-chain references are mutually exclusive.
     """
     model_config = ConfigDict(
         json_schema_extra={
@@ -58,9 +79,17 @@ class EventRequest(BaseModel):
     event_type: str = Field(
         ..., description="Type of event (e.g., 'operation_start', 'status_change')"
     )
+    event_id: str | None = Field(
+        None,
+        description="Client-supplied idempotency key; resend it with the original timestamp on retry",
+    )
+    timestamp: float | None = Field(
+        None,
+        description="Client-supplied event time; required for a byte-stable retry of an event_id",
+    )
 
     # On-chain data (traditional)
-    details: dict[str, Any] | None = Field(
+    details: dict[str, object] | None = Field(
         None,
         description="Event details stored on-chain (use for small payloads)"
     )
@@ -75,7 +104,7 @@ class EventRequest(BaseModel):
         validate_default=True,
         description="Encryption nonce (hex string) for decrypting IPFS data"
     )
-    details_metadata: dict[str, Any] | None = Field(
+    details_metadata: dict[str, object] | None = Field(
         None,
         description="Metadata used as AAD during encryption (must match for decryption)"
     )
@@ -90,36 +119,24 @@ class EventRequest(BaseModel):
         description="Cryptographic signature of the event payload"
     )
 
+    @model_validator(mode="after")
+    def validate_details_storage(self) -> "EventRequest":
+        if self.details is not None and self.details_cid is not None:
+            raise ValueError("Provide either details or details_cid")
+        return self
+
     @field_validator('details')
     @classmethod
-    def validate_details_integrity(cls, v: dict[str, Any] | None) -> dict[str, Any] | None:
+    def validate_details_integrity(cls, v: dict[str, object] | None) -> dict[str, object] | None:
         """Prevent deeply nested structures and oversized payloads."""
         if v is None:
             return v
-        
-        # Check size (approximate via string conversion)
-        if len(dumps_json(v).encode("utf-8")) > 1024 * 1024:
-            raise ValueError("Event details exceed 1MB size limit")
-
-        stack: list[tuple[Any, int]] = [(v, 1)]
-        while stack:
-            current, depth = stack.pop()
-            if depth > 10:
-                raise ValueError("Event details are too deeply nested (max depth 10)")
-            if isinstance(current, dict):
-                for val in current.values():
-                    if isinstance(val, (dict, list)):
-                        stack.append((val, depth + 1))
-            elif isinstance(current, list):
-                for item in current:
-                    if isinstance(item, (dict, list)):
-                        stack.append((item, depth + 1))
-
+        check_event_details(v)
         return v
 
     @field_validator('sender', 'signature')
     @classmethod
-    def validate_crypto_fields(cls, v: str | None, info: Any) -> str | None:
+    def validate_crypto_fields(cls, v: str | None, info: ValidationInfo) -> str | None:
         """Strict validation of sender and signature fields."""
         if v is None:
             return v
@@ -153,7 +170,7 @@ class EventRequest(BaseModel):
 
     @field_validator('details_nonce')
     @classmethod
-    def validate_nonce_with_cid(cls, v: str | None, info) -> str | None:
+    def validate_nonce_with_cid(cls, v: str | None, info: ValidationInfo) -> str | None:
         """Validate that nonce is provided when CID is present."""
         if info.data.get('details_cid') and not v:
             raise ValueError('details_nonce is required when details_cid is provided')
@@ -175,7 +192,7 @@ class EventResponse(BaseModel):
         json_schema_extra={
             "example": {
                 "success": True,
-                "message": "Event added to chain 'production_chain'",
+                "message": "Event queued for chain 'production_chain'",
                 "event_id": "production_chain_1_5"
             }
         }
@@ -184,6 +201,38 @@ class EventResponse(BaseModel):
     success: bool = Field(..., description="Whether the operation was successful")
     message: str = Field(..., description="Response message")
     event_id: str | None = Field(None, description="Generated event ID")
+
+
+class PayloadUploadRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    details: dict[str, object]
+    metadata: dict[str, object] | None = None
+
+    @field_validator("details", "metadata")
+    @classmethod
+    def validate_payload(cls, value: dict[str, object] | None) -> dict[str, object] | None:
+        if value is not None:
+            check_event_details(value)
+        return value
+
+
+class PayloadUploadResponse(BaseModel):
+    details_cid: str
+    details_nonce: str
+    details_metadata: dict[str, object] | None = None
+
+
+class EventStatusResponse(BaseModel):
+    chain_name: str
+    event_id: str
+    status: Literal["pending", "processing", "certified", "ordered", "rejected"]
+
+
+class ChannelEventStatusResponse(BaseModel):
+    channel_id: str
+    event_id: str
+    status: Literal["pending", "ordered"]
 
 
 class ChainInfoResponse(BaseModel):
@@ -212,7 +261,10 @@ class ProofSubmissionResponse(BaseModel):
             "example": {
                 "success": True,
                 "message": "Proof from 'ProductionChain' added to Main Chain",
-                "proof_id": "main_chain_5_2"
+                "proof_id": "PROOF-5",
+                "proof_hash": "4f4bb59f98bfce90b00534973d9186742cafc746a39e12ef15ed52dff03d67d6",
+                "main_chain_block_index": 5,
+                "sub_chain_block_index": 2,
             }
         }
     )
@@ -220,6 +272,9 @@ class ProofSubmissionResponse(BaseModel):
     success: bool = Field(..., description="Whether the operation was successful")
     message: str = Field(..., description="Response message")
     proof_id: str | None = Field(None, description="Generated proof ID")
+    proof_hash: str | None = None
+    main_chain_block_index: int | None = None
+    sub_chain_block_index: int | None = None
 
 
 class EntityTraceResponse(BaseModel):
@@ -249,7 +304,7 @@ class EntityTraceResponse(BaseModel):
     chains: list[str] = Field(
         ..., description="List of chains where the entity has events"
     )
-    events: list[dict[str, Any]] = Field(
+    events: list[dict[str, object]] = Field(
         ..., description="List of events for the entity across chains"
     )
 

@@ -19,7 +19,7 @@ We use the standard Fork & Pull workflow:
 2. Clone your fork to your local machine:
 
     ```bash
-    git clone https://github.com/VanDung-dev/HieraChain.git
+    git clone https://github.com/<your-username>/HieraChain.git
     cd HieraChain
     ```
 
@@ -60,7 +60,7 @@ To ensure consistency and philosophy of HieraChain, developers must ABSOLUTELY N
 * ❌ Use cryptocurrency terminology: Do not use words like `transaction`, `mining`, `coin`, `token`, `wallet`, `address`, `amount`, `fee`. Instead, use `event`, `entity_id`, `details`.
 * ❌ **Use `print()`**: Always use `logging.getLogger(__name__)`.
 * ❌ Direct DB access: Do not directly call `sqlite3` or `redis` outside the `adapters/database/` directory.
-* ❌ Skip Journal: Do not skip the `TransactionJournal` write step when setting up new ordering flows.
+* ❌ Skip Journal: Do not skip the `EventJournal` write step when setting up new ordering flows.
 * ❌ Store secrets in code: Always use environment variables or Secret Manager.
 
 ## Testing
@@ -78,7 +78,7 @@ HieraChain maintains high standards for code quality. All contributions must pas
 Run relevant test files sequentially using the repository environment:
 
 ```bash
-.venv/bin/python -m pytest tests/unit/test_reported_issue_regressions.py -v
+.venv/bin/python -m pytest tests/unit/regression/test_reported_issue_regressions.py -v
 ```
 
 Choose the file covering your change. Avoid running the entire suite at once because tests can contend for shared resources.

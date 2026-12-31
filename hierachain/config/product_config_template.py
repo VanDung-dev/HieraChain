@@ -14,7 +14,7 @@ PRODUCT_CONFIG_TEMPLATE = """# === HieraChain Product Auto-Configuration ===
 HRC_ENV=product
 
 # API Settings
-HRC_API_HOST=0.0.0.0
+HRC_API_HOST=127.0.0.1
 HRC_API_PORT=2661
 
 # ==================== DATABASE CONFIGURATION ====================
@@ -26,12 +26,13 @@ HRC_API_PORT=2661
 # Database Backend & Connection URL
 # Compose overrides these URLs per node (postgres-node1..postgres-node4).
 HRC_STORAGE_BACKEND=postgres
-DATABASE_URL=postgresql://hiera:hiera_password@postgres-node1:5432/hierachain
-HRC_DATABASE_URL=postgresql://hiera:hiera_password@postgres-node1:5432/hierachain
+DATABASE_URL=postgresql://hiera:CHANGE_ME@postgres-node1:5432/hierachain
+HRC_DATABASE_URL=postgresql://hiera:CHANGE_ME@postgres-node1:5432/hierachain
 # ==================== END DATABASE CONFIGURATION ====================
 
 # Security - Authentication (MANDATORY in production)
 HRC_AUTH_ENABLED=true
+HRC_PRIVATE_COLLECTION_KEY=
 # Set HRC_API_KEYS_FILE to a mounted JSON secret before starting production.
 # Set HRC_VALIDATOR_IDENTITY to a persistent node identity JSON file.
 # Set HRC_BLOCK_TRUSTED_KEYS_FILE to an operator-approved JSON map of node IDs to public keys.
@@ -39,13 +40,6 @@ HRC_AUTH_ENABLED=true
 # Security - CORS (Restricted in production)
 HRC_CORS_ALLOW_ALL=false
 HRC_CORS_ORIGINS=
-
-# Security - P2P Network
-HRC_P2P_TRUST_POLICY=strict
-HRC_P2P_REQUIRE_SIGNATURES=true
-
-# Security - HTTPS/HSTS
-HRC_HSTS_ENABLED=true
 
 # Security - Rate Limiting
 HRC_RATE_LIMIT=true
@@ -57,9 +51,6 @@ HRC_IPFS_ENABLED=false
 
 # IPFS Daemon API Address (multiaddr format)
 HRC_IPFS_HOST=/ip4/127.0.0.1/tcp/5001
-
-# Automatic Pinning to prevent garbage collection
-HRC_IPFS_AUTO_PIN=true
 
 # IPFS Request Timeout (seconds)
 HRC_IPFS_TIMEOUT=120

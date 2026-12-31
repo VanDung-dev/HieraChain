@@ -3,15 +3,18 @@ Key management commands.
 """
 
 import os
+from pathlib import Path
 
 import click
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 
-from hierachain.serialization import dumps_json, loads_json
+from hierachain.config.serialization import dumps_json, loads_json
+from hierachain.security.key_file import API_KEY_SCOPES, add_key_to_file, load_key_file, open_revocation_store
+from hierachain.security.key_manager import KeyManager
 
 
 @click.group()
-def key_group():
+def key_group() -> None:
     """Key management commands."""
 
 
@@ -28,13 +31,20 @@ def key_group():
     default='json',
     help='Output format (default: json)'
 )
-def generate(output: str, key_format: str) -> None:
+@click.option('--node-id', help='Write a complete node identity file for this node instead of a bare key pair')
+@click.option('--msp-id', default='default', show_default=True, help='Membership provider ID of the node identity')
+def generate(output: str, key_format: str, node_id: str | None, msp_id: str) -> None:
     """Generate a new Ed25519 key pair for validators."""
+    if node_id is not None and (key_format != 'json' or not node_id.strip() or not msp_id.strip()):
+        raise click.ClickException("A node identity needs the json format and non-blank IDs")
     key = Ed25519PrivateKey.generate()
     private_key = key.private_bytes_raw().hex()
     public_key = key.public_key().public_bytes_raw().hex()
 
-    data = {"private_key": private_key, "public_key": public_key}
+    data = (
+        {"private_key": private_key, "public_key": public_key} if node_id is None
+        else {"node_id": node_id, "msp_id": msp_id, "signing_key": private_key, "signing_public_key": public_key}
+    )
     payload = (
         dumps_json(data, indent=2).encode("utf-8")
         if key_format == 'json'
@@ -49,6 +59,8 @@ def generate(output: str, key_format: str) -> None:
 
     click.echo(f"Key pair generated and saved to: {output}")
     click.echo(f"Public Key: {public_key}")
+    if node_id is not None:
+        click.echo(f"Entry for HRC_BLOCK_TRUSTED_KEYS_FILE: {dumps_json({node_id: public_key})}")
 
 
 def _read_key_file(input_file: str) -> dict[str, str]:
@@ -57,15 +69,17 @@ def _read_key_file(input_file: str) -> dict[str, str]:
         with open(input_file, 'rb') as file:
             payload = file.read()
         if payload.lstrip().startswith(b'{'):
-            data = loads_json(payload)
+            data: object = loads_json(payload)
             if not isinstance(data, dict):
                 raise ValueError("Expected a key object")
         else:
             private_key, public_key = payload.decode('ascii').splitlines()
             data = {"private_key": private_key, "public_key": public_key}
-        if not isinstance(data.get('private_key'), str) or not isinstance(data.get('public_key'), str):
+        private_key = data.get("private_key", data.get("signing_key"))
+        public_key = data.get("public_key", data.get("signing_public_key"))
+        if not isinstance(private_key, str) or not isinstance(public_key, str):
             raise ValueError("Expected private_key and public_key strings")
-        return data
+        return {"private_key": private_key, "public_key": public_key}
     except (OSError, UnicodeError, ValueError) as exc:
         raise click.ClickException(f"Could not read key file {input_file}: {exc}") from exc
 
@@ -112,3 +126,63 @@ def verify(input_file: str) -> None:
     except (KeyError, ValueError) as e:
         click.echo(f"Invalid key file format: {e}", err=True)
         raise click.Abort()
+
+
+_keys_file_option = click.option(
+    '--file', '-f',
+    'keys_file',
+    envvar='HRC_API_KEYS_FILE',
+    required=True,
+    type=click.Path(dir_okay=False, path_type=Path),
+    help='API key file of the server (default: HRC_API_KEYS_FILE)'
+)
+
+
+@key_group.command('create-api-key')
+@click.option('--user-id', required=True, help='User that the key authenticates')
+@click.option(
+    '--permission', '-p',
+    'permissions',
+    multiple=True,
+    required=True,
+    type=click.Choice(API_KEY_SCOPES),
+    help='Permission scope; repeat for several'
+)
+@click.option('--expires-in-days', type=click.IntRange(min=1), help='Days until the key expires (default: never)')
+@_keys_file_option
+def create_api_key(
+    user_id: str, permissions: tuple[str, ...], expires_in_days: int | None, keys_file: Path,
+) -> None:
+    """Create an API key and add it to the server's key file."""
+    if not user_id.strip():
+        raise click.ClickException("--user-id must not be blank")
+    expires_in = expires_in_days * 86400 if expires_in_days is not None else None
+    try:
+        api_key = add_key_to_file(keys_file, user_id, list(dict.fromkeys(permissions)), expires_in)
+    except (OSError, RuntimeError) as exc:
+        raise click.ClickException(f"Could not update {keys_file}: {exc}") from exc
+    click.echo(f"API key for {user_id} added to {keys_file}. A running server loads it on the next request.", err=True)
+    click.echo(api_key)
+
+
+@key_group.command('revoke-api-key')
+@click.option('--user-id', help='Revoke every key of this user; without it, one key is asked for')
+@_keys_file_option
+def revoke_api_key(user_id: str | None, keys_file: Path) -> None:
+    """Revoke API keys; running servers that share the revocation store reject them at once."""
+    try:
+        records = load_key_file(keys_file)
+        revoked: list[str]
+        if user_id is not None:
+            revoked = [api_key for api_key, record in records.items() if record["user_id"] == user_id]
+        else:
+            entered: str = click.prompt("API key", hide_input=True)
+            revoked = [entered] if entered in records else []
+        if not revoked:
+            raise click.ClickException("No matching API key in the key file")
+        manager = KeyManager(storage_backend=records, revocation_store=open_revocation_store())
+        for api_key in revoked:
+            manager.revoke_key(api_key)
+    except (OSError, RuntimeError) as exc:
+        raise click.ClickException(f"Could not revoke: {exc}") from exc
+    click.echo(f"Revoked {len(revoked)} API key(s)")

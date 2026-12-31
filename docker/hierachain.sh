@@ -68,15 +68,20 @@ echo "========================================"
 case "$COMMAND" in
   setup)
     if $K8S; then
+      configure_k8s_hospital_api_keys
+      require_hospital_api_keys
+      check_hospital_api_keys
       ensure_keys
       build_image
       if $FORCE; then down_cluster; fi
       deploy_k8s
       wait_nodes_healthy
     else
+      configure_docker_hospital_api_keys setup
+      require_hospital_api_keys
+      check_hospital_api_keys
       generate_keys
       generate_identities
-      discover_nodes
       build_image
       down_cluster
       echo ""; echo "[4/6] Starting cluster..."
@@ -91,8 +96,18 @@ case "$COMMAND" in
     ;;
 
   stress)
-    if [ "$K8S" = false ]; then
-      ensure_stress_api_key
+    if $K8S; then
+      if ! $REUSE; then configure_k8s_hospital_api_keys; fi
+    else
+      if $REUSE; then
+        configure_docker_hospital_api_keys
+      else
+        configure_docker_hospital_api_keys setup
+      fi
+    fi
+    if [ "$K8S" = false ] || [ "$REUSE" = false ]; then
+      require_hospital_api_keys
+      check_hospital_api_keys
     fi
     ensure_keys
     if [ "$REUSE" = false ]; then
@@ -117,6 +132,7 @@ case "$COMMAND" in
     ;;
 
   down)
+    if ! $K8S; then configure_docker_hospital_api_keys; fi
     down_cluster
     ;;
 

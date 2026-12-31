@@ -30,18 +30,14 @@ import json
 import os
 from pathlib import Path
 
-import zmq
-from hierachain.security.security_utils import KeyPair
+from hierachain.core.cryptographic import KeyPair
 
 signing = KeyPair.generate()
-transport_public, transport_secret = zmq.curve_keypair()
 identity = {
     "node_id": "local-node",
     "msp_id": "LocalMSP",
     "signing_key": signing.private_key,
     "signing_public_key": signing.public_key,
-    "transport_public_key": transport_public.decode(),
-    "transport_secret_key": transport_secret.decode(),
 }
 for filename, data in (
     ("identity.json", identity),
@@ -52,7 +48,7 @@ for filename, data in (
         json.dump(data, output)
 ```
 
-Set these variables in the same terminal **before importing HieraChain**. This POSIX shell example disables dotenv loading, P2P and API authentication only for an isolated local demonstration:
+Set these variables in the same terminal **before importing HieraChain**. This POSIX shell example disables dotenv loading and API authentication only for an isolated local demonstration:
 
 ```bash
 export HRC_ENV=dev
@@ -62,9 +58,7 @@ export DATABASE_URL=sqlite:///local-ledger.db
 export HRC_VALIDATOR_IDENTITY="$PWD/identity.json"
 export HRC_BLOCK_TRUSTED_KEYS_FILE="$PWD/trusted_block_keys.json"
 export HRC_NODE_ID=local-node
-export HRC_P2P_ENABLED=false
 export HRC_AUTH_ENABLED=false
-export HRC_ENABLE_ZK_PROOFS=false
 export HRC_MAINCHAIN_CONSENSUS=proof_of_authority
 export HRC_BLOCK_INTERVAL=0
 ```
@@ -81,6 +75,7 @@ try:
     assert manager.create_sub_chain("supply_chain", "supply_chain")
     chain = manager.get_sub_chain("supply_chain")
     assert chain.register_entity("PROD-001", {"product": "sample"})
+    chain.flush_pending_and_finalize(timeout=10.0)
     assert manager.start_operation(
         "supply_chain", "PROD-001", "production_start", {"quantity": 100}
     )
@@ -94,9 +89,9 @@ finally:
     manager.close()
 ```
 
-`start_operation()` acknowledges submission to ordering. `flush_pending_and_finalize()` drains pending work; the entity query verifies the business event reached a finalized block. Proof submission must succeed after durable MainChain storage and readback. `close()` releases owned orderers and storage. Use a different chain name when extending an existing ledger.
+A new entity can be used once the block with its registration is committed, so the example flushes before `start_operation()`. `start_operation()` acknowledges submission to ordering. `flush_pending_and_finalize()` drains pending work; the entity query verifies the business event reached a finalized block. Proof submission must succeed after durable MainChain storage and readback. `close()` releases owned orderers and storage. Use a different chain name when extending an existing ledger.
 
-PoA defaults to no additional block-spacing delay (`HRC_BLOCK_INTERVAL=0`). Sub-Chain ordering still batches up to 50 events or waits up to 1 second by default. PoF retains its separate 5-second interval configuration.
+PoA defaults to zero additional block spacing (`HRC_BLOCK_INTERVAL=0`). Sub-Chain ordering defaults to batches of 50 events and a 1-second timeout. For versioned sharing between organizations, configure [PoF](../consensus/pof.md) on top of PoA.
 
 ## Start the API
 

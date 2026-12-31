@@ -26,11 +26,11 @@ Arrow `EVENT_SCHEMA` được định nghĩa trong `hierachain/core/block.py`.
 
 ### Dữ liệu đầu vào REST
 
-`EventRequest` trong `hierachain/api/ledger/schemas.py` yêu cầu `entity_id` và `event_type`. Trường tùy chọn gồm `details`, `details_cid`, `details_nonce`, `details_metadata`, `sender` và `signature`. Schema không có trường `timestamp`. Ledger API ánh xạ `event_type` sang trường nội bộ `event` và gán thời gian hiện tại của server.
+`EventRequest` trong `hierachain/api/ledger/schemas.py` yêu cầu `entity_id` và `event_type`. Trường tùy chọn gồm `event_id`, `timestamp`, `details`, `details_cid`, `details_nonce`, `details_metadata`, `sender` và `signature`. Ledger API ánh xạ `event_type` sang trường nội bộ `event`. API dùng thời gian hiện tại của server khi thiếu `timestamp` và tạo ID khi thiếu `event_id`.
 
-Lược đồ Arrow bảy cột không có cột riêng cho `signature`, `zk_proof` hay `zk_public_inputs`. Trường JSON bổ sung vẫn có thể được lưu trong byte chuẩn hóa của sự kiện; riêng việc có trường đó không chứng minh rằng dữ liệu đã được xác minh mật mã.
+Lược đồ Arrow bảy cột không có cột riêng cho `signature`. Trường JSON bổ sung vẫn có thể được lưu trong byte chuẩn hóa của sự kiện; riêng việc có trường đó không chứng minh rằng dữ liệu đã được xác minh mật mã.
 
-HTTP SDK gửi dữ liệu sự kiện của bên gọi đến Ledger API dưới dạng JSON. SDK không bọc dữ liệu trong một đối tượng có chữ ký riêng hay tạo bằng chứng ZK. Việc gửi bằng chứng MainChain và ký header khối có quy tắc xác thực riêng.
+HTTP SDK gửi dữ liệu sự kiện của bên gọi đến Ledger API dưới dạng JSON. SDK không bọc dữ liệu trong một đối tượng có chữ ký riêng. Việc gửi bằng chứng MainChain và ký header khối có quy tắc xác thực riêng.
 
 ## Khối
 
@@ -41,7 +41,7 @@ HTTP SDK gửi dữ liệu sự kiện của bên gọi đến Ledger API dướ
 | `index` | Vị trí khối trong chuỗi |
 | `timestamp` | Thời điểm tạo khối |
 | `previous_hash` | Hash của khối trước |
-| `nonce` | Trường header được đưa vào tuần tự hóa và tính hash; PoA/PoF không dùng trường này cho đồng thuận dựa trên công việc tính toán |
+| `nonce` | Trường header được đưa vào tuần tự hóa và tính hash |
 | `merkle_root` | Gốc được tính từ các sự kiện của khối |
 | `hash` | Hash đã tính của khối |
 | `creator_id` | Danh tính nút ký khối |
@@ -56,8 +56,8 @@ Các trường header không phải một lược đồ sự kiện Arrow bổ s
 3. Bộ xử lý nền chứng nhận và gom sự kiện thành lô. Block manager gán chỉ số và liên kết khối, chạy bước hoàn tất đồng thuận, ký header và lưu khối bền vững trước khi xếp hàng cho consumer của Sub-Chain.
 4. Consumer xác thực và áp dụng nguyên trạng khối đã lưu, cập nhật WorldState và kiểm tra đã đến lúc gửi bằng chứng hay chưa.
 
-Xem [Gửi sự kiện](../workflows/event-submission.md) để biết cách xử lý lỗi. BFT là triển khai thư viện riêng; runtime MainChain/SubChain chọn PoA hoặc PoF.
+Xem [Gửi sự kiện](../workflows/event-submission.md) để biết cách xử lý lỗi. Sub-Chain dùng PoA. MainChain dùng PoA, hoặc PoF khi nhiều node dùng chung.
 
 ## Tuần tự hóa và truyền tải
 
-REST dùng JSON. Bảng sự kiện nội bộ và nhật ký sự kiện dùng biểu diễn Arrow với byte sự kiện chuẩn hóa để kiểm tra tính toàn vẹn. Mã truyền thông mạng nằm trong `hierachain/network/`; gói không cung cấp truyền tải Protobuf/gRPC. Không nên suy ra giao thức truyền tải từ định dạng bảng sự kiện.
+REST dùng JSON. Bảng sự kiện nội bộ và nhật ký sự kiện dùng biểu diễn Arrow với byte sự kiện chuẩn hóa để kiểm tra tính toàn vẹn. Các node giao tiếp qua HTTP với body JSON: `hierachain/network/remote_anchor.py` gửi proof tới MainChain từ xa, còn `hierachain/consensus/pof_client.py` gọi các thành viên PoF khác.

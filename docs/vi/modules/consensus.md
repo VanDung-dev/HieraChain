@@ -1,6 +1,6 @@
 ---
 title: "Module đồng thuận"
-description: "Hoàn tất khối PoA/PoF, sắp thứ tự sự kiện cục bộ và thành phần PBFT riêng."
+description: "Hoàn tất block PoA, xác minh liên kết PoF và ordering event cục bộ."
 icon: material/handshake
 ---
 
@@ -8,7 +8,7 @@ icon: material/handshake
 
 ## Phạm vi
 
-Module cung cấp cơ chế hoàn tất khối PoA và PoF, dịch vụ sắp thứ tự sự kiện và thư viện BFT riêng. Các thành phần có quy tắc xác thực và yêu cầu tích hợp khác nhau.
+Module cung cấp đồng thuận PoA và ordering event cục bộ. Module cũng cung cấp lớp liên kết PoF trên các node PoA, với endorsement của leader luân phiên được thêm trên chữ ký creator PoA của từng block ([Lớp liên kết PoF trên PoA](../consensus/pof-linking.md)). Chia sẻ dưới quyền bên phát hành nằm ở [luồng federation phân cấp](../consensus/pof.md).
 
 ## Thành phần
 
@@ -16,10 +16,9 @@ Module cung cấp cơ chế hoàn tất khối PoA và PoF, dịch vụ sắp th
 |:-----------|:--------|:-----------|
 | Ordering Service | Ghi nhật ký, xếp hàng, chứng nhận và gom lô sự kiện cục bộ; ký và lưu khối trước khi xếp hàng cho consumer | [Ordering](../consensus/ordering.md) |
 | PoA | Kiểm tra thành viên authority đã đăng ký, chữ ký khối và giãn cách timestamp tùy chọn | [PoA](../consensus/poa.md) |
-| PoF | Kiểm tra thành viên liên minh, leader theo lịch và chữ ký hoàn tất của leader; xác minh chữ ký quorum là helper riêng | [PoF](../consensus/pof.md) |
-| BFT | Chạy các pha PBFT với `n >= 3f + 1`; bên gọi cung cấp khóa ký, truyền tải và tích hợp ứng dụng | [BFT](../consensus/bft_consensus.md) |
+| Liên kết PoF | Thay leader không hoạt động sau lượt của nó và chỉ chốt block khi đủ quorum bỏ phiếu. Kiểm tra thành viên có hiệu lực tại height của block, leader theo lịch và endorsement của leader; quorum đếm các endorsement hợp lệ khác nhau trên thành viên đó. | [Lớp liên kết PoF trên PoA](../consensus/pof-linking.md) |
 
-Khôi phục ordering dùng nhật ký cục bộ bền vững. Nó không bầu chọn cụm orderer nhân bản hay tự động chuyển dịch vụ khi lỗi. Các thiết lập đồng thuận MainChain/Sub-Chain không chọn BFT.
+Khôi phục ordering dùng nhật ký cục bộ bền vững. Nó không bầu chọn cụm orderer nhân bản hay tự động chuyển dịch vụ khi lỗi.
 
 ## Luồng ordering
 
@@ -27,23 +26,22 @@ Khôi phục ordering dùng nhật ký cục bộ bền vững. Nó không bầu
 graph TD
     A[Event Submission] --> B[Journal and Queue]
     B --> C[Certification and Batching]
-    C --> D[Configured PoA or PoF Finalizer]
+    C --> D[PoA Finalizer]
     D --> E[Sign Header and Persist Block]
     E --> F[Commit Queue]
     F --> G[Sub-Chain Consumer and WorldState]
-    H[Explicit BFT Caller] --> I[Separate PBFT Component]
 ```
 
 ID lần gửi xác nhận nhật ký/hàng đợi đã tiếp nhận. Consumer xác thực và áp dụng khối đã lưu sau đó; phản hồi tiếp nhận không xác nhận khối đã hoàn tất.
 
 ## Cấu hình phân cấp
 
-MainChain mặc định dùng PoA. `HRC_MAINCHAIN_CONSENSUS` chọn PoA hoặc PoF và dùng `HRC_CONSENSUS_TYPE` khi không được đặt. Sub-Chain mặc định dùng PoA và dùng `config` Python riêng để chọn PoF. `BFT_ENABLED` không nối BFT vào luồng của hai loại chuỗi.
+MainChain mặc định dùng PoA, còn Sub-Chain luôn dùng PoA. Đặt `HRC_MAINCHAIN_CONSENSUS` hoặc biến dự phòng `HRC_CONSENSUS_TYPE` thành `proof_of_federation` khi nhiều node phải cùng thống nhất một MainChain.
 
-Cấp danh tính ký đầy đủ và khóa khối tin cậy đã được phê duyệt trước khi tạo chuỗi. PoF còn cần thống nhất thành viên liên minh và khóa công khai validator giữa các nút. Xem [Cơ chế đồng thuận](../workflows/consensus_mechanisms.md) và [Khởi động nhanh](../getting-started/quickstart.md).
+Cấp danh tính ký đầy đủ và khóa block tin cậy trước khi tạo chain. Xác minh liên kết PoF cũng cần khóa công khai bắt buộc, duy nhất cho từng validator, với thành viên có hiệu lực từ height đã cấu hình. Xem [Lớp liên kết PoF trên PoA](../consensus/pof-linking.md), [Cơ chế đồng thuận](../workflows/consensus_mechanisms.md) và [Bắt đầu nhanh](../getting-started/quickstart.md).
 
 ## Liên quan
 
 * [Module phân cấp](./hierarchical.md)
-* [Mạng](./network.md)
-* [Giảm thiểu lỗi](./error-mitigation.md)
+* [Neo proof từ xa](../workflows/proof-anchoring.md)
+* [Giảm thiểu lỗi](./journal.md)

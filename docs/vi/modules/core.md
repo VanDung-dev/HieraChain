@@ -52,20 +52,37 @@ TTL được xử lý khi dùng cache: đọc từ chối entry hết hạn; ghi
 
 Bảng Arrow có các cột metadata để lọc và cột nhị phân `data` chứa byte JSON chuẩn hóa của sự kiện. `to_event_list()` giải mã các byte đó để giữ kiểu JSON và details lồng nhau. Xem [Mô hình dữ liệu](../reference/data-models.md) để biết lược đồ bảy cột.
 
-`calculate_hash()` băm `index`, `timestamp`, `previous_hash`, `nonce`, `merkle_root` và `creator_id`. Chữ ký và bảng sự kiện không phải các trường header được băm trực tiếp; Merkle root gắn byte sự kiện với header.
+`calculate_hash()` băm `index`, `timestamp`, `previous_hash`, `nonce`, `merkle_root` và `creator_id`. Danh sách trường header, encoding JSON chuẩn hóa và digest SHA-256 được tập trung trong `hierachain/core/block_contract.py` (`BLOCK_CONTRACT_VERSION = 1`); `Block.calculate_hash()` ủy quyền cho module này và cho hash giống từng byte. Chữ ký và bảng sự kiện không phải các trường header được băm trực tiếp; Merkle root gắn byte sự kiện với header.
 
 ```python
 # Query events by entity on a Block instance
 entity_events = block.get_events_by_entity("PROD-123")
 ```
 
+## Đọc theo trang các event đã chốt {#finalized-event-pages}
+
+`Blockchain.get_event_page()` trả các event đã chốt theo thứ tự ledger. Có thể lọc theo ID entity, loại event, khoảng thời gian tính cả hai đầu mút và kích thước trang. Mỗi dòng có `block_index`, `event_index` và payload `event` độc lập. Truyền cặp `(block_index, event_index)` của dòng cuối vào `after` để đọc tiếp từ vị trí đó.
+
+```python
+page = chain.get_event_page(entity_id="PROD-123", limit=20)
+if page:
+    last = page[-1]
+    next_page = chain.get_event_page(
+        entity_id="PROD-123",
+        limit=20,
+        after=(last["block_index"], last["event_index"]),
+    )
+```
+
+Chuỗi chọn chỉ mục theo entity hoặc loại event có tập bản ghi nhỏ nhất. Khi không có chỉ mục phù hợp, quá trình đọc lọc metadata Arrow trước khi giải mã payload event. Event đang chờ nằm ngoài danh sách đã chốt.
+
 ## Cơ chế khóa của Blockchain
 
-`Blockchain.lock` là khóa tái nhập, cho phép phương thức như `finalize_block()` gọi phương thức khác cũng dùng khóa trong cùng một luồng. Các khối `with self.lock` nội bộ chờ lấy khóa mà không đặt timeout. Lớp này không có `safe_lock(timeout)`, bộ phát hiện deadlock hay callback báo tranh chấp khóa. `get_events_by_filter()` duyệt chuỗi mà không lấy khóa; bên gọi cần phối hợp truy cập nếu muốn có góc nhìn nhất quán trong lúc ghi đồng thời.
+`Blockchain.lock` là khóa tái nhập, cho phép phương thức như `finalize_block()` gọi phương thức khác cũng dùng khóa trong cùng một luồng. Các khối `with self.lock` nội bộ chờ lấy khóa mà không đặt timeout. `get_events_by_filter()` giữ khóa trong lúc duyệt toàn bộ chuỗi, nên ưu tiên `get_event_page()` với chuỗi dài.
 
 ## Thực thi
 
-Phép tính hash khối và Merkle root chạy đồng bộ. Core không tạo worker pool. `verify_batch_signatures()` trong `hierachain/security/security_utils.py` dùng thread pool dùng chung cho lô từ bốn chữ ký; cơ chế này không làm phép băm khối hay kiểm tra toàn vẹn toàn chuỗi chạy song song.
+Phép tính hash khối và Merkle root chạy đồng bộ. Core không tạo worker pool. `verify_batch_signatures()` trong `hierachain/core/cryptographic.py` dùng thread pool dùng chung cho lô từ bốn chữ ký; cơ chế này không làm phép băm khối hay kiểm tra toàn vẹn toàn chuỗi chạy song song.
 
 ## Liên quan
 
@@ -81,6 +98,6 @@ Timestamp block được truyền rõ là `0` được giữ nguyên khi seriali
 
 ### Serialization JSON
 
-`hierachain.serialization` dùng `json` chuẩn của Python. Hàm ghi từ chối số không hữu hạn thay vì chuyển thành `null`; hàm đọc từ chối `NaN`, `Infinity` và số vượt khoảng biểu diễn float. Số nguyên giữ độ chính xác của số nguyên Python trong giới hạn chuyển đổi đã cấu hình. Đầu ra UTF-8 dùng dạng gọn; payload digest và chữ ký sắp xếp khóa object. Object không được hỗ trợ yêu cầu serializer được cấu hình rõ ở những thành phần đã hỗ trợ cơ chế này.
+`hierachain.config.serialization` dùng `json` chuẩn của Python. Hàm ghi từ chối số không hữu hạn thay vì chuyển thành `null`; hàm đọc từ chối `NaN`, `Infinity` và số vượt khoảng biểu diễn float. Số nguyên giữ độ chính xác của số nguyên Python trong giới hạn chuyển đổi đã cấu hình. Đầu ra UTF-8 dùng dạng gọn; payload digest và chữ ký sắp xếp khóa object. Object không được hỗ trợ yêu cầu serializer được cấu hình rõ ở những thành phần đã hỗ trợ cơ chế này.
 
-Mã hóa chuẩn hóa là một phần của quy tắc toàn vẹn cho hash, event ID, Merkle root, chữ ký, AAD metadata mã hóa và nội dung IPFS tải lên. Thay đổi cách encoder biểu diễn số có thể làm các byte này khác nhau dù giá trị sau giải mã bằng nhau. Root và chữ ký lịch sử không tự được viết lại hay chấp nhận qua encoder fallback. Cần phối hợp thay đổi encoder giữa các node và xác minh lịch sử hiện có trước khi migration. Digest request BFT cũng dùng helper `dumps_canonical_json()` chung. Giá trị thập phân cần tính toán chính xác và định danh lớn dùng chung với client có giới hạn độ chính xác cần schema chuỗi hoặc số nguyên rõ ràng.
+Mã hóa chuẩn hóa là một phần của quy tắc toàn vẹn cho hash, event ID, Merkle root, chữ ký, AAD metadata mã hóa và nội dung IPFS tải lên. Thay đổi cách encoder biểu diễn số có thể làm các byte này khác nhau dù giá trị sau giải mã bằng nhau. Root và chữ ký lịch sử không tự được viết lại hay chấp nhận qua encoder fallback. Cần phối hợp thay đổi encoder giữa các node và xác minh lịch sử hiện có trước khi migration. Giá trị thập phân cần tính toán chính xác và định danh lớn dùng chung với client có giới hạn độ chính xác cần schema chuỗi hoặc số nguyên rõ ràng.

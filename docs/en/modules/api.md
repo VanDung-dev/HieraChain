@@ -1,6 +1,6 @@
 ---
 title: "API Module"
-description: "Multi-protocol API system: REST ledger/business/admin, GraphQL and WebSocket. Multi-layer security integration and IPFS data management."
+description: "Multi-protocol API system: REST ledger/business/admin and WebSocket. Multi-layer security integration and IPFS data management."
 icon: material/api
 ---
 
@@ -8,16 +8,15 @@ icon: material/api
 
 ## Overview
 
-The API module handles communication between external clients and the HieraChain core. It is built on FastAPI and supports REST, GraphQL, and WebSocket. Performance is the main design goal, so the same service can serve all three protocols without separate deployments.
+The API module handles communication between external clients and the HieraChain core. It is built on FastAPI and supports REST and WebSocket. Performance is the main design goal, so the same service can serve both protocols without separate deployments.
 
 ### Core components
 
-Importing API client helpers, such as `hierachain.api.storage.ipfs_client`, does not create the server application. The `app` and `create_app` exports load the server when requested; production authentication requirements remain enforced. API lifespan shutdown closes its hierarchy manager and resets the lazy manager/tracer providers, including cleanup after a P2P startup failure.
+Importing API client helpers, such as `hierachain.api.storage.ipfs_client`, does not create the server application. The `app` and `create_app` exports load the server when requested; production authentication requirements remain enforced. API lifespan shutdown closes its hierarchy manager and resets the lazy manager/tracer providers, including after a failed startup.
 
 * FastAPI server (`server.py`) is the entry point. It sets up middleware, authentication, and routers.
-* Versioned REST API has three groups (ledger, business, admin) for core operations, business features, and system administration.
-* GraphQL endpoint offers flexible field selection with depth and complexity limits.
-* WebSocket gateway manages subscriptions and broadcast helpers; the application must connect ledger events to those helpers.
+* The REST API has three groups (ledger, business, admin) for core operations, business features, and system administration. Nodes also call each other through `/internal/pof/*` and `/internal/mainchain/anchors`.
+* The WebSocket gateway checks read access when delivering subscriptions. Sub-Chains use `broadcast_event()`, and channels use `broadcast_channel_event()`. Block commits are not announced.
 * IPFS integration handles off-chain data with AES-256-GCM encryption. Large payloads stay off chain and only the CID is stored on chain.
 
 ## Architecture and security
@@ -32,16 +31,16 @@ The API uses layered middleware. Each request passes through the same checks bef
 
 ### Rate limiting
 
-Rate limiting counts requests per key and supports two backends:
+Rate limiting counts requests per client IP address and supports two backends (`HRC_RATE_LIMIT_BACKEND`):
 
 * In-memory for single-node deployments.
 * Redis for clusters where counters must stay in sync.
 
-The default limit is 100 requests per minute, configured with `HRC_RATE_LIMIT_RPM`.
+Rate limiting is on by default only in production; set `HRC_RATE_LIMIT=true` elsewhere. The default limit is 100 requests per minute, configured with `HRC_RATE_LIMIT_RPM`.
 
 ### Authentication
 
-`APIKeyVerifier` checks the `X-API-Key` header for HTTP and WebSocket access. Production requires `HRC_AUTH_ENABLED=true` and a provisioned `HRC_API_KEYS_FILE`; dev/test can disable authentication. With authentication enabled, GraphQL checks scopes for every operation: chain and block queries require `chains`, event queries and `addEvent` require `events`, and a block query that selects nested events requires both scopes. WebSocket streams contain both block and event messages, so connecting and subscribing requires `chains` and `events` (or `all`). Production GraphQL and WebSocket requests fail closed if the app has no enabled verifier or the verifier returns no auth context.
+`APIKeyVerifier` checks the `X-API-Key` header for HTTP and WebSocket access. Production requires `HRC_AUTH_ENABLED=true` and a provisioned `HRC_API_KEYS_FILE`; dev/test can disable authentication. Connecting to the WebSocket and subscribing requires `chains` and `events` (or `all`). Production WebSocket requests fail closed if the app has no enabled verifier or the verifier returns no auth context.
 
 ## REST API reference
 
@@ -49,65 +48,46 @@ The default limit is 100 requests per minute, configured with `HRC_RATE_LIMIT_RP
 
 These endpoints interact directly with ledger state:
 
-* `GET /api/ledger/health` checks node health.
-* `GET /api/ledger/network/ping/{target_id}` sends a direct ping to a target peer.
+* `GET /api/ledger/health` checks that the process answers; `GET /api/ledger/ready` also checks the database, disk, journals, ordering and recovery.
 * `GET /api/ledger/chains` lists Main Chains and Sub-Chains.
-* `POST /api/ledger/chains/{chain_name}/create` provisions a new sub-chain.
+* `POST /api/ledger/chains/{chain_name}/create` provisions a new sub-chain and requires an authenticated user with `chains:manage`.
 * `GET /api/ledger/chains/{chain_name}/stats` retrieves block, event, and proof counts.
-* `POST /api/ledger/chains/{chain_name}/events` submits an event, offloading oversized payloads to IPFS. A supplied `details_cid` requires a nonempty, 24-character hexadecimal `details_nonce`; omission or null returns HTTP 422. The API preserves the signing identity as `sender` for ordering verification and keeps `submitted_by` for attribution. Legacy signatures cover `details.payload` when it is a string; the submission acknowledgement precedes certification.
-* `POST /api/ledger/chains/{chain_name}/submit-proof` submits cryptographic proofs from a sub-chain to the main chain.
+* `POST /api/ledger/chains/{chain_name}/events` submits an event. To keep a large payload off chain, first send it to `POST /api/ledger/chains/{chain_name}/payloads`, which encrypts it, stores it on IPFS and returns the CID fields for the event. Optional `event_id` and `timestamp` let a retry reuse the ordering idempotency key instead of appending a duplicate. A supplied `details_cid` requires a nonempty, 24-character hexadecimal `details_nonce`; omission or null returns HTTP 422. When a signature is supplied, the API verifies it over the canonical request payload, retains `signature_content`, and preserves the signing identity as `sender`; `submitted_by` is the authenticated API-key user. Production rejects unsigned events with HTTP 422. Legacy signatures cover `details.payload` when it is a string; the submission acknowledgement precedes certification.
+* `GET /api/ledger/chains/{chain_name}/events/status?event_id={event_id}` returns `chain_name`, `event_id`, and `status`. It requires the `chains` API scope and read permission on the Sub-Chain. `pending`, `processing`, and `certified` are intermediate states. `ordered` means a block containing the event is durably stored, and `rejected` means ordering rejected the event. The endpoint returns HTTP 404 for an unknown event when ordering is available, or HTTP 503 when an unresolved status cannot be determined during recovery or maintenance.
+* `GET /api/ledger/channels/{channel_id}/events/status?event_id={event_id}` returns `channel_id`, `event_id`, and `status`. It requires the `chains` API scope and Channel read permission. `pending` identifies an event awaiting its signed block and `ordered` identifies an event in a stored block. Channel submission returns an ID even when the request omits one.
+* `POST /api/ledger/chains/{chain_name}/submit-proof` returns the durable `proof_id`, `proof_hash`, `main_chain_block_index`, and `sub_chain_block_index` where available.
+  It returns HTTP 202 when a PoF MainChain has queued the proof until this node's turn, and HTTP 409 when a conflicting MainChain anchor prevents confirmation of the requested Sub-Chain tip.
+  Once the MainChain proof is durable, a delayed acknowledgement on the Sub-Chain can be retried independently of the HTTP receipt.
 * `GET /api/ledger/chains/{chain_name}/blocks` lists blocks with pagination and optional CID decoding.
 * `GET /api/ledger/chains/{chain_name}/blocks/{index_or_hash}` fetches a single block by index or hash.
 * `GET /api/ledger/entities/{id}/trace` traces an entity across the chain hierarchy.
+
+See the [ledger write and recovery contract](../workflows/ledger-write-contract.md) for scoped identity, HTTP 409 on conflicting retries, and durable acknowledgement.
 
 ### business: enterprise features
 
 These endpoints support business workflows:
 
-* Channels create private communication paths between organizations (`POST /api/business/channels`).
-* Private collection metadata can be managed, but `POST /api/business/private-data` currently returns HTTP 501 because this API has no private-data store. It does not accept inline values or IPFS references as stored data.
-* Domain contracts register metadata; `POST /api/business/contracts/execute` returns HTTP 501 because the execution engine is not implemented.
-* Organizations register and manage identities through MSP.
+* Channels create private communication paths between organizations (`POST /api/business/channels`). Private collections are managed per channel (`POST /api/business/channels/{channel_id}/private-collections`), require `channels:manage`, and are delegated to `Channel.create_private_collection(...)`.
+* Organizations and members register through the hierarchical organization service (`POST /api/business/organizations`, `POST /api/business/organizations/{org_id}/members`).
 
 ### admin: system and admin
 
 These endpoints are for node and system operations:
 
-* `POST /api/admin/verify-identity` lets a node sign a challenge to prove its identity.
-* `GET /api/admin/status` is exempt from API-key authentication and returns uptime, chain counts, version, and a hardcoded license flag.
+* `POST /api/admin/verify-identity` lets a node sign a 1–256 character hex challenge to prove its identity. It requires the `chains` and `admin` permissions; attempts are limited to 10 per minute per client IP, per API process unless a shared state store is configured.
+* `GET /api/admin/status` requires the `admin` permission and returns the status, version, number of active Sub-Chains and uptime.
+* `GET /api/admin/reconciliation` requires the `admin` permission and returns the latest check of stored ledger data.
+* `POST /api/admin/maintenance/run` requires `chains:manage`, submits the pending proofs of every Sub-Chain and finalizes the MainChain block.
 * `POST /api/admin/chains/{chain_name}/secure-events` checks the canonical signature synchronously, then journals and queues the event. HTTP 200 returns `status="queued"`, an ordering event ID in `event_hash`, and the acknowledgement time in `timestamp`; clients expecting `committed` must update. This response does not establish block commitment. Ordering and journal replay reverify the original `signature_content` and its binding to the ordered fields. Queue backpressure returns HTTP 503 with `event_id` and `journaled` in `detail`.
-
-## GraphQL API
-
-Endpoint: `/graphql`
-
-Use GraphQL when clients need to select specific fields or reduce payload size.
-
-### Security limits
-
-* Query depth is limited to 10 levels.
-* Complexity is limited to 1000 points per query, based on field and operation counts.
-* Introspection (`__schema`) is disabled in production.
-
-### Query example
-
-Event queries require the `events` permission. Block and chain queries require `chains`; selecting events nested under a block requires both.
-
-```graphql
-query {
-  events(chainName: "supply_chain", entityId: "PROD-001", limit: 20) {
-    eventType
-    details
-    timestamp
-  }
-}
-```
+  If the orderer confirms it stopped before journaling, the API releases the nonce reservation so the client can retry the same signed request. A durable or uncertain write retains the reservation and a repeated nonce returns HTTP 409 while it is active.
+  If the nonce reservation is absent or expired, the ledger still matches the same signed request to its original event ID in that Sub-Chain. Reusing the same sender and nonce with different signed content returns HTTP 409. Retained journals let the orderer recover pre-upgrade secure-event IDs.
 
 ## WebSocket (real-time streaming)
 
 Connect to `/ws`. To select a chain when connecting, pass `chain_name`, for example `/ws?chain_name=supply_chain`.
 
-When authentication is enabled, send the `X-API-Key` header in the WebSocket handshake. The connection and each subscription require both `chains` and `events` permissions because the current stream sends both kinds of messages to chain subscribers. The ledger pipeline does not call the broadcast helpers automatically. Subscriptions receive ledger messages only when the application supplies that integration.
+When authentication is enabled, send the `X-API-Key` header in the WebSocket handshake. The connection and each subscription require both `chains` and `events` permissions. Sub-Chain deliveries use chain read grants. Channel deliveries check the authenticated user's current membership and role against the channel read policy.
 
 ### Main message types
 
@@ -115,22 +95,14 @@ When authentication is enabled, send the `X-API-Key` header in the WebSocket han
     * `subscribe` subscribes to a chain or event type.
     * `ping` keeps the connection alive.
 * Server to client
-    * `block_added` notifies about a new block with condensed data.
+    * `connected` opens the stream and carries the connection ID.
     * `event` pushes event details to subscribers.
     * `subscribed` confirms the subscription.
-
-## Blockchain explorer
-
-Built in at `blockchain_explorer.py`, the explorer gives operators a dashboard:
-
-* Monitor shows block production rate and event flow in real time.
-* Visualizer renders the tree between Main Chain and Sub-Chains.
-* IPFS decoder lets authorized admins decode CIDs in the browser.
 
 ## Observability
 
 * `X-Request-ID` adds a UUID to each request for log tracing.
-* With `HRC_METRICS_ENABLED=true`, `/metrics` exposes the default `prometheus_client` registry. Default process/runtime collectors depend on the platform. The API does not register HTTP success/failure counters, latency histograms or ledger throughput collectors; add those through application instrumentation. `PerformanceMonitor` is a separate component and is not automatically exported here.
+* `/metrics` is always registered and requires the `admin` permission. It exposes the default `prometheus_client` registry plus ledger business gauges (ordering active/pending/block counts, journal bytes and poisoned state per chain, disk free bytes, WebSocket connections, auth-failure and rate-rejection totals), updated at scrape time. Without `prometheus-client` the endpoint serves the same series as plain-text exposition.
 
 ## Quick usage guide (curl)
 
@@ -150,7 +122,8 @@ curl -X POST http://localhost:2661/api/ledger/chains/my_chain/events \
 ### Trace an entity
 
 ```bash
-curl "http://localhost:2661/api/ledger/entities/ITEM-123/trace?resolve_cid=true"
+curl "http://localhost:2661/api/ledger/entities/ITEM-123/trace?resolve_cid=true" \
+  -H "X-API-Key: your_secret_key"
 ```
 
 ## Related
@@ -159,7 +132,6 @@ curl "http://localhost:2661/api/ledger/entities/ITEM-123/trace?resolve_cid=true"
 * [Storage & IPFS Integration](./storage.md)
 * [Security & Identity](../security/encryption-keys.md)
 
-GraphQL reads Arrow events as rows and awaits asynchronous field resolvers, including event details. Nested block events require both `chains` and `events` scopes. Unknown chain names return no query result and reject mutations; they do not fall back to the main chain.
 
 ### JSON encoding
 

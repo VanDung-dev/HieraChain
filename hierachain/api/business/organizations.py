@@ -3,9 +3,6 @@
 Register and query organisations with their CA configuration.
 """
 
-import time
-from typing import Any
-
 from fastapi import APIRouter, Depends, HTTPException, status
 
 from hierachain.api.business.schemas import (
@@ -14,15 +11,14 @@ from hierachain.api.business.schemas import (
     OrganizationRequest,
     OrganizationResponse,
 )
-from hierachain.api.business.state import _organizations
 from hierachain.api.ledger.depds import get_hierarchy_manager
+from hierachain.config.secure_logging import SecureLogger
 from hierachain.hierarchical.hierarchy_manager import HierarchyManager
 from hierachain.hierarchical.hierarchy_manager.organization import (
     _is_organization_admin,
 )
 from hierachain.hierarchical.types import OrganizationError
-from hierachain.security.sanitization import sanitize_dict, sanitize_string
-from hierachain.security.secure_logging import SecureLogger
+from hierachain.security.sanitization import sanitize_string
 from hierachain.security.verify.api_key_verifier import (
     ResourcePermissionChecker,
     require_chain_access,
@@ -38,7 +34,7 @@ api_logger = SecureLogger("hierachain.api.business")
 )
 async def register_organization(
     org_request: OrganizationRequest,
-    auth_context: dict[str, Any] = Depends(require_chain_access),
+    auth_context: dict[str, object] = Depends(require_chain_access),
     manager: HierarchyManager = Depends(get_hierarchy_manager),
 ) -> OrganizationResponse:
     if not ResourcePermissionChecker.has_permission(
@@ -63,10 +59,6 @@ async def register_organization(
                 status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
                 detail="Organization ID cannot be empty.",
             )
-        safe_ca_config = (
-            sanitize_dict(org_request.ca_config) if org_request.ca_config else {}
-        )
-
         if manager.get_organization(org_id) is not None:
             raise HTTPException(
                 status_code=status.HTTP_409_CONFLICT,
@@ -74,11 +66,6 @@ async def register_organization(
             )
 
         manager.create_organization(org_id, org_id, admin_users=[user_id])
-        _organizations[org_id] = {
-            "id": org_id,
-            "ca_config": safe_ca_config,
-            "registered_at": time.time()
-        }
 
         api_logger.audit(
             action="register",
@@ -118,7 +105,7 @@ async def register_organization(
 async def register_organization_member(
     org_id: str,
     member_request: OrganizationMemberRequest,
-    auth_context: dict[str, Any] = Depends(require_chain_access),
+    auth_context: dict[str, object] = Depends(require_chain_access),
     manager: HierarchyManager = Depends(get_hierarchy_manager),
 ) -> OrganizationMemberResponse:
     user_id = auth_context.get("user_id")
@@ -154,7 +141,7 @@ async def register_organization_member(
         )
 
     role = member_request.role
-    identity = {"user_id": member_id, "org_id": org_id, "role": role}
+    identity: dict[str, object] = {"user_id": member_id, "org_id": org_id, "role": role}
     try:
         manager.register_organization_member(org_id, member_id, identity, role, actor_user_id=user_id)
     except PermissionError as e:
@@ -207,9 +194,17 @@ async def register_organization_member(
 )
 async def get_organization(
     org_id: str,
+    auth_context: dict[str, object] = Depends(require_chain_access),
     manager: HierarchyManager = Depends(get_hierarchy_manager),
 ) -> OrganizationResponse:
-    if manager.get_organization(org_id) is None:
+    organization = manager.get_organization(org_id)
+    user_id = auth_context.get("user_id")
+    caller_is_member = (
+        not isinstance(user_id, str)
+        or not user_id.strip()
+        or (organization is not None and user_id in organization.members)
+    )
+    if organization is None or not caller_is_member:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
             detail=f"Organization '{org_id}' not found"

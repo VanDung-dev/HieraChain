@@ -10,7 +10,6 @@ from __future__ import annotations
 import time
 from dataclasses import dataclass, field
 from enum import Enum
-from typing import Any
 
 
 class OrganizationError(Exception):
@@ -25,7 +24,7 @@ class ConsensusError(Exception):
     """Exception raised for consensus-related errors"""
 
 
-class TransactionState(str, Enum):
+class CrossChainState(str, Enum):
     """States for a cross-chain transaction."""
 
     PENDING = "pending"
@@ -43,8 +42,12 @@ class CrossChainTransaction:
     transaction_id: str
     source_chain: str
     destination_chain: str
-    payload: dict[str, Any]
-    state: TransactionState = TransactionState.PENDING
+    payload: dict[str, object]
+    state: CrossChainState = CrossChainState.PENDING
     created_at: float = field(default_factory=time.time)
     updated_at: float = field(default_factory=time.time)
     error_message: str | None = None
+
+
+# Backward-compatible alias.
+TransactionState = CrossChainState

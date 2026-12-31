@@ -4,16 +4,16 @@ Event management commands.
 
 import json
 import time
-from typing import Any
 
 import click
 
 from hierachain.cli.store import get_sub_chain
-from hierachain.serialization import loads_json
+from hierachain.config.serialization import JSONObject, loads_json
+from hierachain.core.blockchain import Blockchain
 
 
 @click.group()
-def event_group():
+def event_group() -> None:
     """Event management commands."""
 
 
@@ -42,7 +42,7 @@ def add_event(
             raise click.ClickException(f"Sub-chain not found: {chain_name}")
         
         # Parse additional details
-        event_details: dict[str, Any] = {}
+        event_details: JSONObject = {}
         if details:
             try:
                 parsed_details = loads_json(details)
@@ -72,11 +72,11 @@ def add_event(
 
 
 def _create_event_payload(
-    event_type: str, entity_id: str, event_details: dict[str, Any]
-) -> dict[str, Any] | None:
+    event_type: str, entity_id: str, event_details: JSONObject
+) -> dict[str, object] | None:
     """Helper to create event payload based on type"""
     timestamp = time.time()
-    event = {
+    event: dict[str, object] = {
         "entity_id": entity_id,
         "event": "unknown",
         "timestamp": timestamp,
@@ -84,32 +84,28 @@ def _create_event_payload(
     }
     
     if event_type == 'start_operation':
-        resource_id = 1 + (hash(entity_id) % 10)
         event["event"] = "operation_start"
-        event["details"] = {
-            "resource": f"RESOURCE-{resource_id}",
-            **event_details
-        }
     elif event_type == 'complete_operation':
         event["event"] = "operation_complete"
     elif event_type == 'quality_check':
         event["event"] = "quality_check"
-        event["details"] = {
-            "result": event_details.get("result", "pass"),
-            **event_details
-        }
+        event["details"] = {"check_result": _required_detail(event_details, "result"), **event_details}
     elif event_type == 'status_change':
         event["event"] = "status_change"
-        event["details"] = {
-            "new_status": event_details.get("status", "active"),
-            **event_details
-        }
+        event["details"] = {"new_status": _required_detail(event_details, "status"), **event_details}
     else:
         return None
     return event
 
 
-def _append_event_to_chain(chain: Any, event: dict[str, Any]) -> str:
+def _required_detail(details: JSONObject, name: str) -> str:
+    value = details.get(name)
+    if not isinstance(value, str) or not value:
+        raise click.ClickException(f"--details must contain '{name}'")
+    return value
+
+
+def _append_event_to_chain(chain: object, event: dict[str, object]) -> str:
     """Submit an event through the chain's durable ordering service."""
     add_event_method = getattr(chain, "add_event", None)
     if not callable(add_event_method):
@@ -152,21 +148,11 @@ def show_events(ctx: click.Context, chain_name: str, entity_id: str | None) -> N
         raise click.ClickException(f"Could not show events: {exc}") from exc
 
 
-def _get_events_from_chain(chain: Any, entity_id: str | None = None) -> list[dict[str, Any]]:
+def _get_events_from_chain(chain: Blockchain, entity_id: str | None = None) -> list[dict[str, object]]:
     """Helper to retrieve and filter events from chain"""
-    events = []
-    # Safe traversal of attributes
-    chain_blocks = getattr(chain, 'chain', [])
-    for block in chain_blocks:
-        # Handle if block is dict or object
-        block_events = block.get(
-            'events', []) if isinstance(block, dict) else getattr(block, 'events', [])
-        
-        for event in block_events:
-            # Handle PyArrow or Dict
-            # For CLI mock, assume dict
-            if isinstance(event, dict) and (
-                not entity_id or event.get('entity_id') == entity_id
-            ):
-                events.append(event)
-    return events
+    return [
+        event
+        for block in chain.chain
+        for event in block.to_event_list()
+        if not entity_id or event.get("entity_id") == entity_id
+    ]

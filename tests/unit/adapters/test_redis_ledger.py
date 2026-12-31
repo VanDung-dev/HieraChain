@@ -40,7 +40,7 @@ def test_unsafe_persistence_configuration_is_rejected(client: MagicMock, field: 
     ("persistence", {"aof_enabled": 1, "aof_last_write_status": "err"}),
     ("replication", {"role": "slave"}),
 ])
-def test_unhealthy_or_replica_storage_is_rejected(client: MagicMock, section: str, response: dict) -> None:
+def test_unhealthy_or_replica_storage_is_rejected(client: MagicMock, section: str, response: dict[str, object]) -> None:
     healthy = client.info.side_effect
     client.info.side_effect = lambda name: response if name == section else healthy(name)
     with patch.object(RedisLedgerAdapter, "client", new_callable=PropertyMock, return_value=client):

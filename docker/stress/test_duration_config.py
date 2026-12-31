@@ -11,14 +11,16 @@ import docker.stress.test_network_simulation as network_simulation
 from docker.stress.test_tsunami_flood import TsunamiFloodTest
 
 
-def test_network_simulation_uses_configured_duration(monkeypatch):
+def test_network_simulation_uses_configured_duration(monkeypatch: pytest.MonkeyPatch) -> None:
     observed_durations = []
 
     class StubSimulator:
-        def __init__(self, nodes):
+        def __init__(self, nodes: list[str]) -> None:
             pass
 
-        def run_network_simulation_test(self, network_type, config, duration):
+        def run_network_simulation_test(
+            self, network_type: str, config: dict[str, object], duration: int,
+        ) -> SimpleNamespace:
             observed_durations.append(duration)
             return SimpleNamespace(
                 duration=duration,
@@ -27,7 +29,7 @@ def test_network_simulation_uses_configured_duration(monkeypatch):
                 failed_requests=0,
             )
 
-        def print_results(self):
+        def print_results(self) -> None:
             pass
 
     monkeypatch.setattr(network_simulation, "TEST_DURATION", 7)
@@ -38,7 +40,7 @@ def test_network_simulation_uses_configured_duration(monkeypatch):
     assert observed_durations == [7] * 5
 
 
-def test_failure_scenarios_use_configured_duration(monkeypatch):
+def test_failure_scenarios_use_configured_duration(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(failure_scenarios, "TEST_DURATION", 7)
     test_case = failure_scenarios.TestFailureScenarios()
     failure_scenarios.TestFailureScenarios.setup.__wrapped__(test_case)

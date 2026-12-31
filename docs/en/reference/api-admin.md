@@ -12,11 +12,13 @@ The router is defined in `hierachain/api/admin/endpoints.py` with request/respon
 
 | Endpoint | Access and behavior |
 |:---------|:--------------------|
-| `POST /api/admin/verify-identity` | Requires `chains` scope when API-key authentication is enabled; signs a domain-prefixed challenge |
-| `GET /api/admin/status` | Exempt from global API-key authentication; reports node status when the hierarchy manager is available |
-| `POST /api/admin/chains/{chain_name}/secure-events` | Requires `chains` scope when authenticated; verifies the event signature before submitting it to the chain |
+| `POST /api/admin/verify-identity` | Requires `chains` and `admin` when API-key authentication is enabled; signs a domain-prefixed 1–256 character hex challenge and is limited to 10 attempts per minute per client IP |
+| `GET /api/admin/status` | Requires `admin` when API-key authentication is enabled; reports node status |
+| `GET /api/admin/reconciliation` | Requires `admin` permission when API-key authentication is enabled; returns the latest ledger reconciliation result. See [Automatic witness and reconciliation](../modules/cluster.md) |
+| `POST /api/admin/maintenance/run` | Requires `chains` and `chains:manage` when API-key authentication is enabled; submits due proofs of all Sub-Chains and finalizes pending MainChain events now |
+| `POST /api/admin/chains/{chain_name}/secure-events` | Requires `chains` scope when authenticated; verifies the event signature, trusted signer (when `HRC_BLOCK_TRUSTED_KEYS_FILE` is configured) and single-use nonce before submitting it to the chain |
 
-Protect public status access at the reverse proxy if the deployment requires it. The status route has no `require_chain_access` dependency.
+For probes without a key, use `/api/ledger/health` and `/api/ledger/ready`.
 
 ## Verify node identity
 
@@ -26,7 +28,7 @@ Protect public status access at the reverse proxy if the deployment requires it.
 payload = b"HRC_IDENTITY_CHALLENGE:" + challenge.encode("utf-8")
 ```
 
-It does not decode the challenge as hexadecimal bytes. The response contains `status`, `node_id`, `signature` and the original `challenge`. Verify the signature over the same prefixed UTF-8 payload using the node's approved public key. Choose a fresh challenge and track it in the client if replay protection is required.
+It does not decode the challenge as hexadecimal bytes. `challenge` must be 1–256 hexadecimal characters. The route is rate-limited to 10 attempts per minute per client IP. With `HRC_API_STATE_DB` or `HRC_AUTH_STATE_REDIS_URL`, the counter is shared across workers or hosts; otherwise it is in-memory and local to one API process. The response contains `status`, `node_id`, `signature` and the original `challenge`. Verify the signature over the same prefixed UTF-8 payload using the node's approved public key. Choose a fresh challenge and track it in the client if replay protection is required.
 
 ```bash
 curl -X POST http://localhost:2661/api/admin/verify-identity \
@@ -35,23 +37,24 @@ curl -X POST http://localhost:2661/api/admin/verify-identity \
   -d '{"challenge": "abcd1234"}'
 ```
 
-The dependency loads `LocalKeyProvider.from_file()` from `HRC_VALIDATOR_IDENTITY`. That provider reads the `private_key` field. The block-signing loader instead expects the complete node identity fields described in [Key Backup](../workflows/key-backup.md). If both loaders use one file, it must satisfy both formats and use the same signing key. A missing or unreadable key file returns HTTP 401; this endpoint does not generate temporary keys.
+The dependency loads `LocalKeyProvider.from_file()` from `HRC_VALIDATOR_IDENTITY`. It reads `signing_key` from a complete node identity, or `private_key` from a CLI key pair file; see [Key Backup](../workflows/key-backup.md). A missing or unreadable key file returns HTTP 401; this endpoint does not generate temporary keys.
 
 ## Node status
 
 ```bash
-curl -s http://localhost:2661/api/admin/status
+curl -s http://localhost:2661/api/admin/status \
+  -H "X-API-Key: <your-key>"
 ```
 
-`NodeStatusResponse` contains `status`, `version`, `chains_active`, `license_active` and `uptime`. Version comes from `hierachain/config/version.py`; uptime is formatted from the manager's start time. `license_active` is currently hardcoded to `True`, not the result of a license verification service.
+`NodeStatusResponse` contains `status`, `version`, `chains_active` and `uptime`. Version comes from `hierachain/config/version.py`; uptime is formatted from the manager's start time.
 
 ## Secure event submission
 
-`SecureEventRequest` requires `entity_id`, `event_type`, `sender` and `signature`; `details` defaults to an empty object. `sender` and `signature` must contain hexadecimal data with a `0x` prefix. Optional fields are `nonce`, `timestamp` and `chain_id`; unknown fields are rejected. Details are limited to 1 MiB of serialized JSON and depth 10.
+`SecureEventRequest` requires `entity_id`, `event_type`, `sender`, `signature` and a unique `nonce` (8–128 characters); `details` defaults to an empty object. `sender` and `signature` must contain hexadecimal data with a `0x` prefix. Optional fields are `timestamp` and `chain_id`; unknown fields are rejected. Details are limited to 1 MiB of serialized JSON and depth 10.
 
-The handler rejects a supplied `chain_id` that differs from the path, and a supplied timestamp more than 300 seconds from server time. It calls `SignatureVerifier.verify_event_signature()` before `chain.add_event()`.
+The handler rejects a supplied `chain_id` that differs from the path, and a supplied timestamp more than 300 seconds from server time. It calls `SignatureVerifier.verify_event_signature()` before `chain.add_event()`. When `HRC_BLOCK_TRUSTED_KEYS_FILE` is configured, the signer must appear in that key map (HTTP 403 otherwise); when the store is unreadable, the request fails with HTTP 503. A nonce seen within the last 600 seconds returns HTTP 409. Nonce state uses the same optional shared store (`HRC_API_STATE_DB`/`HRC_AUTH_STATE_REDIS_URL`), so a replay is rejected across workers and hosts; an unavailable configured store returns HTTP 503.
 
-`SecureEventResponse` contains `status`, `event_hash` and server `timestamp`. Although the literal status is `committed`, the handler calls the asynchronous Sub-Chain ingestion path. `event_hash` is the returned submission identifier; read finalized blocks to establish durable commitment. A signature accepted at this route does not make block creation synchronous.
+`SecureEventResponse` contains `status`, `event_hash` and server `timestamp`. The literal status is `queued`, because the handler calls the asynchronous Sub-Chain ingestion path. `event_hash` is the returned submission identifier; read finalized blocks to establish durable commitment. A signature accepted at this route does not make block creation synchronous.
 
 ## Status codes
 
@@ -61,7 +64,10 @@ The handler rejects a supplied `chain_id` that differs from the path, and a supp
 | 401 | API-key authentication fails or the identity provider cannot load its key |
 | 403 | Authenticated key lacks the required scope |
 | 404 | Secure-event target chain does not exist |
+| 409 | The secure-event nonce has already been used |
 | 422 | Invalid request model, chain mismatch, timestamp window or event signature |
+| 429 | The verify-identity rate limit was exceeded |
+| 503 | The trusted key store or the configured replay/rate-limit store is unavailable |
 | 500 | Signing, status computation or event submission raises an internal error |
 
 ## Related

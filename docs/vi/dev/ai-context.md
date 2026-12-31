@@ -57,7 +57,7 @@ crypto_terms = [
 Khi người dùng hỏi về "Consensus" (Đồng thuận):
 
 * **Đừng nghĩ đến**: Proof of Work (Bitcoin), Proof of Stake (Ethereum).
-* **Hãy nghĩ đến**: Raft, Paxos, PBFT, Proof of Authority (PoA), Proof of Federation (PoF).
+* **Runtime**: PoA hoàn tất block của Sub-Chain và, theo mặc định, của MainChain. PoF có thể hoàn tất MainChain trên nhiều node. Luồng chia sẻ PoF quản lý quyền có chữ ký bên phát hành.
 
 Khi người dùng hỏi về "Ledger" (Sổ cái):
 

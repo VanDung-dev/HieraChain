@@ -17,25 +17,40 @@ Hướng dẫn từng bước để thêm một endpoint mới vào FastAPI rout
 
 ```python
 class PingRequest(BaseModel):
-  message: str
+    message: str
+
 
 class PingResponse(BaseModel):
-  ok: bool
-  echo: str
+    ok: bool
+    echo: str
 ```
 
 ## Bước 2: Thêm Handler trong Router
 
-* Mở `hierachain/api/ledger/router.py`.
-* Import schema (nếu có) và thêm route vào `APIRouter(prefix="/api/ledger", ...)`:
+* Tạo module cạnh các module hiện có, ví dụ `hierachain/api/ledger/ping.py`, với router riêng. Nếu endpoint thuộc nhóm đã có, thêm route vào module đó (`chains.py`, `events.py`, `entities.py`).
 
 ```python
+from fastapi import APIRouter
+
+from hierachain.api.ledger.schemas import PingRequest, PingResponse
+
+router = APIRouter(tags=["HieraChain"])
+
+
 @router.post("/ping", response_model=PingResponse)
-async def ping(req: PingRequest):
-  return PingResponse(ok=True, echo=req.message)
+async def ping(req: PingRequest) -> PingResponse:
+    return PingResponse(ok=True, echo=req.message)
 ```
 
-Mẹo: Sử dụng Dependency Injection có sẵn (ví dụ: `Depends(get_hierarchy_manager)`) nếu endpoint cần truy cập hệ thống chuỗi.
+* Đăng ký router trong `hierachain/api/ledger/router.py`, nơi thêm tiền tố `/api/ledger`:
+
+```python
+from hierachain.api.ledger.ping import router as ping_router
+
+ledger_router.include_router(ping_router)
+```
+
+Để truy cập ledger, dùng `Depends(get_hierarchy_manager)` từ `hierachain/api/ledger/depds.py`. Khi bật xác thực, server kiểm tra mọi request có key hợp lệ nhưng không kiểm tra key được làm gì: thêm `Depends(require_chain_read)` hoặc `Depends(require_chain_write)` từ `hierachain/api/ledger/access.py` cho route đọc hoặc ghi Sub-Chain.
 
 ## Bước 3: Khởi chạy Server và Kiểm thử Nhanh
 
@@ -59,14 +74,14 @@ Nếu xác thực API Key được bật (môi trường production), hãy thêm
 
 ## Bước 4: Liên kết Tài liệu
 
-* Cập nhật `zensical.toml` để thêm hướng dẫn này vào mục Hướng dẫn (nếu chưa có).
-* Liên kết chéo từ trang Module API / Tham chiếu.
+* Mô tả endpoint trong `docs/en/reference/api-ledger.md` và `docs/vi/reference/api-ledger.md`.
+* Thêm trang mới vào điều hướng trong cả `zensical.toml` và `zensical.vi.toml`.
 
 ## Ghi chú Mở rộng
 
 * Sử dụng tên đường dẫn, tham số và response model rõ ràng.
 * Xử lý lỗi bằng `HTTPException` (400/404/500) với thông điệp minh bạch.
-* Viết test case (`pytest`) nếu endpoint chứa logic quan trọng.
+* Viết test bằng `pytest` cho hành vi mới.
 
 ## Tài liệu Liên quan
 

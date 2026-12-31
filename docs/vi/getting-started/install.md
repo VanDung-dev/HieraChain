@@ -20,7 +20,7 @@ source .venv/bin/activate
 hrc --help
 ```
 
-`uv sync` cài package cơ bản. Extra `dev` cung cấp công cụ kiểm thử/phân tích; `doc` cung cấp Zensical. Trên Windows, kích hoạt môi trường bằng `.venv\Scripts\Activate.ps1`.
+`uv sync` cài package cơ bản. Extra `dev` cung cấp công cụ kiểm thử/phân tích; `doc` cung cấp Zensical. API server cần `uvloop`, thư viện không có bản cho Windows; hãy chạy server trên Linux, macOS hoặc WSL.
 
 ## Cài mã nguồn với pip
 
@@ -50,9 +50,9 @@ python -m pytest tests/unit/core/test_block.py -v
 
 Xem [Kiểm thử](../dev/testing.md) về contract PostgreSQL/Redis bắt buộc và workload Docker biệt lập.
 
-## Demo
+## Bước tiếp theo
 
-Xem [Hướng dẫn demo](../how-to/use-demos.md). Demo minh họa cách dùng; cài dependency không làm khả dụng lưu private data, thực thi contract, ZK production hoặc kết nối ERP vendor thật.
+[Bắt đầu nhanh](quickstart.md) chạy một ví dụ cục bộ hoàn chỉnh. Cấu hình backend bền vững và `HRC_PRIVATE_COLLECTION_KEY` trước khi dùng private collection lưu bền vững. Ứng dụng tự cung cấp adapter ERP cần thiết.
 
 ## Tài liệu
 

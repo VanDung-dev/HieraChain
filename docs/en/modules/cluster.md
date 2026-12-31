@@ -1,6 +1,6 @@
 ---
 title: "Cluster Module"
-description: "Cross-level synchronization and cluster message data types."
+description: "Cross-level synchronization between the main chain and sub-chains."
 icon: material/server-network
 ---
 
@@ -8,13 +8,11 @@ icon: material/server-network
 
 ## Overview
 
-The **Cluster** module contains the cross-level synchronization runtime and the data types used by cluster messages.
+The **Cluster** module contains the cross-level synchronization runtime used to anchor Sub-Chain proofs on the MainChain.
 
 ---
 
 ## Architecture & Main Components
-
-The package currently exposes two small building blocks:
 
 <div class="grid cards" markdown>
 
@@ -27,15 +25,6 @@ The package currently exposes two small building blocks:
     * Synchronization of proofs between Main Chain and Sub-Chains.
     * Ensures integrity of the enterprise hierarchy tree.
 
-*   :material-shield-lock:{ .lg .middle } __Lockdown Message Types__
-
-    ---
-
-    __File__: `lockdown_types.py`
-
-    * Defines serializable lockdown and quarantine messages.
-    * Provides HMAC signing and verification helpers.
-
 </div>
 
 ---
@@ -43,9 +32,7 @@ The package currently exposes two small building blocks:
 ## Usage
 
 `HierarchyManager` owns the optional `CrossLevelSyncManager` instance and uses it
-to synchronize proof metadata between the main chain and sub-chains. The message
-types in `lockdown_types.py` are data and signing helpers; they do not implement
-a cluster-wide voting or lockdown coordinator.
+to synchronize proof metadata between the main chain and sub-chains.
 
 Proof submission for a Sub-Chain is serialized on that chain while it captures
 the current tip, checks for an existing anchor, records the MainChain event,
@@ -55,28 +42,61 @@ local to one Sub-Chain object; it is not a distributed lock between processes.
 
 ---
 
-## Quarantine Report Signatures
+## Related
 
-`QuarantineReport.compute_signature(secret_key)` computes HMAC-SHA256 over every field returned by `to_dict()` except `signature`: `msg_type`, `lockdown_type`, `node_id`, `timestamp`, `pending_event_ids`, `last_block_index`, `last_block_hash`, and `total_pending`. The payload is compact UTF-8 JSON with sorted object keys, unescaped Unicode and finite numbers. Event list order is preserved and protected. The digest remains the first 32 hexadecimal characters.
+*   [Remote proof anchor](../workflows/proof-anchoring.md)
+*   [Security](./security.md)
+*   [Hierarchical Architecture](../architecture/hierarchy.md)
 
-Canonical bytes use `hierachain.serialization.dumps_canonical_json(payload)`, equivalent to standard-library `json.dumps(payload, sort_keys=True, ensure_ascii=False, allow_nan=False, separators=(",", ":")).encode("utf-8")`. External signers must use the same encoding. Previously issued signatures using another float representation must be signed again from trusted data.
+## Concurrent status
 
-The caller assigns the result to `report.signature`; `verify_signature(secret_key)` checks it with a constant-time comparison. Changing any report field invalidates the signature. A JSON round-trip or reordering object keys preserves verification. Missing or malformed signatures and unsupported payload values return `False`; signing non-finite timestamps raises `ValueError`. `from_dict()` rejects supplied `msg_type` or `lockdown_type` values that do not describe a quarantine report.
+`CrossLevelSyncManager.get_status()` remains active while any overlapping sync or conflict resolution runs. When the group finishes, it reports `failed` if any operation failed, otherwise `complete`. A later independent operation starts a new group. `get_stats()` returns `SyncStats`, which includes `active_operations`; `reset()` raises `RuntimeError` while work is active. Completion callback errors are logged and do not reverse an already committed proof.
 
-Signatures created using the previous three-field payload are rejected. Regenerate reports from trusted data and sign the complete payload; there is no fallback to the old signature format. Callers supply and protect the shared secret. These helpers do not provision keys, enforce report freshness, or automatically authenticate reports in a runtime coordinator.
+`SyncResult.to_dict()` returns a `SyncResultSnapshot` with status, counts, elapsed time, and state roots before and after the sync. Read `success` and `error_message` first. `HierarchyManager.submit_proof_to_main_chain(name)` uses this path and returns a boolean.
 
 ---
 
-## Related
+## Remote main-chain anchoring (multi-device)
 
-*   [P2P Networking](./network.md)
-*   [Security Identity](./security.md)
-*   [Hierarchical Architecture](../architecture/hierarchy.md)
+When each device runs its own node holding its sub-chains locally, proofs can be anchored on one central main chain over HTTP instead of the in-process `CrossLevelSyncManager` path:
 
-## Concurrent status and lockdown admission
+* To anchor only on the remote main chain, the device node disables local cross-level sync (`HRC_CROSS_LEVEL_SYNC=false`) so proofs are not anchored to its local main chain.
+* `chain.submit_proof_to_remote_mainchain(client)` signs an anchor envelope with the device node's block-signing key, including the signed header of the tip block, and submits it to `POST /internal/mainchain/anchors`. The receipt is persisted at `data/<chain>/remote_anchor_receipt.json`; resubmitting the same tip is idempotent.
+* The central node verifies the envelope signature and the block signature against `HRC_BLOCK_TRUSTED_KEYS_FILE`, binds the sub-chain name to the first device that anchors it, and rejects conflicting proofs at the same block index and stale lower indexes. Sub-chain data stays on the device; the main chain stores only the anchor proof.
+* `GET /internal/mainchain/anchors/{sub_chain}/latest` returns the latest anchored receipt for reconciliation.
 
-`CrossLevelSyncManager.get_status()` remains active while any overlapping sync or conflict resolution runs. When the group finishes, it reports `failed` if any operation failed, otherwise `complete`. A later independent operation starts a new group. `get_stats()` includes `active_operations`; `reset()` raises `RuntimeError` while work is active. Completion callback errors are logged and do not reverse an already committed proof.
+```python
+from hierachain.config.settings import settings
+from hierachain.network.remote_anchor import RemoteMainChainClient
 
-`LockdownMessage.verify_signature()` authenticates only. Before acting on a message, an application dispatcher must call `LockdownMessageGuard.accept(message, secret_key)` and act only when it returns `True`. Keep one guard across requests. It checks the signature and finite timestamp, allows messages up to 60 seconds old and 5 seconds ahead by default, and atomically rejects duplicate signed payloads, including full/truncated signature aliases. Configure `max_age`, `future_skew` and `max_entries` for the dispatcher. When replay storage is full, admission rejects new messages until entries expire instead of evicting active records. Invalid signatures do not consume capacity.
+client = RemoteMainChainClient(
+    settings.REMOTE_MAINCHAIN_URL,
+    api_key=settings.REMOTE_MAINCHAIN_API_KEY or None,
+)
+chain.submit_proof_to_remote_mainchain(client)
+```
 
-The repository has no lockdown dispatcher. The guard is process-local and does not preserve replay records across restarts or share them between workers. Applications requiring those guarantees must retain replay state in their own dispatcher storage. It does not authenticate `QuarantineReport` admission.
+Device-side configuration uses `HRC_REMOTE_MAINCHAIN_URL` and `HRC_REMOTE_MAINCHAIN_API_KEY`. On the central node, the device's block-signing public key must be listed in `HRC_BLOCK_TRUSTED_KEYS_FILE` under its block-signing key id, and the caller's API key needs the `proofs` permission with a chain-access grant for the sub-chain name.
+
+### Automatic witness and reconciliation
+
+`HierarchyManager` runs a reconciliation about five seconds after startup and then every `HRC_PROOF_SUBMISSION_INTERVAL` seconds. When `HRC_REMOTE_MAINCHAIN_URL` is set, that MainChain is the witness: the run anchors each Sub-Chain there when it has new events, without disturbing local anchoring. Run the witness on a machine that the ledger operator does not control.
+
+Each run seals pending MainChain events into a block and performs these checks:
+
+* `stored_blocks`: up to 200 stored blocks per chain and per run are re-read, verified and compared with the running ledger, in rotation. An edit in a long chain is therefore found when the rotation reaches it.
+* `main_chain`: every proof on the local MainChain must match the Sub-Chain block at its index.
+* `witness`: the latest proof held by the witness must match the Sub-Chain block at its index, and the witness must still hold the proof recorded in the local receipt.
+
+| Status | Meaning |
+|:-------|:--------|
+| `matched` | The records agree |
+| `pending` | Events are not anchored yet, or nothing is stored yet |
+| `unverified` | The check could not finish, for example the witness is unreachable or rejected the request |
+| `mismatch` | The records disagree; an error is logged on every run and no new proof is sent to the witness |
+
+`GET /api/admin/reconciliation` returns the latest result; its top-level `status` is the most serious one. A node does not stop on a mismatch.
+
+The anchor envelope contains the signed block header (index, timestamp, hashes, creator and signature) and summary metadata: domain type, block and event counts, and the event type names of recent blocks. It does not contain events, entity IDs or event details, so do not put confidential data in the domain type or event type names. Upgrade the witness before the nodes that anchor to it: a witness from an earlier version rejects header-only envelopes, and the node reports `unverified` until the witness is upgraded.
+
+The automatic check compares only the latest proof held by the witness; for an independent audit, compare all proofs on the witness MainChain with the ledger. When moving to a new witness, remove `data/<chain>/remote_anchor_receipt.json`; otherwise the missing proof is reported as a mismatch.

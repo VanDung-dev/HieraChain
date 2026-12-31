@@ -6,7 +6,8 @@ in FastAPI endpoints with BackgroundTasks support.
 """
 
 import asyncio
-from typing import Any
+from collections.abc import Mapping
+from typing import Protocol, cast
 
 from fastapi import BackgroundTasks
 
@@ -15,9 +16,18 @@ from hierachain.api.storage.ipfs_client import (
     IPFSError,
     create_ipfs_client_from_env,
 )
-from hierachain.api.storage.utils import is_cid_string
+from hierachain.api.storage.utils import CIDFields, is_cid_string
+from hierachain.config.secure_logging import SecureLogger
+from hierachain.config.serialization import JSONValue
 from hierachain.config.settings import settings
-from hierachain.security.secure_logging import SecureLogger
+
+
+class EventDetailsSource(Protocol):
+    details: dict[str, object] | None
+    details_cid: str | None
+    details_nonce: str | None
+    details_metadata: dict[str, object] | None
+
 
 logger = SecureLogger("hierachain.storage.endpoint_helpers")
 
@@ -54,64 +64,11 @@ def is_ipfs_enabled() -> bool:
     return settings.IPFS_ENABLED
 
 
-async def upload_to_ipfs_background(
-    data: dict[str, Any],
-    metadata: dict[str, Any] | None = None,
-    background_tasks: BackgroundTasks | None = None
-) -> dict[str, Any]:
-    """
-    Upload data to IPFS in background task.
-
-    Args:
-        data: Data to upload (will be JSON serialized)
-        metadata: Optional metadata for AAD encryption
-        background_tasks: FastAPI BackgroundTasks instance
-
-    Returns:
-        Dict with CID, nonce, and metadata
-
-    Raises:
-        IPFSError: If upload fails
-    """
-    if not is_ipfs_enabled():
-        raise IPFSError("IPFS is not enabled")
-
-    client = get_ipfs_client()
-
-    result = await asyncio.to_thread(
-        client.upload_json, data, encrypt=True, metadata=metadata
-    )
-
-    if background_tasks:
-        # Asynchronously log security event using background task
-        background_tasks.add_task(
-            logger.info,
-            "Data uploaded to IPFS (bg logged)",
-            cid=result["cid"],
-            size=result["size"],
-            encrypted=result["encrypted"]
-        )
-    else:
-        logger.info(
-            "Data uploaded to IPFS",
-            cid=result["cid"],
-            size=result["size"],
-            encrypted=result["encrypted"]
-        )
-
-    return {
-        "cid": result["cid"],
-        "nonce": result["nonce"],
-        "metadata": metadata,
-        "size": result["size"]
-    }
-
-
 async def download_from_ipfs(
     cid: str,
     nonce: str | None,
-    metadata: dict[str, Any] | None = None
-) -> dict[str, Any]:
+    metadata: Mapping[str, object] | None = None
+) -> JSONValue:
     """
     Download and decrypt data from IPFS.
 
@@ -121,7 +78,7 @@ async def download_from_ipfs(
         metadata: Optional metadata used as AAD
 
     Returns:
-        Decrypted data as dict
+        Decrypted JSON value
 
     Raises:
         IPFSError: If download or decryption fails
@@ -145,9 +102,9 @@ async def download_from_ipfs(
 
 
 def process_event_details(
-    event_request: Any,
+    event_request: EventDetailsSource,
     background_tasks: BackgroundTasks | None = None
-) -> tuple[dict[str, Any] | None, dict[str, Any] | None]:
+) -> tuple[dict[str, object] | None, CIDFields | None]:
     """
     Process event details - either use inline data or upload to IPFS.
 
@@ -186,72 +143,10 @@ def process_event_details(
     return None, None
 
 
-def process_private_data_value(
-    private_data_request: Any,
-    background_tasks: BackgroundTasks | None = None
-) -> tuple[dict[str, Any] | None, dict[str, Any] | None]:
-    """
-    Process private data value - either use inline data or IPFS CID.
-
-    Args:
-        private_data_request: PrivateDataRequest schema instance
-        background_tasks: FastAPI BackgroundTasks instance
-
-    Returns:
-        Tuple of (inline_value, cid_info)
-    """
-    _ = background_tasks  # reserved for future background task support
-    # Check if CID is already provided
-    if hasattr(private_data_request, 'value_cid') and private_data_request.value_cid:
-        return None, {
-            "cid": private_data_request.value_cid,
-            "nonce": private_data_request.value_nonce,
-            "metadata": private_data_request.value_metadata
-        }
-
-    # Return inline value if provided
-    if hasattr(private_data_request, 'value') and private_data_request.value:
-        return private_data_request.value, None
-
-    # No value provided
-    return None, None
-
-
-def process_contract_implementation(
-    contract_request: Any,
-    background_tasks: BackgroundTasks | None = None
-) -> tuple[str | None, dict[str, Any] | None]:
-    """
-    Process contract implementation - either use inline code or IPFS CID.
-
-    Args:
-        contract_request: ContractCreateRequest schema instance
-        background_tasks: FastAPI BackgroundTasks instance
-
-    Returns:
-        Tuple of (inline_implementation, cid_info)
-    """
-    _ = background_tasks  # reserved for future background task support
-    # Check if CID is already provided
-    if hasattr(contract_request, 'implementation_cid') and contract_request.implementation_cid:
-        return None, {
-            "cid": contract_request.implementation_cid,
-            "nonce": contract_request.implementation_nonce,
-            "metadata": contract_request.implementation_metadata
-        }
-
-    # Return inline implementation if provided
-    if hasattr(contract_request, 'implementation') and contract_request.implementation:
-        return contract_request.implementation, None
-
-    # No implementation provided
-    return None, None
-
-
 async def resolve_cid_field(
-    data: dict[str, Any],
+    data: dict[str, object],
     field_prefix: str
-) -> dict[str, Any]:
+) -> dict[str, object]:
     """
     Resolve CID field to actual data if present.
 
@@ -271,15 +166,16 @@ async def resolve_cid_field(
     metadata_field = f"{field_prefix}_metadata"
 
     # Check if CID exists
-    if cid_field not in data or not is_cid_string(data[cid_field]):
+    cid = data.get(cid_field)
+    if not is_cid_string(cid):
         return data
 
     # Download and decrypt
     try:
         resolved_data = await download_from_ipfs(
-            cid=data[cid_field],
-            nonce=data.get(nonce_field),
-            metadata=data.get(metadata_field)
+            cid=cid,
+            nonce=cast(str | None, data.get(nonce_field)),
+            metadata=cast(Mapping[str, object] | None, data.get(metadata_field))
         )
 
         # Add resolved data to result
@@ -305,9 +201,9 @@ async def resolve_cid_field(
 
 
 async def resolve_event_details(
-    event: dict[str, Any],
+    event: dict[str, object],
     resolve: bool = False
-) -> dict[str, Any]:
+) -> dict[str, object]:
     """
     Resolve event details from IPFS if requested.
 
@@ -325,9 +221,9 @@ async def resolve_event_details(
 
 
 async def resolve_multiple_events(
-    events: list[dict[str, Any]],
+    events: list[dict[str, object]],
     resolve: bool = False
-) -> list[dict[str, Any]]:
+) -> list[dict[str, object]]:
     """
     Resolve details for multiple events.
 
@@ -341,14 +237,16 @@ async def resolve_multiple_events(
     if not resolve or not is_ipfs_enabled():
         return events
 
-    resolved = []
-    for event in events:
-        resolved.append(await resolve_event_details(event, resolve=True))
+    semaphore = asyncio.Semaphore(8)
 
-    return resolved
+    async def resolve_one(event: dict[str, object]) -> dict[str, object]:
+        async with semaphore:
+            return await resolve_event_details(event, resolve=True)
+
+    return list(await asyncio.gather(*(resolve_one(event) for event in events)))
 
 
-def close_ipfs_client():
+def close_ipfs_client() -> None:
     """Close the global IPFS client connection."""
     global _ipfs_client
     if _ipfs_client is not None:

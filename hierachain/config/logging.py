@@ -10,8 +10,9 @@ Supports two output formats, selected via the ``HRC_LOG_FORMAT`` environment var
 
 import logging
 import os
+from copy import deepcopy
 
-from hierachain.serialization import dumps_json
+from hierachain.config.serialization import dumps_json
 
 
 class _JsonFormatter(logging.Formatter):
@@ -24,7 +25,7 @@ class _JsonFormatter(logging.Formatter):
     """
 
     # Class-level constant to avoid recomputing on every format() call
-    _SKIP_FIELDS: frozenset = frozenset(logging.LogRecord.__dict__) | {
+    _SKIP_FIELDS: frozenset[str] = frozenset(logging.LogRecord.__dict__) | {
         "message", "asctime", "request_id"
     }
 
@@ -34,9 +35,9 @@ class _JsonFormatter(logging.Formatter):
         self._add_exception_info(record, payload)
         return dumps_json(payload)
 
-    def _build_base_payload(self, record: logging.LogRecord) -> dict:
+    def _build_base_payload(self, record: logging.LogRecord) -> dict[str, object]:
         """Build the base payload with standard fields."""
-        payload: dict = {
+        payload: dict[str, object] = {
             "timestamp": self.formatTime(record, "%Y-%m-%dT%H:%M:%S"),
             "level": record.levelname,
             "logger": record.name,
@@ -46,7 +47,7 @@ class _JsonFormatter(logging.Formatter):
             payload["request_id"] = record.request_id
         return payload
 
-    def _add_extra_fields(self, record: logging.LogRecord, payload: dict) -> None:
+    def _add_extra_fields(self, record: logging.LogRecord, payload: dict[str, object]) -> None:
         """Merge user-supplied extra fields into payload."""
         for key, value in record.__dict__.items():
             if key in self._SKIP_FIELDS or key.startswith("_"):
@@ -57,13 +58,13 @@ class _JsonFormatter(logging.Formatter):
             except (TypeError, ValueError):
                 payload[key] = str(value)
 
-    def _add_exception_info(self, record: logging.LogRecord, payload: dict) -> None:
+    def _add_exception_info(self, record: logging.LogRecord, payload: dict[str, object]) -> None:
         """Add exception information if present."""
         if record.exc_info:
             payload["exception"] = self.formatException(record.exc_info)
 
 
-_TEXT_LOGGING_CONFIG: dict = {
+_TEXT_LOGGING_CONFIG: dict[str, object] = {
     "version": 1,
     "disable_existing_loggers": False,
     "formatters": {
@@ -108,7 +109,7 @@ _TEXT_LOGGING_CONFIG: dict = {
     },
 }
 
-_JSON_LOGGING_CONFIG: dict = {
+_JSON_LOGGING_CONFIG: dict[str, object] = {
     "version": 1,
     "disable_existing_loggers": False,
     "formatters": {
@@ -134,9 +135,32 @@ _JSON_LOGGING_CONFIG: dict = {
 }
 
 
-def _pick_config() -> dict:
+def _pick_config() -> dict[str, object]:
     fmt = os.getenv("HRC_LOG_FORMAT", "text").strip().lower()
-    return _JSON_LOGGING_CONFIG if fmt == "json" else _TEXT_LOGGING_CONFIG
+    config: dict[str, object] = deepcopy(
+        _JSON_LOGGING_CONFIG if fmt == "json" else _TEXT_LOGGING_CONFIG
+    )
+    log_file = os.getenv("HRC_LOG_FILE", "").strip()
+    in_container = os.path.exists("/.dockerenv") or bool(
+        os.getenv("KUBERNETES_SERVICE_HOST")
+    )
+    if log_file and not in_container:
+        handlers = config["handlers"]
+        loggers = config["loggers"]
+        assert isinstance(handlers, dict) and isinstance(loggers, dict)
+        handlers["file"] = {
+            "class": "logging.handlers.RotatingFileHandler",
+            "filename": log_file,
+            "maxBytes": 10_000_000,
+            "backupCount": 5,
+            "formatter": "json" if fmt == "json" else "standard",
+        }
+        hierachain_logger = loggers["hierachain"]
+        assert isinstance(hierachain_logger, dict)
+        logger_handlers = hierachain_logger.get("handlers")
+        if isinstance(logger_handlers, list):
+            logger_handlers.append("file")
+    return config
 
 
-LOGGING_CONFIG: dict = _pick_config()
+LOGGING_CONFIG: dict[str, object] = _pick_config()

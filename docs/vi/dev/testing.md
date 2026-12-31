@@ -20,7 +20,7 @@ python -m pytest tests/unit/core/test_block.py -v
 ### Chạy Integration Test (Kiểm thử Tích hợp)
 
 ```bash
-python -m pytest tests/integration/test_data_flow.py -v
+python -m pytest tests/integration/durability/test_data_flow.py -v
 ```
 
 ### Chạy Scenario Test (Kiểm thử Kịch bản)
@@ -50,11 +50,17 @@ Các test integration consensus, 2PC, luồng dữ liệu và recovery dùng SQL
 
 CI cài theo `uv.lock` bằng `uv sync --frozen --extra dev` và chạy từng file test tuần tự. Job PostgreSQL 16/Redis 7.4 riêng tạo database cô lập và các role audit-manifest tách biệt, sau đó dùng `--fail-on-skip` cho những contract backend bắt buộc. Test backend cục bộ vẫn có thể bỏ qua khi thiếu URL dịch vụ; kiểm tra daemon IPFS cần daemon đang chạy riêng.
 
-Cổng `ty` bắt buộc kiểm tra toàn bộ package `hierachain/`. Cấu hình bỏ qua lỗi mypy cũ không áp dụng cho cổng này. Chạy cùng phép kiểm tra ở máy cục bộ:
+Cổng kiểm tra kiểu quét các tệp Python Git đang theo dõi và tệp mới trên toàn repo. Cổng dùng `ty` để kiểm tra kiểu, dùng Ruff để kiểm tra chữ ký hàm, đồng thời phát hiện `Any` tường minh, kiểu tổng quát thiếu tham số, chỉ thị bỏ qua kiểm tra, biến được gán lại và thuộc tính khởi tạo trong constructor khi chưa khai báo kiểu. CI chặn các lỗi nằm ngoài danh sách lỗi cũ đã ghi nhận.
 
 ```bash
-uv run --frozen --extra dev ty check hierachain/
+uv run --frozen --extra dev python -m scripts.check_types
+uv run --frozen --extra dev python -m scripts.check_types --strict
+uv run --frozen --extra dev python -m scripts.check_types --prune-baseline
 ```
+
+Dùng lệnh đầu để chạy cùng phép kiểm tra với CI. Chế độ strict hiển thị toàn bộ lỗi. Sau khi xử lý một lỗi cũ, dùng chế độ prune để xóa mục tương ứng khỏi danh sách, giúp CI chặn lỗi đó nếu tái xuất hiện.
+
+Baseline lưu trong Git không có mục nào thuộc `hierachain/`. Khai báo kiểu cho chữ ký hàm và thuộc tính của đối tượng, đồng thời để trình kiểm tra suy luận kiểu biến cục bộ khi có thể. Dùng `TypedDict` cho bản ghi có trường định danh và `Protocol` cho giao diện có nhiều triển khai. Thu hẹp kiểu của giá trị đọc dưới dạng `object` ngay tại nơi tiếp nhận trước khi xử lý.
 
 ### Benchmark throughput bền vững bằng Docker
 
@@ -92,7 +98,7 @@ Profile này khởi động PostgreSQL 16 riêng và lưu journal append-only t�
 
 ### Kiểm thử Áp lực với Docker
 
-Stress ở chế độ production cần `HRC_API_KEY` trong `.env` gốc hoặc môi trường, dùng key đã được cấp trong `HRC_API_KEYS_SOURCE_FILE` với quyền `chains`, `events`và `proofs` (hoặc `all`). Không đưa key vào log hay báo cáo. Launcher kiểm tra có cấu hình key trước triển khai; pytest kiểm tra truy cập chain có xác thực trên từng node trước khi chạy test. Thiếu key, phản hồi 401/403/429 hoặc node không kết nối được sẽ dừng phiên test. Client HTTP và WebSocket dùng cùng key và `HRC_API_KEY_NAME` (mặc định `X-API-Key`).
+Stress ở chế độ production cần `HRC_API_KEY` trong `.env` gốc hoặc môi trường, dùng key đã được cấp trong `HRC_API_KEYS_SOURCE_FILE` với quyền `chains`, `events` và `proofs` (hoặc `all`). Không đưa key vào log hay báo cáo. Launcher kiểm tra có cấu hình key trước triển khai; pytest kiểm tra truy cập chain có xác thực trên từng node trước khi chạy test. Thiếu key, phản hồi 401/403/429 hoặc node không kết nối được sẽ dừng phiên test. Client HTTP và WebSocket dùng cùng key và `HRC_API_KEY_NAME` (mặc định `X-API-Key`).
 
 Stage source của Docker xuất constraint dependency từ `uv.lock`; stage production cài wheel và công cụ test theo constraint đó rồi chạy `pip check`. Build lại image sau khi đổi lockfile.
 
@@ -118,9 +124,9 @@ Fixture crypto ký event/block và cung cấp public key tin cậy. Benchmark as
 STRESS_TIMEOUT=120 bash docker/hierachain.sh stress docker --reuse --duration 15
 ```
 
-HTTP 200 từ `/api/ledger/health` xác nhận tiến trình còn hoạt động; `/api/ledger/ready` kiểm tra recovery của hệ phân cấp. Stress dùng `/api/ledger/ready` mà không chuyển sang liveness; bước chờ node chia sẻ timeout cho các request và không tự retry HTTP. Bước tạo chain yêu cầu đủ mọi node đã cấu hình, còn poison setup probe từng node một lần. Bootstrap hệ phân cấp thất bại sẽ đóng storage pool, journal của coordinator và các sub-chain đã khởi động. Request đồng thời với bootstrap nhận HTTP 503 ngay; lần khởi tạo thất bại chờ năm giây trước khi thử lại. Event đã ký cho phép trường `sender` cấp ngoài, trong khi nội dung nghiệp vụ vẫn phải qua kiểm tra thuật ngữ; API admin vẫn bắt buộc xác minh chữ ký. Khi khởi động, orderer kiểm tra liên kết block đã lưu trước khi replay journal. Lỗi `Chain link BROKEN` cần khôi phục từ dữ liệu tin cậy hoặc được chấp thuận rõ ràng để reset dữ liệu test có thể bỏ. Build lại image không sửa block đã lưu. Sub-chain chờ replay journal hoàn tất, không hủy backlog hợp lệ sau mười giây; lỗi processor hoặc shutdown vẫn dừng bootstrap. Rehydration của sub-chain cập nhật trạng thái cục bộ mà không ghi lùi chỉ số block hoặc cache của orderer đang hoạt động.
+HTTP 200 từ `/api/ledger/health` xác nhận tiến trình còn hoạt động; `/api/ledger/ready` kiểm tra database, ổ đĩa, journal, ordering và recovery. Stress dùng `/api/ledger/ready` mà không chuyển sang liveness; bước chờ node chia sẻ timeout cho các request và không tự retry HTTP. Bước tạo chain yêu cầu đủ mọi node đã cấu hình, còn poison setup probe từng node một lần. Bootstrap hệ phân cấp thất bại sẽ đóng storage pool, journal của coordinator và các sub-chain đã khởi động. Request đồng thời với bootstrap nhận HTTP 503 ngay; lần khởi tạo thất bại chờ năm giây trước khi thử lại. Event đã ký cho phép trường `sender` cấp ngoài, trong khi nội dung nghiệp vụ vẫn phải qua kiểm tra thuật ngữ; API admin vẫn bắt buộc xác minh chữ ký. Khi khởi động, orderer kiểm tra liên kết block đã lưu trước khi replay journal. Lỗi `Chain link BROKEN` cần khôi phục từ dữ liệu tin cậy hoặc được chấp thuận rõ ràng để reset dữ liệu test có thể bỏ. Build lại image không sửa block đã lưu. Sub-chain chờ replay journal hoàn tất, không hủy backlog hợp lệ sau mười giây; lỗi processor hoặc shutdown vẫn dừng bootstrap. Rehydration của sub-chain cập nhật trạng thái cục bộ mà không ghi lùi chỉ số block hoặc cache của orderer đang hoạt động.
 
-Block của sub-chain được hoàn tất consensus, tuân thủ khoảng thời gian tối thiểu của consensus và ký header bằng khóa tin cậy trước khi orderer lưu. Consumer xác minh và áp dụng block đã commit mà không đổi index, hash, event hay chữ ký, và không ghi lại block. Lỗi consensus hoặc storage không được tăng chỉ số block hoặc đưa block vào commit queue. Consumer và lệnh flush đồng thời lấy block theo đúng thứ tự. Test throughput consensus qua HTTP chờ tối đa 120 giây để mọi event nghiệp vụ đã nhận được commit, loại event consensus PoA trong mỗi block mới khỏi số đếm. Throughput tính cả thời gian chờ commit, nên test restart tiếp theo không nhận backlog từ test throughput đã pass. Recovery vẫn yêu cầu primary vừa restart phải ledger-ready trong 60 giây; các test này dùng chain PoA generic và không chứng minh view change của giao thức BFT.
+Block của sub-chain được hoàn tất consensus, tuân thủ khoảng thời gian tối thiểu của consensus và ký header bằng khóa tin cậy trước khi orderer lưu. Consumer xác minh và áp dụng block đã commit mà không đổi index, hash, event hay chữ ký, và không ghi lại block. Lỗi consensus hoặc storage không được tăng chỉ số block hoặc đưa block vào commit queue. Consumer và lệnh flush đồng thời lấy block theo đúng thứ tự. Test throughput consensus qua HTTP chờ tối đa 120 giây để mọi event nghiệp vụ đã nhận được commit, loại event consensus PoA trong mỗi block mới khỏi số đếm. Throughput tính cả thời gian chờ commit, nên test restart tiếp theo không nhận backlog từ test throughput đã pass. Recovery vẫn yêu cầu node vừa restart phải ledger-ready trong 60 giây; các test này dùng các ledger PoA độc lập và không chứng minh đồng thuận nhân bản hay tự động chuyển node khi lỗi.
 
 Setup stress IPFS tạo chain generic qua ledger client dùng chung và yêu cầu thành công trên mọi node đích. Event truyền `entity_id` trực tiếp vào `POST /api/ledger/chains/{chain_name}/events`; không cần endpoint đăng ký entity riêng.
 
@@ -191,7 +197,7 @@ Thư mục `scripts/` chứa các công cụ tiện ích hỗ trợ nhà phát t
 python -m scripts.static_analysis
 
 # Export results to file
-python -m scripts.static_analysis --output analysis_report.json
+python -m scripts.static_analysis --format json --output analysis_report.json
 ```
 
 ### Rà quét & Kiểm tra Bảo mật (Security Auditing)
@@ -218,13 +224,7 @@ Rà quét mã nguồn và các thư viện phụ thuộc bằng các công cụ 
     uv run pip-audit --strict
     ```
 
-* **Cổng Bandit trong CI** (phát hiện mức High làm job thất bại):
-
-    ```bash
-    uv run --frozen --extra dev bandit -r hierachain/ -lll
-    ```
-
-Job Bandit trong CI còn lưu báo cáo JSON đầy đủ, gồm cả các phát hiện mức Medium và Low. [Workflow CodeQL](../../../.github/workflows/codeql.yml) hiện có bổ sung phân tích bảo mật Python. Bandit thay dependency Semgrep cục bộ; bộ quy tắc của hai công cụ không có độ bao phủ giống nhau. Cần đối chiếu mã nguồn trước khi coi một phát hiện là lỗ hổng đã xác nhận.
+Hãy tự chạy hai công cụ này; CI không chạy chúng. Workflow CodeQL (`.github/workflows/codeql.yml`) phân tích mã Python trong CI. Cần đối chiếu mã nguồn trước khi coi một phát hiện là lỗ hổng đã xác nhận.
 
 ### Kiểm thử Hiệu năng (Benchmarking)
 
@@ -242,28 +242,28 @@ Job Bandit trong CI còn lưu báo cáo JSON đầy đủ, gồm cả các phát
 
 ### Xác minh Lưu trữ (Storage Verification)
 
-* **Xác minh tính Bền vững Lưu trữ** (Kiểm tra độ bền lưu trữ cục bộ):
+* **Xác minh tính bền vững lưu trữ** (Kiểm tra đọc lại khối và sự kiện sau khi mở lại cơ sở dữ liệu SQLite tạm):
 
     ```bash
-    python scripts/verify_storage.py
+    python -m scripts.verify_storage
     ```
 
-## Cấu hình Pytest (trích xuất từ `pyproject.toml`)
+## Cấu hình Pytest (trích xuất từ `pytest.ini`)
 
-* `testpaths = ["tests/unit", "tests/integration", "tests/scenarios"]`
-* `python_files = "test_*.py"`
-* `python_classes = "Test*"`
-* `python_functions = "test_*"`
+* `testpaths`: `tests/unit`, `tests/integration`, `tests/scenarios`
+* `asyncio_mode = auto`
+* `addopts = --import-mode=importlib`
 * Các Marker:
 
     * `critical`, `high`, `medium`, `low`
-    * `integration`, `recovery`, `stress`
+    * `integration`, `recovery`, `stress`, `slow`
+    * `security`, `advanced`, `docker`
 
 ## Ví dụ chạy kiểm thử theo Marker
 
 ```bash
-python -m pytest tests/integration/test_data_flow.py -v -m critical
-python -m pytest tests/integration/test_data_flow.py -v -m integration
+python -m pytest tests/integration/durability/test_data_flow.py -v -m critical
+python -m pytest tests/integration/durability/test_data_flow.py -v -m integration
 ```
 
 ## Các Nguyên tắc Kiểm thử

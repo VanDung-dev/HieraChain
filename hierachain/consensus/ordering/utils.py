@@ -4,18 +4,29 @@ Ordering storage handler for the HieraChain ordering service.
 
 import hashlib
 import logging
-import struct
 import time
+from collections.abc import Mapping
 from queue import Queue
-from typing import Any
+from typing import TypeVar, overload
 
-from hierachain.consensus.ordering.types import PendingEvent
-from hierachain.serialization import dumps_json
+from hierachain.config.serialization import dumps_json
+from hierachain.consensus.ordering.types import CertificationResult, PendingEvent
 
 logger = logging.getLogger(__name__)
+_Value = TypeVar("_Value")
 
 
-def make_serializable(obj: Any) -> Any:
+@overload
+def make_serializable(obj: dict[str, _Value]) -> dict[str, object]:
+    ...
+
+
+@overload
+def make_serializable(obj: object) -> object:
+    ...
+
+
+def make_serializable(obj: object) -> object:
     """Recursively make object JSON serializable"""
     if isinstance(obj, bytes):
         return obj.hex()
@@ -30,23 +41,22 @@ def make_serializable(obj: Any) -> Any:
     return str(obj)
 
 
-def _json_default(obj: Any) -> Any:
+def _json_default(obj: object) -> str:
     if isinstance(obj, bytes):
         return obj.hex()
     return str(obj)
 
 
-def generate_event_id(event_data: dict[str, Any], channel_id: str) -> str:
-    """Generate unique event ID"""
+def generate_event_id(event_data: Mapping[str, object], channel_id: str) -> str:
+    """Derive a stable event ID from the routed payload for retry-safe deduplication."""
     json_bytes = dumps_json(event_data, default=_json_default).encode("utf-8")
     h = hashlib.sha256()
     h.update(channel_id.encode('utf-8'))
     h.update(json_bytes)
-    h.update(struct.pack("<d", time.time()))
-    return h.hexdigest()[:16]
+    return h.hexdigest()[:32]
 
 
-def verify_event_signature(event: PendingEvent, certification: dict[str, Any]) -> None:
+def verify_event_signature(event: PendingEvent, certification: CertificationResult) -> None:
     """Verify event signature if sender and signature are provided."""
     if getattr(event, 'signature_verified', False):
         return
@@ -60,45 +70,80 @@ def verify_event_signature(event: PendingEvent, certification: dict[str, Any]) -
             certification["validation_errors"].append("Invalid signature")
         return
 
-    if isinstance(signature, str) and isinstance(sender, str):
-        details = event.event_data.get("details", {})
-        payload = details.get("payload") if isinstance(details, dict) else None
+    sender_value = sender if isinstance(sender, str) and sender else None
+    signature_value = signature if isinstance(signature, str) and signature else None
 
-        # Skip verification if no string payload to verify against
-        if not isinstance(payload, str):
-            return
+    if sender_value is None and signature_value is not None:
+        certification["valid"] = False
+        certification["validation_errors"].append("Invalid signature")
+        return
 
-        from hierachain.security.security_utils import verify_signature
-        if not verify_signature(sender.removeprefix("0x"), payload.encode('utf-8'), signature.removeprefix("0x")):
-            certification["valid"] = False
-            certification["validation_errors"].append("Invalid signature")
+    if sender_value is None:
+        return
+
+    if signature_value is None:
+        certification["valid"] = False
+        certification["validation_errors"].append("Invalid signature")
+        return
+
+    details = event.event_data.get("details", {})
+    payload = details.get("payload") if isinstance(details, dict) else None
+    if not isinstance(payload, str) or not payload:
+        certification["valid"] = False
+        certification["validation_errors"].append("Invalid signature")
+        return
+
+    from hierachain.core.cryptographic import verify_signature
+
+    try:
+        verified: bool = verify_signature(
+            sender_value.removeprefix("0x"),
+            payload.encode("utf-8"),
+            signature_value.removeprefix("0x"),
+        )
+    except Exception:
+        logger.exception("Signature verification failed for a submitted event")
+        verified = False
+    if not verified:
+        certification["valid"] = False
+        certification["validation_errors"].append("Invalid signature")
 
 
-def _verify_canonical_event(data: dict[str, Any]) -> bool:
+def _verify_canonical_event(data: dict[str, object]) -> bool:
     """Bind the ordered business fields to the original signed API content."""
-    from hierachain.security.verify.signature_verifier import SignatureVerifier
+    from hierachain.security.verify.signature_verifier import SignatureVerifier, normalize_ledger_event_fields
 
     content = data.get("signature_content")
     if not isinstance(content, dict) or not {"entity_id", "event_type"} <= content.keys():
         return False
-    if not isinstance(data.get("sender"), str) or not isinstance(data.get("signature"), str):
+    sender = data.get("sender")
+    signature = data.get("signature")
+    if not isinstance(sender, str) or not isinstance(signature, str):
         return False
-    if data.get("event") != content["event_type"]:
+    expected = content if "nonce" in content else normalize_ledger_event_fields(content)
+    if data.get("event") != expected["event_type"]:
         return False
-    runtime_fields = {"event", "event_id", "channel_id", "timestamp", "signature_content", "sender", "signature"}
+    runtime_fields = {
+        "event", "event_id", "channel_id", "timestamp", "signature_content",
+        "sender", "signature", "submitted_by",
+    }
+    if "details" not in content and "details_cid" not in content and data.get("details") == {}:
+        runtime_fields.add("details")
     if data.keys() - content.keys() - runtime_fields:
         return False
-    for key, value in content.items():
+    for key, value in expected.items():
         if key == "timestamp" and value is None:
+            continue
+        if key == "details_metadata" and value == {} and "details_cid" in content and key not in data:
             continue
         if key not in data or data[key] != value:
             return False
-    signed_event = {**content, "sender": data["sender"], "signature": data["signature"]}
-    return SignatureVerifier().verify_event_signature(signed_event, data["sender"])
+    signed_event = {**content, "sender": sender, "signature": signature}
+    return SignatureVerifier().verify_event_signature(signed_event, sender)
 
 
 def dump_forensic_data(
-    pending_events: dict[str, PendingEvent], event_pool: Queue
+    pending_events: dict[str, PendingEvent], event_pool: Queue[PendingEvent]
 ) -> None:
     """Dump event pool summary for forensic analysis."""
     try:

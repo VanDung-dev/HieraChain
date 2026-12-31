@@ -9,17 +9,20 @@ protected resources.
 
 import asyncio
 import sys
+import threading
 import time
+from collections.abc import Mapping
 from pathlib import Path
-from typing import TYPE_CHECKING, Any, cast
+from typing import TYPE_CHECKING
 
 from fastapi import Depends, HTTPException, Request
 from fastapi.security import APIKeyHeader, APIKeyQuery
 from starlette.requests import HTTPConnection
 
-from hierachain.config.settings import get_settings
+from hierachain.config.secure_logging import get_security_logger
+from hierachain.config.settings import AuthConfig, get_settings
+from hierachain.core.cryptographic import trusted_client_ip
 from hierachain.security.brute_force_protector import BruteForceProtector
-from hierachain.security.secure_logging import get_security_logger
 
 if TYPE_CHECKING:
     from hierachain.security.key_manager import KeyManager
@@ -32,13 +35,35 @@ if _file_path is not None:
 
 logger = get_security_logger()
 
+_auth_failure_count: int = 0
+_rate_rejection_count: int = 0
+_auth_counter_lock = threading.Lock()
 
-# Different API key placement options
+
+def record_auth_failure() -> None:
+    global _auth_failure_count
+    with _auth_counter_lock:
+        _auth_failure_count += 1
+
+
+def record_rate_rejection() -> None:
+    global _rate_rejection_count
+    with _auth_counter_lock:
+        _rate_rejection_count += 1
+
+
+def get_security_counters() -> dict[str, int]:
+    with _auth_counter_lock:
+        return {
+            "auth_failures": _auth_failure_count,
+            "rate_rejections": _rate_rejection_count,
+        }
+
+
 api_key_header = APIKeyHeader(name="x-api-key", auto_error=False)
-api_key_query = APIKeyQuery(name="apikey", auto_error=False)
 
 
-def _get_system_context() -> dict:
+def _get_system_context() -> dict[str, object]:
     """Return minimal context when verification is disabled."""
     return {
         "user_id": "system",
@@ -49,9 +74,11 @@ def _get_system_context() -> dict:
 def _extract_client_ip(request: HTTPConnection) -> str:
     """Extract client IP from request for brute-force tracking."""
     client = request.client if request else None
-    if client is not None:
-        return client.host
-    return "unknown"
+    return trusted_client_ip(
+        client.host if client is not None else None,
+        request.headers.get("x-forwarded-for") if request else None,
+        get_settings().TRUSTED_PROXIES,
+    )
 
 
 def _get_key_prefix(api_key: str) -> str:
@@ -75,7 +102,7 @@ class APIKeyVerifier:
     - Comprehensive error handling and auditing
     """
 
-    def __init__(self, config: dict, key_manager: "KeyManager | None" = None):
+    def __init__(self, config: AuthConfig, key_manager: "KeyManager | None" = None) -> None:
         """
         Initialize APIKeyVerifier with configuration.
         
@@ -88,17 +115,17 @@ class APIKeyVerifier:
                 - revocation_check: How often to check revocation
             key_manager: Pre-provisioned keys for the API app, when provided.
         """
-        self.config = config
+        self.config: AuthConfig = config
         from hierachain.security.key_manager import KeyManager
-        self.key_manager = key_manager if key_manager is not None else KeyManager()
-        self.enabled = config.get('enabled', True)
-        self.key_location = config.get('key_location', 'header')
-        self.key_name = config.get('key_name', 'x-api-key')
-        self.cache_ttl = config.get('cache_ttl', 300)
+        self.key_manager: KeyManager = key_manager if key_manager is not None else KeyManager()
+        self.enabled: bool = config.get('enabled', True)
+        self.key_location: str = config.get('key_location', 'header')
+        self.key_name: str = config.get('key_name', 'x-api-key')
+        self.cache_ttl: int = config.get('cache_ttl', 300)
         
         # Set up appropriate security dependency based on location
         if self.key_location == 'header':
-            self.api_key_dependency = APIKeyHeader(name=self.key_name, auto_error=False)
+            self.api_key_dependency: APIKeyHeader | APIKeyQuery = APIKeyHeader(name=self.key_name, auto_error=False)
         elif self.key_location == 'query':
             self.api_key_dependency = APIKeyQuery(name=self.key_name, auto_error=False)
         else:
@@ -106,9 +133,9 @@ class APIKeyVerifier:
 
         # Initialize brute-force protection
         bf_config = config.get('brute_force', {})
-        self.brute_force_protector = BruteForceProtector(bf_config)
+        self.brute_force_protector: BruteForceProtector = BruteForceProtector(bf_config)
     
-    async def __call__(self, request: HTTPConnection, api_key: str | None = None) -> dict:
+    async def __call__(self, request: HTTPConnection, api_key: str | None = None) -> dict[str, object]:
         """
         Verify API key from the incoming request.
         
@@ -175,6 +202,7 @@ class APIKeyVerifier:
             return
             
         await asyncio.to_thread(self.brute_force_protector.record_failure, client_ip, "no_key")
+        record_auth_failure()
         self._log_security_event("missing_api_key", {"timestamp": time.time()})
         raise HTTPException(
             status_code=401,
@@ -193,6 +221,7 @@ class APIKeyVerifier:
     async def _handle_invalid_key(self, key_prefix: str, client_ip: str) -> None:
         """Handle invalid API key case."""
         await asyncio.to_thread(self.brute_force_protector.record_failure, client_ip, key_prefix)
+        record_auth_failure()
         self._log_security_event("invalid_api_key", {
             "key_prefix": key_prefix,
             "timestamp": time.time()
@@ -205,6 +234,7 @@ class APIKeyVerifier:
     async def _handle_revoked_key(self, key_prefix: str, client_ip: str) -> None:
         """Handle revoked API key case."""
         await asyncio.to_thread(self.brute_force_protector.record_failure, client_ip, key_prefix)
+        record_auth_failure()
         self._log_security_event("revoked_api_key", {
             "key_prefix": key_prefix,
             "timestamp": time.time()
@@ -214,7 +244,7 @@ class APIKeyVerifier:
             detail="API key revoked. The provided key has been revoked."
         )
 
-    def _build_success_context(self, api_key: str, key_prefix: str) -> dict:
+    def _build_success_context(self, api_key: str, key_prefix: str) -> dict[str, object]:
         """Build success context after verification."""
         if self.cache_ttl > 0:
             self.key_manager.cache_key(api_key, ttl=self.cache_ttl)
@@ -222,7 +252,7 @@ class APIKeyVerifier:
         user_id = self.key_manager.get_user(api_key)
         app_details = self.key_manager.get_app_details(api_key)
 
-        context = {
+        context: dict[str, object] = {
             "user_id": user_id,
             "app_details": app_details,
             "permissions": self.key_manager.get_permissions(api_key),
@@ -241,48 +271,8 @@ class APIKeyVerifier:
 
         return context
     
-    def check_resource_permission(self, api_key: str, resource: str) -> bool:
-        """
-        Check if API key has permission for a specific resource.
-        
-        Args:
-            api_key: The API key to check
-            resource: The resource/operation to check permission for
-            
-        Returns:
-            bool: True if key has permission, False otherwise
-        """
-        return self.key_manager.has_permission(api_key, resource)
-    
-    def require_permission(self, resource: str):
-        """
-        Decorator factory for requiring specific permissions.
-        
-        Args:
-            resource: The resource that requires permission
-            
-        Returns:
-            Decorator function that checks permissions
-        """
-        def permission_dependency(context: dict = Depends(self)) -> dict:  # noqa: B008
-            # Extract API key from context
-            api_key = context.get('_api_key')
-            
-            if api_key and not self.check_resource_permission(cast(str, api_key), resource):
-                raise HTTPException(
-                    status_code=403,
-                    detail=(
-                        "Insufficient permissions. "
-                        f"Access to '{resource}' requires additional permissions."
-                    )
-                )
-            
-            return context
-        
-        return permission_dependency
-
     @staticmethod
-    def _log_security_event(event_type: str, details: dict):
+    def _log_security_event(event_type: str, details: Mapping[str, object]) -> None:
         """
         Log security events for auditing.
 
@@ -299,17 +289,6 @@ class APIKeyVerifier:
         )
 
 
-def get_auth_dependency() -> Any:
-    """
-    Factory to get the configured APIKeyVerifier instance based on app settings.
-    If auth is disabled, returns a dummy dependency.
-    """
-    settings = get_settings()
-    if settings.AUTH_ENABLED:
-        return APIKeyVerifier(settings.get_auth_config())
-    return None
-
-
 def _get_active_verifier(connection: HTTPConnection) -> APIKeyVerifier | None:
     """Get the verifier owned by the current application."""
     return getattr(connection.app.state, "auth_verifier", None)
@@ -317,15 +296,15 @@ def _get_active_verifier(connection: HTTPConnection) -> APIKeyVerifier | None:
 
 async def require_event_access(
     request: Request,
-    context: dict | APIKeyVerifier | None = Depends(_get_active_verifier),  # noqa: B008
-) -> dict:
+    context: dict[str, object] | APIKeyVerifier | None = Depends(_get_active_verifier),  # noqa: B008
+) -> dict[str, object]:
     """
     Require permission to access event-related endpoints.
     """
     if context is None:
         return {}  # Auth disabled
 
-    auth_context: dict
+    auth_context: dict[str, object]
     if isinstance(context, APIKeyVerifier):
         auth_context = await context(request)
     else:
@@ -341,15 +320,15 @@ async def require_event_access(
 
 async def require_chain_access(
     request: Request,
-    context: dict | APIKeyVerifier | None = Depends(_get_active_verifier),  # noqa: B008
-) -> dict:
+    context: dict[str, object] | APIKeyVerifier | None = Depends(_get_active_verifier),  # noqa: B008
+) -> dict[str, object]:
     """
     Require permission to access chain-related endpoints.
     """
     if context is None:
         return {}  # Auth disabled
 
-    auth_context: dict
+    auth_context: dict[str, object]
     if isinstance(context, APIKeyVerifier):
         auth_context = await context(request)
     else:
@@ -363,17 +342,39 @@ async def require_chain_access(
     return auth_context
 
 
+async def require_admin_access(
+    request: Request,
+    context: dict[str, object] | APIKeyVerifier | None = Depends(_get_active_verifier),  # noqa: B008
+) -> dict[str, object]:
+    """Require the dedicated 'admin' permission for status/metrics surfaces."""
+    if context is None:
+        return {}
+
+    auth_context: dict[str, object]
+    if isinstance(context, APIKeyVerifier):
+        auth_context = await context(request)
+    else:
+        auth_context = context
+
+    if not ResourcePermissionChecker.has_permission(auth_context, 'admin'):
+        raise HTTPException(
+            status_code=403,
+            detail="Access to admin operations requires 'admin' permission."
+        )
+    return auth_context
+
+
 async def require_proof_access(
     request: Request,
-    context: dict | APIKeyVerifier | None = Depends(_get_active_verifier),  # noqa: B008
-) -> dict:
+    context: dict[str, object] | APIKeyVerifier | None = Depends(_get_active_verifier),  # noqa: B008
+) -> dict[str, object]:
     """
     Require permission to access proof submission endpoints.
     """
     if context is None:
         return {}  # Auth disabled
 
-    auth_context: dict
+    auth_context: dict[str, object]
     if isinstance(context, APIKeyVerifier):
         auth_context = await context(request)
     else:
@@ -387,21 +388,6 @@ async def require_proof_access(
     return auth_context
 
 
-def _has_event_permission(context: dict) -> bool:
-    """Check if context has event permissions."""
-    return ResourcePermissionChecker.has_permission(context, 'events')
-
-
-def _has_chain_permission(context: dict) -> bool:
-    """Check if context has chain permissions."""
-    return ResourcePermissionChecker.has_permission(context, 'chains')
-
-
-def _has_proof_permission(context: dict) -> bool:
-    """Check if context has proof permissions."""
-    return ResourcePermissionChecker.has_permission(context, 'proofs')
-
-
 class ResourcePermissionChecker:
     """
     Helper class for checking resource-specific permissions.
@@ -409,7 +395,7 @@ class ResourcePermissionChecker:
     """
     
     @staticmethod
-    def _has_permission(context: dict, permission_type: str) -> bool:
+    def has_permission(context: Mapping[str, object], permission_type: str) -> bool:
         """
         Check if context has specific permission.
 
@@ -421,71 +407,11 @@ class ResourcePermissionChecker:
             bool: True if context has the required permission, False otherwise
         """
         app_details = context.get('app_details', {})
-        permissions = context.get('permissions')
-        if permissions is None:
+        permissions: object = context.get('permissions')
+        if permissions is None and isinstance(app_details, Mapping):
             permissions = app_details.get('permissions', [])
-        return permission_type in permissions or 'all' in permissions
-
-    @staticmethod
-    def has_permission(context: dict, permission_type: str) -> bool:
-        """
-        Public wrapper for checking context permissions without accessing
-        the protected _has_permission method from outside the class.
-
-        Args:
-            context: The context containing app details
-            permission_type: The permission type to check for (events, chains, proofs)
-
-        Returns:
-            bool: True if context has the required permission, False otherwise
-        """
-        return ResourcePermissionChecker._has_permission(context, permission_type)
-
-    def __init__(self, verify_api_key: APIKeyVerifier):
-        """
-        Initialize with APIKeyVerifier instance.
-        
-        Args:
-            verify_api_key: APIKeyVerifier instance to use for permission checking
-        """
-        self.verify_api_key = verify_api_key
-
-
-# Factoryfunction for creating configured APIKeyVerifier instances
-def create_verify_api_key(config: dict) -> APIKeyVerifier:
-    """
-    Factory function to create configured VerifyAPIKey instance.
-    
-    Args:
-        config: Configuration dictionary
-        
-    Returns:
-        APIKeyVerifier: Configured instance
-    """
-    return APIKeyVerifier(config)
-
-
-# Example configurations for different use cases
-DEFAULT_CONFIG = {
-    "enabled": True,
-    "key_location": "header",
-    "key_name": "x-api-key", 
-    "cache_ttl": 300,
-    "revocation_check": "daily"
-}
-
-QUERY_PARAM_CONFIG = {
-    "enabled": True,
-    "key_location": "query",
-    "key_name": "apikey",
-    "cache_ttl": 300,
-    "revocation_check": "daily"
-}
-
-FORM_PARAM_CONFIG = {
-    "enabled": True,
-    "key_location": "form",
-    "key_name": "api_key",
-    "cache_ttl": 300,
-    "revocation_check": "daily"
-}
+        return (
+            isinstance(permissions, (list, tuple, set, frozenset))
+            and all(isinstance(permission, str) for permission in permissions)
+            and (permission_type in permissions or 'all' in permissions)
+        )

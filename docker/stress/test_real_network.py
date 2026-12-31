@@ -29,16 +29,16 @@ pytestmark = pytest.mark.skipif(
 class TestRealNetworkStress:
     """Real network stress tests against running HieraChain nodes."""
 
-    def test_node_health_check(self):
+    def test_node_health_check(self) -> None:
         """Test that all nodes are healthy."""
         client = RealStressClient()
 
-        # Try to connect to nodes
+        assert client.wait_for_nodes(timeout=60), "Configured Docker nodes did not become healthy"
         health = client.check_all_nodes()
 
         assert health and all(health.values()), f"Not all configured nodes are healthy: {health}"
 
-    def test_wait_for_nodes(self):
+    def test_wait_for_nodes(self) -> None:
         """Test waiting for nodes to become healthy."""
         client = RealStressClient()
 
@@ -48,7 +48,7 @@ class TestRealNetworkStress:
         assert result, "Configured Docker nodes did not become healthy"
 
     @pytest.mark.stress
-    def test_light_stress(self):
+    def test_light_stress(self) -> None:
         """Light stress test - 10 seconds, 5 events/sec."""
         results = run_real_stress_test(
             duration=10,
@@ -70,7 +70,7 @@ class TestRealNetworkStress:
         print(f"Success Rate: {success_rate*100:.1f}%")
 
     @pytest.mark.stress
-    def test_medium_stress(self):
+    def test_medium_stress(self) -> None:
         """Medium stress test - 30 seconds, 20 events/sec."""
         results = run_real_stress_test(
             duration=30,
@@ -91,7 +91,7 @@ class TestRealNetworkStress:
         print(f"Success Rate: {success_rate*100:.1f}%")
 
     @pytest.mark.stress
-    def test_heavy_stress(self):
+    def test_heavy_stress(self) -> None:
         """Heavy stress test - 60 seconds, 50 events/sec."""
         results = run_real_stress_test(
             duration=60,
@@ -117,15 +117,15 @@ class TestRealNetworkStress:
 class TestEventSubmission:
     """Test event submission to actual nodes."""
 
-    def test_generate_event(self):
+    def test_generate_event(self) -> None:
         """Test event generation."""
         event = generate_event()
 
         # Match EventRequest schema from hierachain.api.ledger.schemas
         assert "entity_id" in event
         assert "event_type" in event
-        assert "details" in event
-        assert "data" in event["details"]
+        details = event["details"]
+        assert isinstance(details, dict) and "data" in details
 
     @pytest.mark.stress
     def test_submit_single_event(self) -> None:

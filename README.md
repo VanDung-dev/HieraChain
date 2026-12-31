@@ -14,20 +14,19 @@ HieraChain is a Python ledger for business events. Domain Sub-Chains record even
 ## Implemented capabilities
 
 * Apache Arrow event tables, indexed entity/event queries and asynchronous ordering batches.
-* Ed25519 signatures with an operator-approved trusted-key map, durable SQLite/PostgreSQL storage and ordering journals.
-* PoA by default; configurable PoF with validator rotation. BFT components are separate from the MainChain/Sub-Chain runtime.
-* REST, GraphQL, WebSocket, Python sync/async clients and CLI tools.
+* Ed25519 signatures with an operator-approved trusted-key map, durable SQLite/PostgreSQL/Redis storage and ordering journals. Events that claim a sender must carry a valid signature; certification rejects unsigned or badly signed claimed events.
+* PoA by default; PoF lets several nodes agree on one MainChain, with quorum votes and automatic replacement of an unavailable leader.
+* REST, WebSocket, Python sync/async clients and CLI tools.
 * API-key authentication when enabled, organization/channel policies, audit logging and optional AES-256-GCM encrypted IPFS payloads.
 
 ## Current limits
 
-* ZK proving/verifying supports development mocks; the production backend is unimplemented.
-* Contract registration keeps the implementation or CID reference and metadata in API-process memory. Contract execution and private-data writes return HTTP 501 for registered resources, or HTTP 404 for unknown contracts/collections after request validation and authorization.
-* Built-in SAP/Oracle/Dynamics connectors require `simulation_mode=True` and provide simulation fixtures. Real ERP adapters must be supplied by the application.
-* Redis supports auxiliary adapters, but cannot serve as the durable hierarchical block backend.
-* PoF's ordinary block validation checks the leader signature; automatic multi-party quorum collection and failover are not provided by that path.
-* WebSocket subscriptions receive messages sent through broadcast helpers; applications must connect those helpers to ledger events and block commits.
-* Event and contract REST routes accept inline data or existing IPFS CID references. Applications must upload off-chain payloads explicitly; these routes do not automatically move large payloads to IPFS.
+* There is no zero-knowledge proof system. Integrity rests on signed blocks and Merkle anchors; enabling a former `HRC_*ZK*` flag stops startup.
+* There is no contract execution and no ERP connector. Applications supply their own ERP adapters.
+* Redis as the ledger store requires AOF with fsync on every write and no eviction; startup rejects other settings. CLI chain and event commands need SQLite or PostgreSQL.
+* PoF applies to the MainChain only and needs more than two thirds of its members online: at least four nodes to survive one outage, with synchronized clocks. The member list is fixed once stored. A Sub-Chain runs on one node with PoA and has no automatic failover.
+* WebSocket subscriptions receive events when the ledger accepts them. There is no block-commit notification; read the event status or the blocks to confirm a commit.
+* Event REST routes accept inline data or existing IPFS CID references. Send a large payload to the `payloads` route first; the event routes do not automatically move large payloads to IPFS.
 
 See [feature support](docs/en/modules/hierarchical.md) and [consensus scope](docs/en/workflows/consensus_mechanisms.md).
 
@@ -64,6 +63,7 @@ try:
     assert manager.create_sub_chain("supply_chain", "supply_chain")
     chain = manager.get_sub_chain("supply_chain")
     assert chain.register_entity("PROD-001", {"product": "sample"})
+    chain.flush_pending_and_finalize(timeout=10.0)
     assert manager.start_operation(
         "supply_chain", "PROD-001", "production_start", {"quantity": 100}
     )
@@ -103,9 +103,9 @@ Open `http://localhost:2661/docs`. Check `/api/ledger/ready` for hierarchy recov
 | Area | Current implementation |
 |------|------------------------|
 | Python | 3.11, 3.12, 3.13, 3.14 |
-| Hierarchical consensus | PoA / PoF; separate BFT components |
+| Hierarchical consensus | PoA / PoF |
 | Block signatures | Ed25519, including genesis |
-| Hierarchical storage | SQLite / PostgreSQL |
+| Hierarchical storage | SQLite / PostgreSQL / Redis with AOF |
 | Off-chain encryption | Optional IPFS AES-256-GCM |
 
 ## License

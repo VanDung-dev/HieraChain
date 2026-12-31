@@ -12,7 +12,8 @@ write test data or generate load, so use an isolated local test environment.
 | `benchmark_throughput.py` | Measure signed-event ordering throughput and observed commit latency |
 | `static_analysis.py` | Custom regex/AST checks for security, quality, terminology, and dependencies |
 | `sarif_analysis.py` | Display findings from an existing SARIF file |
-| `verify_storage.py` | Persistence-check script with an unresolved backend import |
+| `verify_storage.py` | Verify that blocks and events survive reopening a temporary SQLite database |
+| `verify_pof_failover.py` | Run four production PoF servers on `127.0.0.1`, stop one leader and check that all MainChains stay identical (about one minute) |
 | `security/base_probe.py` | Common argument parser, headers, and JSON report helpers |
 | `security/` | HTTP probes, a socket-based load probe, and two database audit scripts |
 
@@ -236,16 +237,14 @@ Review protected-route behavior separately.
 
 ## Database verification scripts
 
-These three scripts currently import the absent
-`hierachain.storage.sql_backend.SqlStorageBackend` and fail before their checks
-or CLI help can run:
+Use `python -m scripts.verify_storage` to check SQLite persistence with a temporary database.
 
-- `verify_storage.py`
-- `security/chain_integrity_verify.py`
-- `security/signature_verify.py`
+SQLite-backed audit scripts:
 
-Use the package CLI for persisted chain and signature verification instead.
-Supply the operator-approved trusted block key map matching the stored creators:
+- `python -m scripts.security.chain_integrity_verify --db /path/to/ledger.db --chain <chain_name>`
+- `python -m scripts.security.signature_verify --db /path/to/ledger.db --chain <chain_name> [--limit N]`
+
+For persisted chain and signature verification through the package CLI, supply the operator-approved trusted block key map matching the stored creators:
 
 ```bash
 export HRC_BLOCK_TRUSTED_KEYS_FILE="/absolute/path/to/trusted-block-keys.json"

@@ -1,197 +1,127 @@
 """Submit Sub-chain proofs to MainChain without merging chain histories."""
 
+from __future__ import annotations
+
 import logging
 import threading
 import time
-from collections.abc import Callable, Iterator
-from contextlib import contextmanager
-from typing import Any
+from _thread import RLock
+from collections.abc import Iterator, Mapping
+from contextlib import contextmanager, nullcontext
+from typing import Literal, Protocol, TypedDict, cast, runtime_checkable
 
 from hierachain.cluster.cross_level_sync_types import (
     ConflictResolutionStrategy,
     CrossLevelSyncRequest,
     CrossLevelSyncStatus,
+    ProofAnchorConflict,
     SyncConflict,
     SyncResult,
 )
-from hierachain.consensus.ordering.storage import _block_from_dict
+from hierachain.core.proof_contract import (
+    ProofBlock,
+    ProofChain,
+    ProofMainChain,
+    find_proof_at_index,
+)
 
 logger = logging.getLogger(__name__)
 
 
-def _get_state_root(chain: Any) -> str:
-    """Get state root from chain."""
-    if hasattr(chain, "get_state_root"):
-        return chain.get_state_root()
-    height = _get_chain_height(chain)
-    blocks = _get_blocks(chain, height - 1, height) if height else []
-    if blocks:
-        root = getattr(blocks[-1], "merkle_root", None)
-        if root:
-            return root
-        if hasattr(blocks[-1], "hash"):
-            return blocks[-1].hash
-    raise RuntimeError("Chain does not expose a verifiable state root")
+class _BlockTip(Protocol):
+    @property
+    def index(self) -> int:
+        ...
+
+    @property
+    def hash(self) -> str:
+        ...
+
+    @property
+    def merkle_root(self) -> str:
+        ...
 
 
-def _get_chain_height(chain: Any) -> int:
-    """Get current chain height."""
-    if hasattr(chain, "get_block_count"):
-        return chain.get_block_count()
-    if hasattr(chain, "blockchain"):
-        return len(chain.blockchain.get_chain())
-    if hasattr(chain, "chain"):
-        return len(chain.chain)
-    raise RuntimeError("Chain does not expose its block height")
+@runtime_checkable
+class _ProofSubmitter(Protocol):
+    def submit_proof_to_main(
+        self, main_chain: ProofMainChain, /, *, allow_replacement: bool = False,
+    ) -> bool:
+        ...
 
 
-def _get_blocks(chain: Any, from_idx: int, to_idx: int) -> list[Any]:
-    """Get blocks from chain."""
-    if hasattr(chain, "get_blocks"):
-        return chain.get_blocks(from_idx, to_idx)
-    if hasattr(chain, "blockchain"):
-        all_blocks = chain.blockchain.get_chain()
-        return all_blocks[from_idx:to_idx]
-    if hasattr(chain, "chain"):
-        return chain.chain[from_idx:to_idx]
-    raise RuntimeError("Chain does not expose blocks for synchronization")
+@runtime_checkable
+class _ProofRecorder(Protocol):
+    def add_proof(
+        self, sub_chain_name: str, proof_hash: str,
+        metadata: object, *, allow_replacement: bool = False,
+    ) -> bool:
+        ...
 
 
-def _find_anchor_block(
-    mainchain: Any, subchain_id: str, state_root: str, proof_hash: str | None = None
-) -> Any | None:
-    """Find a finalized in-memory block containing the requested proof."""
-    chain = getattr(mainchain, "chain", None)
-    if not isinstance(chain, list):
-        return None
-
-    # ponytail: O(chain length) proof scan; add a finalized index if this path is hot.
-    for block in chain:
-        events = (
-            block.to_event_list()
-            if hasattr(block, "to_event_list")
-            else getattr(block, "events", [])
-        )
-        for event in events:
-            details = event.get("details", {})
-            metadata = event.get("metadata", {})
-            if (
-                event.get("event") == "proof_submission"
-                and isinstance(details, dict)
-                and details.get("sub_chain_name") == subchain_id
-                and (proof_hash is None or details.get("proof_hash") == proof_hash)
-                and isinstance(metadata, dict)
-                and metadata.get("latest_merkle_root") == state_root
-            ):
-                return block
-    return None
+@runtime_checkable
+class _AnchorVerifier(Protocol):
+    def has_durable_proof_anchor(self, subchain_id: str, state_root: str, proof_hash: str) -> bool:
+        ...
 
 
-def _verify_anchor_exists(
-    mainchain: Any, subchain_id: str, state_root: str, proof_hash: str | None = None
-) -> bool:
+class _SyncSubChain(ProofChain[ProofBlock], Protocol):
+    def submit_proof_to_main(
+        self, main_chain: ProofMainChain, /, *, allow_replacement: bool = False,
+    ) -> bool:
+        ...
+
+
+@runtime_checkable
+class SyncStorage(Protocol):
+    def save_block(self, block_data: dict[str, object]) -> bool:
+        ...
+
+    def get_block_by_index(self, index: int, chain_name: str | None = None) -> Mapping[str, object] | None:
+        ...
+
+
+class _SyncCounters(TypedDict):
+    syncs_initiated: int
+    syncs_completed: int
+    syncs_failed: int
+    blocks_synced_up: int
+    conflicts_total: int
+    conflicts_resolved: int
+
+
+class SyncStats(_SyncCounters):
+    status: str
+    active_operations: int
+    pending_conflicts: int
+    connected_subchains: int
+    mainchain_connected: bool
+
+
+def _verify_anchor_exists(mainchain: object, subchain_id: str, state_root: str, proof_hash: str) -> bool:
     """Verify that the anchor survives a signed durable-storage readback."""
-    block = _find_anchor_block(mainchain, subchain_id, state_root, proof_hash)
-    storage = getattr(mainchain, "proof_storage", None)
-    if block is None or storage is None or not callable(getattr(storage, "get_block_by_index", None)):
-        return False
-    try:
-        stored = storage.get_block_by_index(block.index, mainchain.name)
-        if not isinstance(stored, dict) or stored.get("hash") != block.hash:
-            return False
-        _block_from_dict(stored, mainchain.trusted_public_keys)
-        return True
-    except Exception:
-        logger.exception("Could not verify durable proof anchor for %s", subchain_id)
-        return False
-
-
-def _persist_proof_anchor(
-    mainchain: Any, storage: Any, subchain_id: str, state_root: str, proof_hash: str
-) -> bool:
-    """Finalize the proof and read back every signed block from durable storage."""
-    from hierachain.hierarchical.main_chain.proofs import _refresh_durable_proofs
-
-    if storage is None or not all(
-        callable(getattr(storage, name, None))
-        for name in ("save_block", "get_block_by_index")
-    ):
-        return False
-
-    with mainchain.lock:
-        if _find_anchor_block(mainchain, subchain_id, state_root, proof_hash) is None:
-            if mainchain.finalize_block() is None:
-                return False
-        if _find_anchor_block(mainchain, subchain_id, state_root, proof_hash) is None:
-            return False
-
-        # ponytail: Recheck the full signed history; use a verified persisted tip if proof volume grows.
-        for block in mainchain.chain:
-            stored = storage.get_block_by_index(block.index, mainchain.name)
-            if stored is None:
-                data = block.to_dict()
-                data["chain_name"] = mainchain.name
-                data["metadata"] = {
-                    "merkle_root": block.merkle_root,
-                    "creator_id": block.creator_id,
-                    "signature": block.signature,
-                }
-                if storage.save_block(data) is not True:
-                    return False
-                stored = storage.get_block_by_index(block.index, mainchain.name)
-            if not isinstance(stored, dict) or stored.get("hash") != block.hash:
-                return False
-            _block_from_dict(stored, mainchain.trusted_public_keys)
-
-        _refresh_durable_proofs(mainchain)
-        return _verify_anchor_exists(mainchain, subchain_id, state_root, proof_hash)
+    return isinstance(mainchain, _AnchorVerifier) and mainchain.has_durable_proof_anchor(
+        subchain_id, state_root, proof_hash
+    )
 
 
 # --- Resolution strategy lookup ---
-_RESOLUTION_MAP: dict[ConflictResolutionStrategy, str] = {
-    ConflictResolutionStrategy.MAINCHAIN_WINS: "Used MainChain state",
-    ConflictResolutionStrategy.SUBCHAIN_WINS: "Used SubChain state",
-    ConflictResolutionStrategy.LATEST_TIMESTAMP: "Used latest timestamp",
-}
-
-
-def _apply_resolution_strategy(
-    conflict: SyncConflict,
+def _subchain_overrides(
     strategy: ConflictResolutionStrategy,
-) -> bool:
-    """Apply a conflict resolution strategy to a SyncConflict."""
+    existing_event: Mapping[str, object],
+    new_timestamp: float,
+) -> bool | None:
+    """Return True to replace an existing anchor, False to keep it, None if manual."""
     if strategy == ConflictResolutionStrategy.MANUAL:
-        logger.warning("Manual conflict resolution required")
+        return None
+    if strategy == ConflictResolutionStrategy.MAINCHAIN_WINS:
         return False
-
-    resolution_msg = _RESOLUTION_MAP.get(strategy)
-    if resolution_msg:
-        conflict.resolution = resolution_msg
-        conflict.resolved = True
+    if strategy == ConflictResolutionStrategy.SUBCHAIN_WINS:
         return True
-
-    return False
-
-
-def _verify_proof_with(
-    verifier: Any, proof: bytes, public_inputs: dict[str, Any]
-) -> bool:
-    """Verify a proof using a verifier instance."""
-    if not verifier:
-        return False
-    result = verifier.verify(proof, public_inputs)
-    return result.is_valid() if hasattr(result, "is_valid") else bool(result)
-
-
-def _get_chain_ref(
-    chain_id: str,
-    mainchain_ref: Any,
-    subchains: dict[str, Any],
-) -> Any:
-    """Get chain reference by ID."""
-    if chain_id == "mainchain":
-        return mainchain_ref
-    return subchains.get(chain_id)
+    existing_timestamp = existing_event.get("timestamp", 0.0)
+    if not isinstance(existing_timestamp, (int, float)):
+        return True
+    return new_timestamp >= existing_timestamp
 
 
 class CrossLevelSyncManager:
@@ -204,80 +134,57 @@ class CrossLevelSyncManager:
         self,
         node_id: str,
         hierarchy_level: str = "subchain",
-        batch_size: int = 100,
-        sync_timeout: float = 30.0,
         conflict_strategy: ConflictResolutionStrategy = (
             ConflictResolutionStrategy.MAINCHAIN_WINS
         ),
-        block_verifier: Any = None,
-        proof_verifier: Any = None,
-        storage: Any = None,
-    ):
+        storage: SyncStorage | None = None,
+    ) -> None:
         """
         Initialize CrossLevelSyncManager.
 
         Args:
             node_id: ID of this node.
             hierarchy_level: "mainchain" or "subchain".
-            batch_size: Legacy option retained for caller compatibility.
-            sync_timeout: Timeout for sync operations.
             conflict_strategy: How to resolve conflicts.
-            block_verifier: Legacy option; parent blocks are not copied down.
-            proof_verifier: Optional verifier for a supplied proof.
         """
-        self.node_id = node_id
-        self.hierarchy_level = hierarchy_level
-        self.sync_timeout = sync_timeout
-        self.conflict_strategy = conflict_strategy
-        self._proof_verifier = proof_verifier
-        self.storage = storage
+        self.node_id: str = node_id
+        self.hierarchy_level: str = hierarchy_level
+        self.conflict_strategy: ConflictResolutionStrategy = conflict_strategy
+        self.storage: SyncStorage | None = storage
 
         # State
-        self._status = CrossLevelSyncStatus.IDLE
-        self._state_lock = threading.RLock()
+        self._status: CrossLevelSyncStatus = CrossLevelSyncStatus.IDLE
+        self._state_lock: RLock = threading.RLock()
         self._active_operations: dict[CrossLevelSyncStatus, int] = {}
-        self._batch_failed = False
+        self._batch_failed: bool = False
         self._current_request: CrossLevelSyncRequest | None = None
-        self._pending_blocks: list[Any] = []
+        self._pending_blocks: list[_BlockTip] = []
         self._conflicts: list[SyncConflict] = []
 
         # Connected chains
-        self._mainchain_ref: Any = None
-        self._subchains: dict[str, Any] = {}
-
-        # Callbacks
-        self._on_sync_complete: Callable[
-            [SyncResult], None
-        ] | None = None
-        self._on_conflict: Callable[
-            [SyncConflict], ConflictResolutionStrategy
-        ] | None = None
+        self._mainchain_ref: object = None
+        self._subchains: dict[str, _SyncSubChain] = {}
 
         # Stats
-        self._stats = {
+        self._stats: _SyncCounters = {
             "syncs_initiated": 0,
             "syncs_completed": 0,
             "syncs_failed": 0,
-            "blocks_synced_down": 0,
             "blocks_synced_up": 0,
-            "proofs_verified": 0,
             "conflicts_total": 0,
             "conflicts_resolved": 0,
         }
 
-        logger.info(
-            f"CrossLevelSyncManager initialized "
-            f"(level={hierarchy_level}, batch_size={batch_size})"
-        )
+        logger.info(f"CrossLevelSyncManager initialized (level={hierarchy_level})")
 
-    def connect_mainchain(self, mainchain: Any) -> None:
+    def connect_mainchain(self, mainchain: object) -> None:
         """Connect to the MainChain for sync operations."""
         self._mainchain_ref = mainchain
         if self.storage is not None and hasattr(mainchain, "proof_storage"):
-            mainchain.proof_storage = self.storage
+            setattr(mainchain, "proof_storage", self.storage)
         logger.info("Connected to MainChain")
 
-    def connect_subchain(self, subchain_id: str, subchain: Any) -> None:
+    def connect_subchain(self, subchain_id: str, subchain: _SyncSubChain) -> None:
         """Connect a Sub-chain for sync operations."""
         self._subchains[subchain_id] = subchain
         logger.info(f"Connected Sub-chain: {subchain_id}")
@@ -288,51 +195,17 @@ class CrossLevelSyncManager:
             del self._subchains[subchain_id]
             logger.info(f"Disconnected Sub-chain: {subchain_id}")
 
-    def sync_from_mainchain(
-        self,
-        sub_chain_id: str,
-        from_block: int = 0,
-        to_block: int = -1,
-    ) -> SyncResult:
-        """Reject raw parent block copying while tracking aggregate activity."""
-        with self._operation(CrossLevelSyncStatus.SYNCING_DOWN):
-            return self._sync_from_mainchain(sub_chain_id, from_block, to_block)
-
-    def _sync_from_mainchain(
-        self, sub_chain_id: str, from_block: int, to_block: int,
-    ) -> SyncResult:
-        """Reject copying MainChain blocks into a Sub-chain's history."""
-        start_time = time.time()
-        self._increment_stat("syncs_initiated")
-
-        validation_error = self._validate_connections(sub_chain_id)
-        if validation_error:
-            return self._handle_sync_failure(
-                validation_error.error_message, start_time
-            )
-
-        return self._handle_sync_failure(
-            "Raw MainChain block sync into a Sub-chain is unsupported; "
-            "each chain has its own history and genesis.",
-            start_time,
-        )
-
-    def sync_to_mainchain(
-        self, sub_chain_id: str, proof: bytes | None = None
-    ) -> SyncResult:
+    def sync_to_mainchain(self, sub_chain_id: str) -> SyncResult:
         """Submit a Sub-chain proof and track all overlapping operations."""
         with self._operation(CrossLevelSyncStatus.SYNCING_UP):
-            return self._sync_to_mainchain(sub_chain_id, proof)
+            return self._sync_to_mainchain(sub_chain_id)
 
-    def _sync_to_mainchain(
-        self, sub_chain_id: str, proof: bytes | None = None,
-    ) -> SyncResult:
+    def _sync_to_mainchain(self, sub_chain_id: str) -> SyncResult:
         """
         Sync state from Sub-chain to MainChain (proof submission up).
 
         Args:
             sub_chain_id: Source sub-chain ID.
-            proof: Optional pre-computed proof.
 
         Returns:
             SyncResult with operation outcome.
@@ -348,73 +221,157 @@ class CrossLevelSyncManager:
 
         try:
             subchain = self._subchains[sub_chain_id]
-            state_root = _get_state_root(subchain)
-            latest_block = subchain.get_latest_block()
-            previous_block = (
-                subchain.chain[-2] if len(subchain.chain) > 1 else None
-            )
-            public_inputs = {
-                "old_state_root": (
-                    previous_block.merkle_root if previous_block is not None else "genesis"
-                ),
-                "new_state_root": latest_block.merkle_root or latest_block.hash,
-                "block_index": latest_block.index,
-                "sub_chain_name": sub_chain_id,
-            }
+            with getattr(subchain, "lock", None) or nullcontext():
+                return self._sync_tip_to_mainchain(subchain, sub_chain_id, start_time)
 
-            if proof is not None:
-                verifier = self._proof_verifier or getattr(
-                    self._mainchain_ref, "zk_verifier", None
-                )
-                if verifier is None:
-                    return self._handle_sync_failure(
-                        "No proof verifier configured", start_time
-                    )
-                if not _verify_proof_with(verifier, proof, public_inputs):
-                    return self._handle_sync_failure(
-                        "Proof verification failed", start_time
-                    )
-                self._increment_stat("proofs_verified")
-
-            if not callable(getattr(subchain, "submit_proof_to_main", None)):
-                return self._handle_sync_failure(
-                    "Sub-chain does not support proof submission", start_time
-                )
-            if not callable(getattr(self._mainchain_ref, "add_proof", None)):
-                return self._handle_sync_failure(
-                    "MainChain does not support proof records", start_time
-                )
-
-            if not subchain.submit_proof_to_main(
-                self._mainchain_ref, zk_proof=proof
-            ):
-                return self._handle_sync_failure(
-                    "MainChain rejected or could not persist the Sub-chain proof", start_time
-                )
-
-            if not _verify_anchor_exists(
-                self._mainchain_ref,
-                sub_chain_id,
-                state_root,
-                latest_block.hash,
-            ):
-                return self._handle_sync_failure(
-                    "MainChain proof could not be verified in durable storage", start_time
-                )
-
-            return self._handle_sync_success(sub_chain_id, state_root, start_time)
-
+        except ProofAnchorConflict as exc:
+            return self._handle_sync_failure(str(exc), start_time, conflicts_found=1)
         except Exception as e:
             logger.error("Sync to MainChain failed: %s", e)
             return self._handle_sync_failure(str(e), start_time)
 
-    def _handle_sync_failure(self, error_message: str, start_time: float) -> SyncResult:
+    def _sync_tip_to_mainchain(
+        self, subchain: _SyncSubChain, sub_chain_id: str, start_time: float,
+    ) -> SyncResult:
+        latest_block = subchain.get_latest_block()
+        if latest_block is None:
+            return self._handle_sync_failure("Sub-chain has no block to synchronize", start_time)
+        state_root = latest_block.merkle_root or latest_block.hash
+        if not isinstance(subchain, _ProofSubmitter):
+            return self._handle_sync_failure(
+                "Sub-chain does not support proof submission", start_time
+            )
+        if not isinstance(self._mainchain_ref, _ProofRecorder):
+            return self._handle_sync_failure(
+                "MainChain does not support proof records", start_time
+            )
+
+        prepared, allow_replacement = self._prepare_sync(
+            sub_chain_id, latest_block, state_root, start_time
+        )
+        if prepared is not None:
+            if prepared.success:
+                acknowledge = getattr(subchain, "acknowledge_durable_proof", None)
+                if callable(acknowledge):
+                    acknowledge(self._mainchain_ref, latest_block)
+            return prepared
+
+        options = {"allow_replacement": True} if allow_replacement else {}
+        if not subchain.submit_proof_to_main(
+            cast(ProofMainChain, self._mainchain_ref), **options,
+        ):
+            return self._handle_sync_failure(
+                "MainChain rejected or could not persist the Sub-chain proof", start_time
+            )
+
+        if not _verify_anchor_exists(
+            self._mainchain_ref,
+            sub_chain_id,
+            state_root,
+            latest_block.hash,
+        ):
+            return self._handle_sync_failure(
+                "MainChain proof could not be verified in durable storage", start_time
+            )
+
+        return self._handle_sync_success(sub_chain_id, state_root, start_time)
+
+    def _prepare_sync(
+        self,
+        sub_chain_id: str,
+        latest_block: _BlockTip,
+        state_root: str,
+        start_time: float,
+    ) -> tuple[SyncResult | None, bool]:
+        """Skip already-anchored tips and handle conflicting anchors.
+
+        Returns the terminal result and whether the caller may replace an anchor.
+        """
+        existing = find_proof_at_index(
+            cast(ProofMainChain, self._mainchain_ref), sub_chain_id, latest_block.index
+        )
+        if existing is None:
+            return None, False
+
+        details = cast(Mapping[str, object], existing.get("details") or {})
+        metadata = cast(Mapping[str, object], existing.get("metadata") or {})
+        existing_root = metadata.get("latest_merkle_root")
+        stored_hash = details.get("proof_hash")
+        existing_hash = stored_hash if isinstance(stored_hash, str) else None
+        if existing_root == state_root and existing_hash == latest_block.hash:
+            if not _verify_anchor_exists(
+                self._mainchain_ref, sub_chain_id, state_root, latest_block.hash
+            ):
+                return None, False
+            return self._handle_sync_success(
+                sub_chain_id,
+                state_root,
+                start_time,
+                blocks_synced=0,
+            ), False
+
+        conflict: SyncConflict = SyncConflict(
+            conflict_id=f"{sub_chain_id}:{latest_block.index}:{existing_hash}",
+            source_chain=sub_chain_id,
+            target_chain=getattr(self._mainchain_ref, "name", "mainchain"),
+            block_index=latest_block.index,
+            source_hash=latest_block.hash,
+            target_hash=existing_hash or "",
+        )
+        with self._state_lock:
+            existing_conflict = next(
+                (item for item in self._conflicts if item.conflict_id == conflict.conflict_id),
+                None,
+            )
+            if existing_conflict is not None:
+                conflict = existing_conflict
+                conflict.source_hash = latest_block.hash
+            else:
+                self._conflicts.append(conflict)
+        self._increment_stat("conflicts_total")
+
+        strategy: ConflictResolutionStrategy = self.conflict_strategy
+        override = _subchain_overrides(
+            strategy,
+            existing,
+            getattr(latest_block, "timestamp", time.time()),
+        )
+        if override is None:
+            return self._handle_sync_failure(
+                f"Unresolved sync conflict at block {latest_block.index}",
+                start_time,
+                conflicts_found=1,
+            ), False
+
+        conflict.resolution = (
+            "Used SubChain state" if override else "Used MainChain state"
+        )
+        conflict.resolved = True
+        with self._state_lock:
+            self._conflicts = [
+                item for item in self._conflicts if item.conflict_id != conflict.conflict_id
+            ]
+        self._increment_stat("conflicts_resolved")
+        if override:
+            return None, True
+        return self._handle_sync_failure(
+            f"MainChain already anchors a different block at SubChain index {latest_block.index}",
+            start_time,
+            conflicts_found=1,
+            conflicts_resolved=1,
+        ), False
+
+    def _handle_sync_failure(
+        self, error_message: str, start_time: float, *, conflicts_found: int = 0, conflicts_resolved: int = 0,
+    ) -> SyncResult:
         """Helper to handle sync failure and return result."""
         with self._state_lock:
             self._stats["syncs_failed"] += 1
             self._batch_failed = True
         return SyncResult(
             success=False,
+            conflicts_found=conflicts_found,
+            conflicts_resolved=conflicts_resolved,
             error_message=error_message,
             duration_seconds=time.time() - start_time,
         )
@@ -424,103 +381,23 @@ class CrossLevelSyncManager:
         sub_chain_id: str,
         state_root: str,
         start_time: float,
+        *,
+        blocks_synced: int = 1,
     ) -> SyncResult:
         """Helper to handle sync success and return result."""
         with self._state_lock:
-            self._stats["blocks_synced_up"] += 1
+            self._stats["blocks_synced_up"] += blocks_synced
             self._stats["syncs_completed"] += 1
 
         result = SyncResult(
             success=True,
-            blocks_synced=1,
+            blocks_synced=blocks_synced,
             duration_seconds=time.time() - start_time,
             state_root_after=state_root,
         )
 
-        if self._on_sync_complete:
-            try:
-                self._on_sync_complete(result)
-            except Exception:
-                logger.exception("Sync completion callback failed after the anchor was committed")
-
         logger.info("Sync to MainChain complete: anchor from %s", sub_chain_id)
         return result
-
-    def verify_cross_level_state(
-        self, source_chain_id: str, target_chain_id: str
-    ) -> bool:
-        """
-        Verify state consistency between two hierarchy levels.
-
-        Args:
-            source_chain_id: Source chain identifier.
-            target_chain_id: Target chain identifier.
-
-        Returns:
-            True if states are consistent.
-        """
-        source = _get_chain_ref(
-            source_chain_id,
-            self._mainchain_ref,
-            self._subchains,
-        )
-        target = _get_chain_ref(
-            target_chain_id,
-            self._mainchain_ref,
-            self._subchains,
-        )
-
-        if not source or not target:
-            logger.warning("Cannot verify: chain not found")
-            return False
-
-        source_root = _get_state_root(source)
-        target_root = _get_state_root(target)
-
-        # For sub-chain to main-chain, verify anchor exists
-        if source_chain_id != "mainchain" and target_chain_id == "mainchain":
-            return _verify_anchor_exists(target, source_chain_id, source_root)
-
-        # For same-level comparison, roots should match
-        return source_root == target_root
-
-    def resolve_sync_conflict(self, conflict: SyncConflict) -> bool:
-        """Resolve a conflict while preserving active sync status."""
-        with self._operation(CrossLevelSyncStatus.RESOLVING_CONFLICT):
-            resolved = self._resolve_sync_conflict(conflict)
-            if not resolved:
-                with self._state_lock:
-                    self._batch_failed = True
-            return resolved
-
-    def _resolve_sync_conflict(self, conflict: SyncConflict) -> bool:
-        """
-        Resolve a sync conflict.
-
-        Args:
-            conflict: The conflict to resolve.
-
-        Returns:
-            True if conflict was resolved.
-        """
-        self._increment_stat("conflicts_total")
-
-        # Use callback if available
-        strategy = self.conflict_strategy
-        if self._on_conflict:
-            strategy = self._on_conflict(conflict)
-
-        resolved = _apply_resolution_strategy(conflict, strategy)
-
-        if resolved:
-            self._increment_stat("conflicts_resolved")
-            logger.info(
-                "Resolved conflict %s: %s",
-                conflict.conflict_id,
-                conflict.resolution,
-            )
-
-        return resolved
 
     def get_pending_conflicts(self) -> list[SyncConflict]:
         """Get list of unresolved conflicts."""
@@ -531,7 +408,7 @@ class CrossLevelSyncManager:
         with self._state_lock:
             return self._status
 
-    def get_stats(self) -> dict[str, Any]:
+    def get_stats(self) -> SyncStats:
         """Get sync statistics."""
         with self._state_lock:
             return {
@@ -543,27 +420,10 @@ class CrossLevelSyncManager:
                 "mainchain_connected": self._mainchain_ref is not None,
             }
 
-    def set_callbacks(
+    def _increment_stat(
         self,
-        on_complete: Callable[[SyncResult], None] | None = None,
-        on_conflict: Callable[[SyncConflict], ConflictResolutionStrategy] | None = None,
+        name: Literal["syncs_initiated", "conflicts_total", "conflicts_resolved"],
     ) -> None:
-        """Set callback functions."""
-        self._on_sync_complete = on_complete
-        self._on_conflict = on_conflict
-
-    def reset(self) -> None:
-        """Reset sync state."""
-        with self._state_lock:
-            if self._active_operations:
-                raise RuntimeError("Cannot reset while sync operations are active")
-            self._status = CrossLevelSyncStatus.IDLE
-            self._batch_failed = False
-            self._current_request = None
-            self._pending_blocks.clear()
-            self._conflicts.clear()
-
-    def _increment_stat(self, name: str) -> None:
         with self._state_lock:
             self._stats[name] += 1
 

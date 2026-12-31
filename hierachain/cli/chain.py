@@ -4,11 +4,11 @@ Chain management commands.
 
 import click
 
-from hierachain.cli.store import get_all_chains, get_hierarchy_manager
+from hierachain.cli.store import get_all_chains, get_hierarchy_manager, get_sub_chain
 
 
 @click.group()
-def chain_group():
+def chain_group() -> None:
     """Chain management commands."""
 
 
@@ -43,11 +43,23 @@ def create(ctx: click.Context, chain_type: str, name: str, parent: str) -> None:
 
 @chain_group.command()
 @click.argument('chain_name')
-def submit_proof(chain_name: str) -> None:
-    """Reject submission through the nonpersistent CLI chain registry."""
-    raise click.ClickException(
-        "CLI proof submission requires a durable HierarchyManager; use the authenticated API"
-    )
+@click.pass_context
+def submit_proof(ctx: click.Context, chain_name: str) -> None:
+    """Anchor the latest block of a sub-chain on the MainChain."""
+    if get_sub_chain(ctx, chain_name) is None:
+        raise click.ClickException(f"Sub-chain not found: {chain_name}")
+    try:
+        manager = get_hierarchy_manager(ctx)
+        submitted = manager.submit_proof_to_main_chain(chain_name)
+        queued = not submitted and manager.get_main_chain().has_queued_proof(chain_name)
+    except Exception as exc:
+        raise click.ClickException(f"Could not submit proof: {exc}") from exc
+    if queued:
+        click.echo(f"Proof of {chain_name} is queued until the federation finalizes it")
+        return
+    if not submitted:
+        raise click.ClickException(f"The proof of {chain_name} was not accepted; it needs a committed block")
+    click.echo(f"Proof of {chain_name} is anchored on the MainChain")
 
 
 @chain_group.command(name="list")

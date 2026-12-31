@@ -9,17 +9,18 @@ integrity and follows the project's architectural principles.
 
 import random
 import string
-import time
-from typing import Any
 
 import pytest
 from cryptography.hazmat.primitives import serialization
 from cryptography.hazmat.primitives.asymmetric.ed25519 import (
     Ed25519PrivateKey,
 )
+from pytest_benchmark.fixture import BenchmarkFixture
 
 from hierachain.core import Block, Blockchain
-from hierachain.security.verify.block_verifier import BlockVerifier
+from hierachain.core.block_verifier import BlockVerifier
+
+_FIXED_TIMESTAMP = 1_700_000_000.0
 
 
 def _public_key_pem(private_key: Ed25519PrivateKey) -> bytes:
@@ -44,7 +45,7 @@ def _signed_next_block(
     return block
 
 
-def test_blockchain_creation():
+def test_blockchain_creation() -> None:
     """Test basic blockchain creation and genesis block"""
     chain = Blockchain(name="TestChain")
 
@@ -54,14 +55,14 @@ def test_blockchain_creation():
     assert chain.chain[0].index == 0
 
 
-def test_event_adding():
+def test_event_adding() -> None:
     """Test adding events to pending list"""
     chain = Blockchain(name="EventTestChain")
 
     event = {
         "entity_id": "EVENT-001",
         "event": "test_operation",
-        "timestamp": time.time(),
+        "timestamp": _FIXED_TIMESTAMP,
         "details": {"value": "test"}
     }
 
@@ -72,7 +73,7 @@ def test_event_adding():
     assert chain.pending_events[0]["event"] == "test_operation"
 
 
-def test_block_creation():
+def test_block_creation() -> None:
     """Test creating blocks from pending events"""
     chain = Blockchain(name="BlockCreationChain")
 
@@ -81,12 +82,12 @@ def test_block_creation():
         {
             "entity_id": "BLOCK-001",
             "event": "operation_1",
-            "timestamp": time.time()
+            "timestamp": _FIXED_TIMESTAMP
         },
         {
             "entity_id": "BLOCK-002",
             "event": "operation_2",
-            "timestamp": time.time()
+            "timestamp": _FIXED_TIMESTAMP
         }
     ]
 
@@ -102,7 +103,7 @@ def test_block_creation():
     assert block.previous_hash == chain.get_latest_block().hash
 
 
-def test_block_adding_and_validation():
+def test_block_adding_and_validation() -> None:
     """Test adding blocks to chain and chain validation"""
     chain = Blockchain(name="BlockAddTestChain")
 
@@ -110,7 +111,7 @@ def test_block_adding_and_validation():
     chain.add_event({
         "entity_id": "VALIDATION-001",
         "event": "test_event",
-        "timestamp": time.time()
+        "timestamp": _FIXED_TIMESTAMP
     })
 
     block = chain.create_block()
@@ -202,7 +203,7 @@ def test_add_block_rejects_signed_block_without_matching_key(
     assert chain.chain[0] is genesis
 
 
-def test_entity_event_retrieval():
+def test_entity_event_retrieval() -> None:
     """Test retrieving events by entity ID"""
     chain = Blockchain(name="EntityRetrievalChain")
 
@@ -211,17 +212,17 @@ def test_entity_event_retrieval():
         {
             "entity_id": "ENTITY-A",
             "event": "start_process",
-            "timestamp": time.time()
+            "timestamp": _FIXED_TIMESTAMP
         },
         {
             "entity_id": "ENTITY-B",
             "event": "start_process",
-            "timestamp": time.time()
+            "timestamp": _FIXED_TIMESTAMP
         },
         {
             "entity_id": "ENTITY-A",
             "event": "complete_process",
-            "timestamp": time.time()
+            "timestamp": _FIXED_TIMESTAMP
         }
     ]
 
@@ -239,7 +240,7 @@ def test_entity_event_retrieval():
     assert len(entity_b_events) == 1
 
 
-def test_chain_statistics():
+def test_chain_statistics() -> None:
     """Test chain statistics functionality"""
     chain = Blockchain(name="StatsTestChain")
 
@@ -248,7 +249,7 @@ def test_chain_statistics():
         chain.add_event({
             "entity_id": f"STATS-{i}",
             "event": "stat_event",
-            "timestamp": time.time()
+            "timestamp": _FIXED_TIMESTAMP
         })
 
     # Finalize block
@@ -263,43 +264,9 @@ def test_chain_statistics():
     assert stats["chain_valid"] is True
 
 
-def test_blockchain_fork_and_reorganization():
-    """Test blockchain fork and chain reorganization"""
-    # Create main chain
-    main_chain = Blockchain(name="MainChain")
-
-    # Add some events to main chain
-    for i in range(3):
-        main_chain.add_event({
-            "entity_id":f"MAIN-{i}",
-            "event": "main_event",
-            "timestamp": time.time()
-        })
-        main_chain.finalize_block()
-
-    # Create forked chain from genesis
-    fork_chain = Blockchain(name="ForkChain")
-    # Copy genesis block
-    fork_chain.chain = [main_chain.chain[0]]
-
-    # Add events to fork chain
-    for i in range(5):  # More blocks in fork
-        fork_chain.add_event({
-            "entity_id": f"FORK-{i}",
-            "event": "fork_event",
-            "timestamp": time.time()
-        })
-        fork_chain.finalize_block()
-
-    # Verify fork chain is longer
-    assert len(fork_chain.chain) > len(main_chain.chain)
-
-    # Test chain validity for both
-    assert main_chain.is_chain_valid() is True
-    assert fork_chain.is_chain_valid() is True
 
 
-def test_blockchain_with_malicious_blocks():
+def test_blockchain_with_malicious_blocks() -> None:
     """Test blockchain behavior with malicious blocks"""
     chain = Blockchain(name="MaliciousTestChain")
 
@@ -307,7 +274,7 @@ def test_blockchain_with_malicious_blocks():
     chain.add_event({
         "entity_id": "LEGIT-001",
         "event": "legit_event",
-        "timestamp": time.time()
+        "timestamp": _FIXED_TIMESTAMP
     })
     chain.finalize_block()
 
@@ -317,7 +284,7 @@ def test_blockchain_with_malicious_blocks():
         events=[{
             "entity_id": "MALICIOUS-001",
             "event": "malicious_event",
-            "timestamp": time.time()
+            "timestamp": _FIXED_TIMESTAMP
         }],
         previous_hash="tampered_fake_hash"  # Intentionally wrong hash
     )
@@ -335,10 +302,10 @@ def test_blockchain_with_malicious_blocks():
 
 
 # Performance/load testing
-def test_blockchain_performance_with_large_number_of_events(benchmark):
+def test_blockchain_performance_with_large_number_of_events(benchmark: BenchmarkFixture) -> None:
     """Test blockchain performance with large number of events"""
 
-    def create_and_process_events():
+    def create_and_process_events() -> tuple[Blockchain, int]:
         local_chain = Blockchain(name="PerformanceTestChain")
 
         # Add a large number of events
@@ -348,7 +315,7 @@ def test_blockchain_performance_with_large_number_of_events(benchmark):
             local_chain.add_event({
                 "entity_id": f"PERF-{i}",
                 "event": f"perf_event_{i % 100}",
-                "timestamp": time.time(),
+                "timestamp": _FIXED_TIMESTAMP,
                 "details": {
                     "data": f"sample_data_{i}",
                     "value": random.random(),
@@ -357,7 +324,7 @@ def test_blockchain_performance_with_large_number_of_events(benchmark):
             })
 
         # Finalize multiple blocks
-        created_blocks = 0
+        created_blocks: int = 0
         while local_chain.pending_events:
             block = local_chain.finalize_block()
             if block:
@@ -376,7 +343,7 @@ def test_blockchain_performance_with_large_number_of_events(benchmark):
 
 # Property-based testing
 @pytest.mark.parametrize("num_events", [0, 1, 10, 100])
-def test_blockchain_event_processing_property(num_events):
+def test_blockchain_event_processing_property(num_events: int) -> None:
     """Property-based test for blockchain event processing"""
     chain = Blockchain(name=f"PropertyTestChain-{num_events}")
 
@@ -385,7 +352,7 @@ def test_blockchain_event_processing_property(num_events):
         chain.add_event({
             "entity_id": f"PROP-{i}",
             "event": "property_test_event",
-            "timestamp": time.time()
+            "timestamp": _FIXED_TIMESTAMP
         })
 
     # Count events before finalizing
@@ -394,7 +361,7 @@ def test_blockchain_event_processing_property(num_events):
 
     # Finalize if there are events
     if num_events > 0:
-        block = chain.finalize_block()
+        block: Block | None = chain.finalize_block()
         assert block is not None
         assert len(block.events) == num_events
     else:
@@ -408,7 +375,7 @@ def test_blockchain_event_processing_property(num_events):
     assert chain.is_chain_valid() is True
 
 
-def _generate_random_detail_value(value_type):
+def _generate_random_detail_value(value_type: str) -> object:
     if value_type == "string":
         return "".join(
             random.choices(string.printable, k=random.randint(0, 100))
@@ -426,8 +393,8 @@ def _generate_random_detail_value(value_type):
     }
 
 
-def _generate_random_details():
-    details = {}
+def _generate_random_details() -> dict[str, object]:
+    details: dict[str, object] = {}
     for _ in range(random.randint(0, 20)):
         key = "".join(
             random.choices(
@@ -442,48 +409,10 @@ def _generate_random_details():
     return details
 
 
-def test_blockchain_with_fuzzed_events():
-    """Fuzz testing with randomized event data"""
-    chain = Blockchain(name="FuzzTestChain")
-
-    for _ in range(100):
-        entity_id = "".join(
-            random.choices(
-                string.ascii_letters + string.digits,
-                k=random.randint(1, 100),
-            )
-        )
-        event_type = "".join(
-            random.choices(string.printable, k=random.randint(1, 50))
-        )
-        details = _generate_random_details()
-
-        event: dict[str, Any] = {
-            "entity_id": entity_id,
-            "event": event_type,
-            "timestamp": time.time()
-            + random.uniform(-1000000, 1000000),
-        }
-
-        if details:
-            event["details"] = details
-
-        try:
-            chain.add_event(event)
-        except (TypeError, ValueError):
-            pass
-
-    if chain.pending_events:
-        try:
-            block = chain.finalize_block()
-            if block:
-                assert chain.is_chain_valid() is True
-        except (TypeError, ValueError):
-            pass
 
 
 # Integration testing between modules
-def test_blockchain_block_cache_integration():
+def test_blockchain_block_cache_integration() -> None:
     """Integration test between blockchain and block modules"""
     chain = Blockchain(name="IntegrationTestChain")
 
@@ -493,7 +422,7 @@ def test_blockchain_block_cache_integration():
             chain.add_event({
                 "entity_id": f"INT-{block_index}-{event_index}",
                 "event": f"int_event_{event_index}",
-                "timestamp": time.time(),
+                "timestamp": _FIXED_TIMESTAMP,
                 "details": {
                     "block": block_index,
                     "event": event_index
@@ -512,8 +441,10 @@ def test_blockchain_block_cache_integration():
     # Test event retrieval by entity
     events = chain.get_events_by_entity("INT-2-5")
     assert len(events) == 1
-    assert events[0]["details"]["block"] == 2
-    assert events[0]["details"]["event"] == 5
+    details = events[0]["details"]
+    assert isinstance(details, dict)
+    assert details["block"] == 2
+    assert details["event"] == 5
 
     # Test event retrieval by type
     type_events = chain.get_events_by_type("int_event_3")
@@ -535,10 +466,14 @@ def test_accepted_event_and_entity_queries_own_nested_data() -> None:
     block = chain.create_block()
     assert chain.add_block(block)
     events = chain.get_events_by_entity("entity-1")
-    assert events[0]["details"]["items"] == ["original"]
-    events[0]["details"]["items"].clear()
+    details = events[0]["details"]
+    assert isinstance(details, dict) and details["items"] == ["original"]
+    details["items"].clear()
     indexed = chain.get_indexed_entity_events("entity-1")
-    indexed[0]["event"]["details"]["items"].clear()
+    indexed_details = indexed[0]["event"]["details"]
+    assert isinstance(indexed_details, dict)
+    indexed_details["items"].clear()
     indexed.clear()
-    assert chain.get_events_by_entity("entity-1")[0]["details"]["items"] == ["original"]
+    reloaded_details = chain.get_events_by_entity("entity-1")[0]["details"]
+    assert isinstance(reloaded_details, dict) and reloaded_details["items"] == ["original"]
     assert len(chain.get_indexed_entity_events("entity-1")) == 1

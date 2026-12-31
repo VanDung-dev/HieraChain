@@ -143,11 +143,6 @@ ensure_keys() {
     exit 1
   fi
   export IPFS_ENCRYPTION_KEY
-  if [ -z "${EXPLORER_TOKEN:-}" ]; then
-    local tkn
-    tkn=$(LC_ALL=C tr -dc 'a-z0-9' < /dev/urandom | head -c 8 || echo "default")
-    export EXPLORER_TOKEN="hrc_${tkn}"
-  fi
 }
 
 generate_keys() {
@@ -157,15 +152,62 @@ generate_keys() {
 
 WHEEL_DIR="docker/dist"
 
-ensure_stress_api_key() {
-  $COMPOSE --profile stress-test config --format json | uv run --no-sync python -c '
-import sys
-import json
-config = json.load(sys.stdin)
-key = config["services"]["stress-tester"].get("environment", {}).get("HRC_API_KEY")
-if not isinstance(key, str) or not key.strip():
-    raise SystemExit("ERROR: set HRC_API_KEY in .env or the environment to a provisioned chains/events/proofs key before stress")
-'
+configure_hospital_api_keys() {
+  local mode="$1"
+  local fixture="$2"
+  if [ -n "${HRC_API_KEYS_SOURCE_FILE:-}" ]; then
+    export HRC_API_KEYS_SOURCE_FILE
+    export HRC_API_KEY="${HRC_API_KEY-}"
+    return 0
+  fi
+  if [ "$mode" = setup ] && [ ! -e "$fixture" ]; then
+    mkdir -p "${fixture%/*}" || return 1
+    uv run --no-sync python "$(dirname "${BASH_SOURCE[0]}")/../scripts/generate_node_identities.py" \
+      --hospital-api-keys "$fixture" || return 1
+    echo "  Hospital test API-key fixture created"
+  fi
+  if [ -f "$fixture" ]; then
+    export HRC_API_KEYS_SOURCE_FILE="$fixture"
+    export HRC_API_KEY=
+  fi
+}
+
+configure_docker_hospital_api_keys() {
+  configure_hospital_api_keys "${1:-reuse}" "$PWD/docker/nodes/hospital-test-api-keys.json"
+}
+
+configure_k8s_hospital_api_keys() {
+  configure_hospital_api_keys setup "$PWD/docker/nodes/hospital-k8s-test-api-keys.json"
+}
+
+require_hospital_api_keys() {
+  if [ -z "${HRC_API_KEYS_SOURCE_FILE:-}" ]; then
+    HRC_API_KEYS_SOURCE_FILE=$(uv run --no-sync python -c '
+from dotenv import dotenv_values
+print(dotenv_values(".env").get("HRC_API_KEYS_SOURCE_FILE") or "")
+')
+  fi
+  if [ -z "${HRC_API_KEYS_SOURCE_FILE:-}" ] || [ ! -r "$HRC_API_KEYS_SOURCE_FILE" ]; then
+    echo "ERROR: set HRC_API_KEYS_SOURCE_FILE to the hospital test API-key JSON file"
+    return 1
+  fi
+  export HRC_API_KEYS_SOURCE_FILE
+}
+
+check_hospital_api_keys() {
+  local platform_key=""
+  if [ "${K8S:-false}" = false ]; then
+    platform_key=${HRC_API_KEY-}
+    if [ -z "${HRC_API_KEY+x}" ]; then
+      platform_key=$(uv run --no-sync python -c '
+from dotenv import dotenv_values
+print(dotenv_values(".env").get("HRC_API_KEY") or "")
+') || return 1
+    fi
+  fi
+  HRC_API_KEY="$platform_key" uv run --no-sync python \
+    "$(dirname "${BASH_SOURCE[0]}")/../scripts/generate_node_identities.py" \
+    --check-hospital-api-keys "$HRC_API_KEYS_SOURCE_FILE"
 }
 
 build_wheel() {
@@ -341,6 +383,11 @@ connect_ipfs_swarm() {
 
 deploy_k8s() {
   kubectl create namespace "$NAMESPACE" --dry-run=client -o yaml | kubectl apply -f - || return 1
+  (
+    set -o pipefail
+    kubectl create secret generic hierachain-api-keys -n "$NAMESPACE" \
+      --from-file=api-keys.json="$HRC_API_KEYS_SOURCE_FILE" --dry-run=client -o yaml | kubectl apply -f -
+  ) || return 1
   if ! kubectl get secret hierachain-node-identities -n "$NAMESPACE" >/dev/null 2>&1; then
     if [ -n "$(kubectl get pvc -n "$NAMESPACE" -l component=node -o name)" ]; then
       echo "ERROR: Restore the node identity secret before opening existing ledger volumes."
@@ -374,8 +421,6 @@ json.dump(secret, sys.stdout)
   fi
   if ! kubectl get secret hierachain-secrets -n "$NAMESPACE" >/dev/null 2>&1; then
     kubectl create secret generic hierachain-secrets -n "$NAMESPACE" \
-      --from-literal=EXPLORER_TOKEN="$EXPLORER_TOKEN" \
-      --from-literal=HRC_NODES="node1,node2,node3,node4" \
       --from-literal=IPFS_ENCRYPTION_KEY="$IPFS_ENCRYPTION_KEY" || return 1
   fi
   if ! kubectl get secret hierachain-ipfs-swarm -n "$NAMESPACE" >/dev/null 2>&1; then
@@ -394,15 +439,17 @@ run_tests() {
 
   if $K8S; then
     local result=0
-    mkdir -p log/report
+    mkdir -p logs/report
     kubectl delete job stress-tester -n "$NAMESPACE" --ignore-not-found --wait=true || return 1
     kubectl delete pod stress-tester -n "$NAMESPACE" --ignore-not-found --wait=true || return 1
     kubectl apply -f docker/k8s/stress-tester.yaml || return 1
     if kubectl wait pod/stress-tester -n "$NAMESPACE" --for=condition=Ready --timeout=300s; then
       kubectl exec -n "$NAMESPACE" stress-tester -- \
         env TEST_DURATION="${DURATION:-60}" /stress-scripts/run-stress.sh || result=$?
-      kubectl cp "$NAMESPACE/stress-tester:/app/log/report/${report}.html" "log/report/${report}.html" || result=1
-      kubectl cp "$NAMESPACE/stress-tester:/app/log/report/${report}.xml" "log/report/${report}.xml" || result=1
+      kubectl cp "$NAMESPACE/stress-tester:/app/logs/report/${report}.html" "logs/report/${report}.html" \
+        || echo "  WARN: could not copy ${report}.html from pod"
+      kubectl cp "$NAMESPACE/stress-tester:/app/logs/report/${report}.xml" "logs/report/${report}.xml" \
+        || echo "  WARN: could not copy ${report}.xml from pod"
     else
       result=1
       kubectl describe pod stress-tester -n "$NAMESPACE"
@@ -411,7 +458,7 @@ run_tests() {
     return "$result"
   fi
 
-  TARGET_NODES="gateway:80,node1:2661,node2:2661,node3:2661,node4:2661"
+  TARGET_NODES="node1:2661,node2:2661,node3:2661,node4:2661"
   export HRC_IPFS_ENCRYPTION_KEY="$IPFS_ENCRYPTION_KEY"
 
   $COMPOSE --profile stress-test run --rm \
@@ -421,20 +468,26 @@ run_tests() {
     -e HRC_IPFS_ENCRYPTION_KEY stress-tester \
     bash -c "
       set -e
-      mkdir -p /app/log/report
+      report_name='${report}'
+      tmp_dir=/tmp/hrc-stress-report
+      out_dir=/app/logs/report
+      mkdir -p \"\$tmp_dir\"
+      mkdir -p \"\$out_dir\" 2>/dev/null || true
+      set +e
       pytest docker/stress/ -v --log-level=INFO --durations=10 \
         -o log_cli=false -o faulthandler_timeout=0 --show-capture=no --tb=short \
-        --html=/app/log/report/${report}.html \
+        --html=\"\$tmp_dir/\${report_name}.html\" \
         --self-contained-html \
-        --junitxml=/app/log/report/${report}.xml
+        --junitxml=\"\$tmp_dir/\${report_name}.xml\"
+      status=\$?
+      set -e
+      cp \"\$tmp_dir/\${report_name}.html\" \"\$out_dir/\" 2>/dev/null || echo \"  WARN: could not copy HTML report to \$out_dir\"
+      cp \"\$tmp_dir/\${report_name}.xml\" \"\$out_dir/\" 2>/dev/null || echo \"  WARN: could not copy XML report to \$out_dir\"
+      exit \$status
     "
 }
 
-discover_nodes() {
-  HRC_NODES=$(grep "hostname:" docker/docker-compose.yml | awk '{print $2}' | grep -v -E "gateway|redis|ipfs|postgres" | tr '\n' ',' | sed 's/,$//')
-  export HRC_NODES
-  echo "  Nodes: $HRC_NODES"
-}
+
 
 get_container_ip() {
   local container=$1
@@ -454,9 +507,9 @@ print_setup_summary() {
   echo "  (Accessible from LAN 0.0.0.0)"
   echo ""
   if $K8S; then
-    echo "Kubernetes namespace: $NAMESPACE"
     echo "  Gateway status: http://localhost:${port}/web2-status"
-    echo "  Get explorer token: kubectl -n $NAMESPACE get secret hierachain-secrets -o jsonpath='{.data.EXPLORER_TOKEN}' | base64 --decode"
+    echo ""
+    echo "Kubernetes namespace: $NAMESPACE"
     for i in $(seq 0 3); do
       echo "  node$((i+1)) → hierachain-node-$i.hierachain-node-headless:2661"
       echo "  IPFS → ipfs-$i.ipfs-headless:5001"
@@ -465,16 +518,10 @@ print_setup_summary() {
     echo "  Cleanup: bash docker/hierachain.sh down k8s"
     return 0
   fi
-  echo "Developer Helper:"
-  echo "  Get token: docker exec ${CONTAINER_PREFIX}gateway env | grep EXPLORER_TOKEN"
-
+  echo "Gateway: http://localhost:${port}"
+  echo "  Health: http://localhost:${port}/gateway-health"
   echo ""
-  echo "Stealth Explorer (Secure Access):"
-  echo "  Token:    ${EXPLORER_TOKEN}"
-  echo "  Status:   http://localhost:${port}/${EXPLORER_TOKEN}/status"
-  echo "  Explorer: http://localhost:${port}/${EXPLORER_TOKEN}/explorer"
 
-  echo ""
   echo "HieraChain Nodes (WireGuard Mesh):"
   echo "  node1 (US region)   → 10.200.1.1"
   echo "  node2 (EU region)   → 10.200.2.1"

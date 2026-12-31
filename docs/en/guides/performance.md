@@ -1,6 +1,6 @@
 ---
 title: "Performance Guide"
-description: "Performance optimization guide: L1/L2 cache, Apache Arrow, batch size, parallelization, benchmark tips."
+description: "Performance optimization guide: ordering batches, caches, off-chain payloads and benchmark tips."
 icon: material/speedometer
 ---
 
@@ -12,20 +12,19 @@ Provides recommendations for achieving good performance when storing/processing 
 
 ## Principles
 
-* Optimize data structure: use Arrow for columnar storage.
-* Reduce IO/serialize overhead: batch events, avoid large binary payloads in `data`.
-* Use caching wisely: L1 in memory, L2 persistent if needed.
+* Reduce IO/serialize overhead: batch events, and store large payloads off-chain through IPFS.
+* Blocks already hold events in Arrow tables; avoid converting them back and forth.
 
 ## Related configuration
 
-* `AdvancedCache(max_size=..., eviction_policy=...)`: per-instance capacity and LRU/LFU/FIFO/TTL policy; entry TTL is supplied to `set()`. There is no global cache switch or automatically wired block/event/entity cache tier.
+* `AdvancedCache(max_size=..., eviction_policy=...)`: per-instance capacity and LRU/LFU/FIFO/TTL policy; entry TTL is supplied to `set()`. The API-key manager uses it; blocks and events are not cached through it.
 * Ordering's `block_cache_size` controls its local block-history deque (default: `100`).
 * Ordering batches: direct `OrderingService` defaults to 100 events and 2.0 seconds; the default Sub-Chain configuration uses 50 events and 1.0 second.
 
 ## Recommendations
 
 * Tune `batch_size` or `block_size` and `batch_timeout` according to measured load and the service configuration in use.
-* Use Arrow to reduce conversion overhead; avoid multiple conversions back and forth.
+* Submit events from several clients at once; concurrent journal writes share one disk sync.
 
 ## Minimum Benchmark
 
@@ -43,5 +42,6 @@ Configure the node signing identity and trusted keys, and use an isolated databa
 
 ## System Observation
 
-* Use `monitoring/performance_monitor.py` to get CPU/RAM metrics.
-* Inspect API payload/rate limits, Redis failures, ordering event-pool/RAM limits and storage error logs. The API has no CPU/RAM `ResourceGuardMiddleware`.
+* Scrape `/metrics` with an `admin` API key for pending events, created blocks, journal size and free disk space.
+* Use host monitoring to collect CPU and RAM metrics.
+* Inspect API payload/rate limits, Redis failures, ordering event-pool limits and storage error logs.

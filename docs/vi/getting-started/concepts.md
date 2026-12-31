@@ -13,7 +13,7 @@ Các khái niệm này mô tả dữ liệu và cấu trúc phân cấp của s�
 * Chain: Dãy khối liên kết bằng `previous_hash`. HieraChain có một `Main Chain` và các `Sub-Chains` theo domain.
 * Block: Nhóm sự kiện lưu trong bảng Arrow, kèm header chứa chỉ số khối, timestamp, hash khối trước, nonce, Merkle root và danh tính bên tạo khối. Xem `hierachain/core/block.py`.
 * Event: Bản ghi nghiệp vụ có `entity_id`, `event` và `timestamp`. Details có thể mô tả thao tác. `EVENT_SCHEMA` trong `hierachain/core/block.py` định nghĩa các cột lưu trữ; byte sự kiện chuẩn hóa giữ trường JSON và kiểu dữ liệu của details.
-* Proof: Anchor chứa hash khối Sub-Chain và metadata tóm tắt, bao gồm Merkle root. Có thể kèm bằng chứng ZK theo chính sách proof đã cấu hình. Anchor này khác với inclusion proof cho từng sự kiện.
+* Proof: Anchor chứa hash khối Sub-Chain và metadata tóm tắt, bao gồm Merkle root. Anchor này khác với inclusion proof cho từng sự kiện.
 * Hierarchy: MainChain và các SubChain đã đăng ký được `HierarchyManager` điều phối.
 
 ```mermaid

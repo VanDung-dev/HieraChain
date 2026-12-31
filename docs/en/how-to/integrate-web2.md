@@ -42,7 +42,7 @@ sequenceDiagram
     participant API as HieraChain API
     participant Sub as Sub-Chain (Orders)
 
-    Web->>API: POST /chains/orders/events
+    Web->>API: POST /api/ledger/chains/orders/events
     Note right of Web: Payload: {order_id, items...}
     API->>API: Validate API Key
     API->>Sub: Record Event (Add Event)
@@ -153,6 +153,7 @@ try:
     assert manager.create_sub_chain("supply_chain", "supply_chain")
     chain = manager.get_sub_chain("supply_chain")
     assert chain.register_entity("PROD-001", {"product": "sample"})
+    chain.flush_pending_and_finalize(timeout=10.0)
     assert manager.start_operation(
         "supply_chain", "PROD-001", "production_start", {"quantity": 100}
     )
@@ -168,9 +169,7 @@ finally:
 
 ## Method 3: ERP Adapter
 
-Use the mapping/scheduler library with an application-provided ERP adapter. Built-in vendor connectors are simulation-only.
-
-See details at: [Integration Module](../modules/integration.md).
+HieraChain does not ship ERP connectors. Build the mapping and scheduling layer in your application and submit business events through the REST ledger API or the Python SDK.
 
 ## Important Notes
 
@@ -181,4 +180,4 @@ See details at: [Integration Module](../modules/integration.md).
 ## Related
 
 * API Ledger Reference: [API Ledger](../reference/api-ledger.md)
-* Integration Module: [Integration](../modules/integration.md)
+* SDK: [SDK Module](../modules/sdk.md)

@@ -3,9 +3,6 @@
 Create channels and manage private data collections within channels.
 """
 
-import time
-from typing import Any
-
 from fastapi import APIRouter, Depends, HTTPException, status
 
 from hierachain.api.business.schemas import (
@@ -13,11 +10,10 @@ from hierachain.api.business.schemas import (
     ChannelResponse,
     PrivateCollectionCreateRequest,
 )
-from hierachain.api.business.state import _private_collections
 from hierachain.api.ledger.depds import get_hierarchy_manager
+from hierachain.config.secure_logging import SecureLogger
 from hierachain.hierarchical.hierarchy_manager import HierarchyManager
 from hierachain.security.sanitization import sanitize_dict, sanitize_string
-from hierachain.security.secure_logging import SecureLogger
 from hierachain.security.verify.api_key_verifier import (
     ResourcePermissionChecker,
     require_chain_access,
@@ -27,13 +23,26 @@ router = APIRouter(tags=["HieraChain-business"])
 api_logger = SecureLogger("hierachain.api.business")
 
 
+def _caller_belongs_to_channel(channel: object, auth_context: dict[str, object]) -> bool:
+    user_id = auth_context.get("user_id")
+    if not isinstance(user_id, str) or not user_id.strip():
+        return True
+    organizations = getattr(channel, "organizations", {})
+    if not isinstance(organizations, dict):
+        return False
+    return any(
+        isinstance(org.member_registry, dict) and user_id in org.member_registry
+        for org in organizations.values()
+    )
+
+
 @router.post(
     "/channels",
     response_model=ChannelResponse,
 )
 async def create_channel(
     channel_request: ChannelCreateRequest,
-    auth_context: dict[str, Any] = Depends(require_chain_access),
+    auth_context: dict[str, object] = Depends(require_chain_access),
     manager: HierarchyManager = Depends(get_hierarchy_manager),
 ) -> ChannelResponse:
     if not ResourcePermissionChecker.has_permission(auth_context, "channels:manage"):
@@ -103,9 +112,11 @@ async def create_channel(
 )
 async def get_channel(
     channel_id: str,
+    auth_context: dict[str, object] = Depends(require_chain_access),
     manager: HierarchyManager = Depends(get_hierarchy_manager),
 ) -> ChannelResponse:
-    if manager.get_channel(channel_id) is None:
+    channel = manager.get_channel(channel_id)
+    if channel is None or not _caller_belongs_to_channel(channel, auth_context):
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
             detail=f"Channel '{channel_id}' not found"
@@ -114,7 +125,10 @@ async def get_channel(
     return ChannelResponse(
         success=True,
         message=f"Channel '{channel_id}' found",
-        channel_id=channel_id
+        channel_id=channel_id,
+        status=channel.status.value,
+        organizations=list(channel.organizations),
+        private_collections=list(channel.private_collections),
     )
 
 
@@ -126,10 +140,16 @@ async def get_channel(
 async def create_private_collection(
     channel_id: str,
     collection_request: PrivateCollectionCreateRequest,
+    auth_context: dict[str, object] = Depends(require_chain_access),
     manager: HierarchyManager = Depends(get_hierarchy_manager),
 ) -> ChannelResponse:
+    if not ResourcePermissionChecker.has_permission(auth_context, "channels:manage"):
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Private collection provisioning requires 'channels:manage' permission.",
+        )
     channel = manager.get_channel(channel_id)
-    if channel is None:
+    if channel is None or not _caller_belongs_to_channel(channel, auth_context):
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
             detail=f"Channel '{channel_id}' not found"
@@ -150,14 +170,18 @@ async def create_private_collection(
                 status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
                 detail="Collection name cannot be empty.",
             )
-
-        _private_collections[collection_name] = {
-            "name": collection_name,
-            "channel_id": channel_id,
-            "members": safe_members,
-            "config": safe_config,
-            "created_at": time.time()
-        }
+        if collection_name in channel.private_collections:
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT,
+                detail=f"Private collection '{collection_name}' already exists.",
+            )
+        if not channel.create_private_collection(
+            collection_name, safe_members, safe_config
+        ):
+            raise HTTPException(
+                status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+                detail="Private collection members must belong to the channel.",
+            )
 
         api_logger.audit(
             action="create",
@@ -177,6 +201,9 @@ async def create_private_collection(
         )
     except HTTPException:
         raise
+    except RuntimeError as exc:
+        api_logger.error("Could not persist private collection", channel_id=channel_id)
+        raise HTTPException(status_code=503, detail="Private collection could not be persisted") from exc
     except Exception as e:
         api_logger.error(
             "Failed to create private collection",

@@ -16,10 +16,10 @@ Các thành phần được tổ chức trong các gói chuyên biệt dưới `
 
 ### 2.1 Chuỗi chính Main Chain (`main_chain/base.py`)
 
-* Lưu trữ các bằng chứng khối mật mã thay vì dữ liệu sự kiện thô.
+* Lưu đăng ký Sub-Chain và proof mật mã của block. Sub-Chain lưu event nghiệp vụ.
 * Lọc đệ quy metadata đăng ký Sub-Chain trước khi lưu vào registry, authority đồng thuận hoặc event đăng ký; bản tóm tắt chỉ trả bản đã lọc.
-* Cung cấp hook xác thực ZK; tạo và xác minh proof production chưa được triển khai.
-* Kiểm tra tính hợp lệ của các điểm neo liên chuỗi theo cơ chế đồng thuận thẩm quyền hoặc liên minh.
+* Tuần tự hóa `register_sub_chain()`: nếu append event đăng ký thất bại, hàm gỡ membership, metadata và authority entry, trả `False`, không để lại đăng ký dở dang.
+* Kiểm tra tính hợp lệ của các điểm neo liên chuỗi theo PoA, hoặc theo PoF khi nhiều node dùng chung MainChain.
 
 ### 2.2 Chuỗi con Sub-Chain (`sub_chain/base.py`)
 
@@ -29,42 +29,45 @@ Các thành phần được tổ chức trong các gói chuyên biệt dưới `
 
 Khởi động đọc header block và event theo thứ tự bằng một truy vấn SQL theo khoảng, vẫn kiểm tra Merkle, hash, chữ ký từ khóa tin cậy, khoảng trống index và liên kết chuỗi. Sub-Chain nhận snapshot bootstrap đã xác thực của ordering một lần thay vì đọc lại toàn chuỗi; các lần đồng bộ sau đọc storage mới. Recovery dựng lại index thực thể, index loại event và counters qua helper index chung của Blockchain, để truy vấn phản ánh sổ cái đã khôi phục.
 
-`validate_cross_chain_consistency()` so sánh hash tip của từng Sub-Chain với proof MainChain mới nhất đã lưu bền vững. Thiếu proof hoặc proof không khớp luôn làm `overall_consistent` thành `false`. Nếu tip đã tiến lên nhưng khoảng gửi proof cấu hình chưa hết, kết quả của chain đó là `consistent: false, pending: true`; `pending` giải thích thời gian chờ theo lịch nhưng không xác nhận tip chưa được neo. Proof MainChain chỉ được tính là điểm neo sau khi signed block vượt qua bước đọc lại từ storage bền vững.
+`validate_cross_chain_consistency()` đối chiếu từng Sub-Chain với proof MainChain mới nhất đã lưu bền vững. `tip_anchored` cho biết hash khớp chính xác với tip. `consistent` cũng tính trường hợp anchor cũ hơn vẫn khớp và các block phía sau chỉ chứa xác nhận proof cùng metadata đồng thuận. Khi event nghiệp vụ còn chờ lịch gửi proof, `consistent` là `false` và `pending` là `true`. MainChain xác nhận anchor bằng cách kiểm tra block đã ký và đọc lại từ storage bền vững.
 
 ### 2.3 Quản lý phân cấp Hierarchy Manager (`hierarchy_manager/base.py`)
 
 * Điều phối vòng đời chuỗi, xác thực liên chuỗi và cấu hình đa tổ chức.
 * Quản lý các kênh trao đổi (channel), bộ sưu tập dữ liệu riêng tư và giao dịch Two-Phase Commit (2PC).
-* Tổng hợp báo cáo tính toàn vẹn hệ thống trên toàn bộ các chuỗi đã đăng ký.
+* Kiểm tra tính hợp lệ của block và tính nhất quán của proof trên toàn bộ các chuỗi đã đăng ký.
 
-`HierarchyManager` vẫn là coordinator công khai, sở hữu tài nguyên, trạng thái chung và lock. Module nội bộ `recovery.py` replay và xác thực lịch sử chuỗi bền vững; `registry.py` xử lý snapshot quyền truy cập, migration, ghi có điều kiện, refresh và rollback. `organization.py` tạo view thành viên/channel, còn `validation.py` tạo báo cáo tính toàn vẹn. Các helper dùng chung trạng thái của coordinator, không tạo registry hay storage owner thứ hai. Signature method, thứ tự recovery, hook cleanup và hợp đồng storage hiện có được giữ lại.
+`HierarchyManager` vẫn là coordinator công khai, sở hữu tài nguyên, trạng thái chung và lock. `base.py` nối cross-level sync, storage và recovery lúc khởi động, đồng thời là composition root cho `ChainOperationsMixin`, `OrganizationOperationsMixin`, `StateOperationsMixin`, `SystemOperationsMixin` và `TransactionCoordinationMixin`. `storage_factory.py` chọn storage backend, `chain_ops.py` sở hữu việc tạo/đăng ký Sub-Chain, `state_ops.py` cung cấp delegate registry/recovery, còn `transaction_ops.py` sở hữu vòng đời coordinator liên chuỗi (tạo lười). `recovery.py` replay và xác thực lịch sử chuỗi bền vững; `registry.py` xử lý snapshot quyền truy cập, migration, ghi có điều kiện, refresh và rollback. `organization.py` tạo view thành viên/channel, còn `validation.py` kiểm tra tính nhất quán liên chuỗi. Các helper dùng chung trạng thái của coordinator, không tạo registry hay storage owner thứ hai.
+
+`validate_cross_chain_consistency()` trả về `CrossChainConsistency`, gồm kết quả xác minh block và bản ghi `ProofConsistency` cho từng Sub-Chain. Các kiểu báo cáo được định nghĩa trong `hierarchy_manager/validation.py`.
+
+`reconcile_ledger()` so sánh ngay block đã lưu, proof trên MainChain và nhân chứng bên ngoài; `latest_reconciliation()` trả về kết quả của lần chạy định kỳ gần nhất. Xem [Nhân chứng tự động và đối chiếu](./cluster.md).
 
 #### Ranh giới hỗ trợ tính năng
 
 | Tính năng | Hành vi hiện tại |
 | :--- | :--- |
-| Registry tổ chức/thành viên/channel | SQLite/PostgreSQL lưu bền vững và kiểm tra revision; chế độ memory tường minh chỉ giữ dữ liệu tạm. |
-| Gán tổ chức vào chain | Lưu bền vững quyền SubChain gồm `read`, `write`, `proofs`; áp dụng tại REST, GraphQL và WebSocket API. Thành viên channel vẫn được quản lý riêng. |
-| Private collection | Object thư viện có data store trong bộ nhớ; manager không persist collection vào registry. Ghi private data qua REST trả HTTP 501. |
-| ZK proof | Hash mock là fixture phát triển. Tạo/xác minh production chưa triển khai; xem [phạm vi ZK](../security/decentralized-zkp.md). |
-| Connector ERP theo hãng | Fixture SAP/Oracle/Dynamics yêu cầu opt-in mô phỏng tường minh. Ứng dụng cung cấp transport thật; xem [Integration](./integration.md). |
-| Thực thi contract | Đăng ký contract qua REST lưu metadata; thực thi trả HTTP 501. |
+| Registry tổ chức/thành viên/channel | SQLite, PostgreSQL và `RedisLedgerAdapter` lưu registry bền vững và kiểm tra revision. Chế độ memory tường minh chỉ giữ dữ liệu tạm. |
+| Gán tổ chức vào chain | Lưu bền vững quyền SubChain gồm `read`, `write`, `proofs`; áp dụng tại REST và WebSocket API. Thành viên channel vẫn được quản lý riêng. |
+| Private collection | Registry lưu cấu hình, dữ liệu đã mã hóa, thống kê và khóa collection đã được bọc. Khi khởi động lại, hệ thống cần đúng `HRC_PRIVATE_COLLECTION_KEY` để mở khóa. Collection cấu hình chỉ dùng bộ nhớ là dữ liệu tạm. |
+| Chia sẻ federation | Bên phát hành công bố artifact có phạm vi từ PoA Sub-Chain và cấp quyền `view` hoặc `import` cho bên nhận cụ thể. Sổ kiểm soát có chữ ký của bên phát hành quản lý hết hạn, thu hồi grant và rút publication. |
 
-`get_cross_chain_statistics()["cross_chain_operations"]` là trường dự phòng hiện trả `0`, không phải số operation hoàn tất đã đo. Có method facade hay tùy chọn cấu hình chưa đủ để xác nhận tính năng hoạt động xuyên suốt.
+Có method facade hay tùy chọn cấu hình chưa đủ để xác nhận tính năng hoạt động xuyên suốt.
 
 Metadata truy cập tổ chức/thành viên/channel được lưu cùng `_revision` nội bộ và `_channel_ledger_version: 1`. Registry snapshot không chứa lịch sử ledger của channel. SQLite và PostgreSQL dùng ghi có điều kiện nguyên tử. `RedisLedgerAdapter` hỗ trợ block hierarchy đã ký và dùng lại helper record channel Redis sau khi kiểm tra cấu hình AOF bền dữ liệu; xem [điều kiện Redis ledger](./storage.md#redis-ledger). Provisioning qua manager tải lại và thử tối đa ba lần khi ghi không thành công. Provisioning thành viên qua REST kiểm tra lại quyền administrator đã xác thực trong mỗi lần retry. Conflict cấu hình channel trả thất bại và rollback thay đổi cục bộ, yêu cầu endorsement mới trước khi thử lại. Thao tác đọc và kiểm tra truy cập channel làm mới metadata chung và chỉ đọc record chưa xử lý của channel được yêu cầu, giữ nguyên object channel; backend không truy cập được hoặc trạng thái đã lưu bị mất sẽ từ chối truy cập. Manager chỉ dùng bộ nhớ giữ trạng thái cục bộ.
 
 Registry snapshot cũ chứa ledger được kiểm tra và chuyển đổi trong quá trình recovery. Việc thay registry và tạo record khởi đầu cho từng channel được commit nguyên tử; migration thất bại giữ nguyên snapshot cũ. Cần nâng cấp đồng thời mọi registry writer và dừng writer cũ trước migration: không hỗ trợ chạy lẫn writer dùng snapshot với writer ghi nối tiếp. Storage adapter tùy chỉnh phải hỗ trợ `save_hierarchy_registry(state, expected_revision=..., channel_ledgers=...)`, khởi tạo nguyên tử các ledger seed được cung cấp và từ chối revision cũ. Adapter cũng phải triển khai `append_channel_record(channel_id, record, expected_sequence=..., expected_registry_revision=...)` và `load_channel_records(channel_id, after_sequence=...)`.
 
-Submission channel ghi nối tiếp một event record bền vững trước khi trả thành công; lỗi storage trả HTTP 503 và không thay đổi pending events hay bộ đếm. Mỗi lần append kiểm tra nguyên tử cả revision quyền truy cập trong registry và sequence của channel, nên worker có trạng thái cũ không thể ghi đè lịch sử hoặc append bằng snapshot quyền đã bị thu hồi. Finalization ghi nối tiếp một signed block record tiêu thụ batch event đang chờ. SQL adapter lưu head và record của channel trong `channel_ledger_heads` và `channel_ledger_records`; các helper Redis dùng list riêng từng channel với kiểm tra WATCH/MULTI. Ghi event giữ nguyên metadata registry và không serialize block cũ hay các channel khác. Finalization chỉ ghi batch block mới.
+Submission channel ghi nối tiếp một event record bền vững trước khi trả thành công; lỗi storage trả HTTP 503 và không thay đổi pending events hay bộ đếm. Mỗi lần append kiểm tra nguyên tử cả revision quyền truy cập trong registry và sequence của channel, nên worker có trạng thái cũ không thể ghi đè lịch sử hoặc append bằng snapshot quyền đã bị thu hồi. Finalization ghi nối tiếp một signed block record tiêu thụ batch event đang chờ. Channel tự hoàn tất block khi đạt `configuration["block_size"]` (mặc định `500`) hoặc đến `configuration["batch_timeout"]` (mặc định `2` giây tính từ event đang chờ lâu nhất). Khi khởi động lại, timer tiếp tục cho các event còn chờ. Có thể gọi `finalize_block()` để flush sớm. SQL adapter lưu head và record của channel trong `channel_ledger_heads` và `channel_ledger_records`; các helper Redis dùng list riêng từng channel với kiểm tra WATCH/MULTI. Ghi event giữ nguyên metadata registry và không serialize block cũ hay các channel khác. Finalization chỉ ghi batch block mới.
 
-Restart replay record của channel, khôi phục pending events, kiểm tra từng finalized block bằng trusted keys và batch pending tương ứng, rồi dựng lại bộ đếm submission. Các lần refresh sau chỉ áp dụng suffix mới và cập nhật bộ đếm tăng dần. Suffix không hợp lệ giữ nguyên trạng thái ledger cục bộ. Query vẫn chỉ trả finalized blocks; ACK nhận event chưa đồng nghĩa đã finalize. Channel tạo trực tiếp và manager chỉ dùng memory vẫn là dữ liệu tạm. Việc xác thực toàn bộ khi startup, bộ nhớ ledger và dữ liệu record giữ lại vẫn tăng theo lịch sử; thay đổi này chưa có retention/compaction. Thao tác truy cập cục bộ vẫn giữ registry lock của manager.
+Restart replay record của channel, khôi phục pending events, kiểm tra từng finalized block bằng trusted keys và batch pending tương ứng, rồi dựng lại bộ đếm submission. Các lần refresh sau chỉ áp dụng suffix mới và cập nhật bộ đếm tăng dần. Suffix không hợp lệ giữ nguyên trạng thái ledger cục bộ. Query vẫn chỉ trả finalized blocks; ACK nhận event chưa đồng nghĩa đã finalize. Channel tạo trực tiếp và manager chỉ dùng memory vẫn là dữ liệu tạm. Việc xác thực toàn bộ khi startup, bộ nhớ ledger và dữ liệu record giữ lại vẫn tăng theo lịch sử; chưa có retention hoặc compaction. Thao tác truy cập cục bộ vẫn giữ registry lock của manager.
 
 ### 2.4 Đa tổ chức, kênh và dữ liệu riêng tư
 
-* `multi_org.py`: Quản lý các tổ chức thành viên, chứng chỉ và định danh MSP.
-* `channel/manager.py`: Phân vùng giao tiếp giữa các nhóm tổ chức cụ thể.
-* `private_data.py`: Cung cấp collection mã hóa trong bộ nhớ và helper hash; lưu bền vững và tự động neo vào ledger cần tích hợp từ ứng dụng gọi.
+* `multi_org.py`: Quản lý tổ chức thành viên và affiliation cho channel đa tổ chức.
+* `channel/channel.py` và `channel/policy.py` quản lý thành viên channel và kiểm tra role khi đọc hoặc ghi.
+* `private_data.py` quản lý dữ liệu collection mã hóa và hàm băm. `hierarchy_manager/registry.py` lưu collection qua storage được quản lý.
+* `federation.py` và `federation_records.py` triển khai [chia sẻ qua PoF](../consensus/pof.md) có chữ ký.
 
 ### 2.5 Quyền truy cập Organization–SubChain
 
@@ -73,10 +76,10 @@ Tổ chức và SubChain có quan hệ nhiều–nhiều. Quyền áp dụng cho
 | Quyền | Hành vi API |
 | :--- | :--- |
 | `read` | Đọc block, event, thống kê chain, trace entity và nhận thông báo WebSocket của chain. Danh sách chain và trace liên chuỗi bỏ qua SubChain không được phép truy cập. |
-| `write` | Gửi event qua REST, endpoint secure event và GraphQL. API key vẫn cần `events`; endpoint secure còn yêu cầu `chains`. |
+| `write` | Gửi event qua REST và endpoint secure event. API key vẫn cần `events`; endpoint secure còn yêu cầu `chains`. |
 | `proofs` | Gửi proof qua endpoint ledger REST; API key vẫn cần `proofs`. |
 
-Endpoint đọc yêu cầu `chains`. GraphQL và WebSocket giữ kiểm tra tài nguyên của transport hiện có; stream WebSocket yêu cầu cả `chains` và `events`. Các quyền độc lập: `write` không bao hàm `read`, và role trong tổ chức không tự thêm quyền. Dùng scope API key giới hạn để kiểm soát từng người dùng.
+Endpoint đọc yêu cầu `chains`. Stream WebSocket yêu cầu cả `chains` và `events`. Các quyền độc lập: `write` không bao hàm `read`, và role trong tổ chức không tự thêm quyền. Dùng scope API key giới hạn để kiểm soát từng người dùng.
 
 Quản lý assignment yêu cầu key đã xác thực với cả `chains` và `chains:manage`. Administrator tổ chức không tự có quyền quản lý chain. Scope tài nguyên `all` hiện bao hàm quyền quản lý, vì vậy chỉ cấp cho administrator nền tảng.
 
@@ -111,13 +114,13 @@ Quyền nằm trong trường `chain_access` của hierarchy registry hiện có
 
 Bỏ `--context orbstack` để dùng Docker context hiện tại. Runner dựng wheel production và cả hai stage image Docker từ bản sao tạm của checkout hiện tại, gồm cả thay đổi cục bộ. Nó tạo identity và API key tạm, khởi động ba container API production có xác thực với SQLite/PostgreSQL/Redis, rồi gọi HTTP/WebSocket thật từ container kiểm thử riêng. Kiểm thử live không thay thế dependency của API.
 
-Các bước kiểm tra gồm scope quản lý, quyền tổ chức đã chọn, ghi/đọc REST và GraphQL, secure event có chữ ký, gửi proof, trace entity, cho phép kết nối/thu hồi subscription WebSocket và hai lần tạo lại container ứng dụng với volume được giữ lại. Runner còn chạy bộ Docker runtime và lần lượt 20 file hồi quy trong Linux container, gồm kiểm thử backend registry dùng chung và coi skip là thất bại. Bộ hồi quy kiểm tra lọc broadcast; bộ live không thêm publisher tự động từ ledger sang WebSocket. Phạm vi này xác minh organization–chain, không kiểm thử consensus P2P hay stress/soak.
+Các bước kiểm tra gồm scope quản lý, quyền tổ chức đã chọn, ghi/đọc REST, secure event có chữ ký, gửi proof, trace entity, cho phép kết nối/thu hồi subscription WebSocket và hai lần tạo lại container ứng dụng với volume được giữ lại. Runner còn chạy bộ Docker runtime và lần lượt 16 file hồi quy trong Linux container, gồm kiểm thử backend registry dùng chung và coi skip là thất bại. Bộ hồi quy kiểm tra lọc broadcast; bộ live chỉ kiểm tra subscription và thu hồi quyền. Phạm vi này xác minh organization–chain, không kiểm thử đồng thuận hay stress/soak.
 
 Log và JUnit XML được giữ trong thư mục báo cáo tạm mà runner in ra. Runner xóa container, network, volume và thông tin xác thực do nó tạo ngay cả khi thất bại. Deployment hiện có và thư mục dữ liệu của repository không được mount vào stack kiểm thử. Xem các service cô lập tại `docker/docker-compose.chain-access.yml`.
 
 ## 3. Luồng dữ liệu
 
-Dữ liệu chi tiết được lưu trữ tại Sub-Chain. Merkle root và proof block có chữ ký được neo lên Main Chain. Nhánh ZK tùy chọn trong luồng thiết kế này chỉ có triển khai mock:
+Dữ liệu chi tiết được lưu trữ tại Sub-Chain. Merkle root và proof block có chữ ký được neo lên Main Chain.
 
 ```mermaid
 graph TD
@@ -125,15 +128,15 @@ graph TD
         A[Business Events] --> B[Ordering Service]
         B --> C[Block Builder]
         C --> D[(Local DB)]
-        C --> E[Merkle Tree / ZK Prover]
+        C --> E[Merkle Tree]
     end
 
     subgraph "Main Chain (Root Authority)"
-        F[ZK Verifier] --> G[Proof Storage]
+        F[Signature & Anchor Checks] --> G[Proof Storage]
         G --> H[(Global Integrity State)]
     end
 
-    E -- "Submit Proof (Hash + ZKP)" --> F
+    E -- "Submit Proof (Hash + Merkle root)" --> F
 
     subgraph "Hierarchy Manager"
         I[Transaction Manager 2PC]
@@ -150,7 +153,7 @@ Gọi `HierarchyManager.close()` khi chủ sở hữu kết thúc. Hàm đóng o
 
 `CrossChainTransactionManager` trong `hierachain/hierarchical/transaction_manager.py` triển khai giao thức Two-Phase Commit để duy trì tính nguyên tử qua các Sub-Chain:
 
-ACK pha của coordinator và ACK commit của participant vẫn yêu cầu đọc lại journal bền vững. Journal gốc dùng `read_since(cursor)` để decode record mới sau lượt quét lịch sử đầu tiên, kể cả record trong file đã rotate. Participant thử lại giữ ID event bền vững để tránh ghi trùng; submission không rõ kết quả làm mất hiệu lực snapshot marker. Journal tùy chỉnh chỉ có `replay()` tiếp tục dùng replay toàn bộ. Lịch sử transaction và số archive vẫn chưa có giới hạn; thay đổi này không thêm retention hay compaction.
+ACK pha của coordinator và ACK commit của participant vẫn yêu cầu đọc lại journal bền vững. Journal gốc dùng `read_since(cursor)` để decode record mới sau lượt quét lịch sử đầu tiên, kể cả record trong file đã rotate. Participant thử lại giữ ID event bền vững để tránh ghi trùng; submission không rõ kết quả làm mất hiệu lực snapshot marker. Journal tùy chỉnh chỉ có `replay()` tiếp tục dùng replay toàn bộ. Các archive journal ordering mà mọi bản ghi đều đã được xác nhận sẽ bị dọn khi tắt ordering; bản thân lịch sử transaction của coordinator vẫn được giữ không giới hạn.
 
 ```python
 from hierachain.hierarchical.hierarchy_manager import HierarchyManager
@@ -159,14 +162,14 @@ manager = HierarchyManager()
 tx_id = manager.initiate_cross_chain_transaction(
     source_chain_name="supply_chain",
     dest_chain_name="finance_chain",
-    payload={"asset_id": "INV-100", "action": "settle_payment"}
+    payload={"entity_id": "INV-100", "operation_type": "settle_invoice"}
 )
 ```
 
-## 5. Tính riêng tư và xác thực zero-knowledge
+## 5. Tính toàn vẹn và dữ liệu riêng tư
 
-* Xác thực Main Chain: Proof block có chữ ký và điểm neo Merkle là luồng toàn vẹn đã triển khai. Proof ZK mock không chứng minh tính đúng đắn của bước chuyển trạng thái hay tính riêng tư zero-knowledge; ZK production chưa khả dụng.
-* Bộ sưu tập dữ liệu riêng tư: Thư viện cung cấp payload mã hóa trong bộ nhớ và kiểm tra tổ chức. Ứng dụng phải tích hợp lưu bền vững và neo hash; ghi qua REST chưa triển khai.
+* Xác thực Main Chain: proof block có chữ ký và anchor Merkle bảo đảm tính toàn vẹn. Không có hệ thống zero-knowledge proof.
+* Bộ sưu tập dữ liệu riêng tư: Business API ghi, xác nhận và đọc các mục mã hóa. Giá trị có hiệu lực khi đạt chính sách endorsement của collection. Xem [API Business](../reference/api-business.md#private-data).
 
 ## Liên quan
 
@@ -178,4 +181,4 @@ tx_id = manager.initiate_cross_chain_transaction(
 
 Sub-Chain khởi tạo `WorldState` từ genesis cục bộ trước khi đồng bộ startup. Rehydration xóa projection và áp dụng lịch sử đã persist đúng một lần; đồng bộ lặp lại với tip không đổi không tăng event count của entity.
 
-`WorldState.get_state_root()` băm projection entity hiện tại để phục vụ chẩn đoán. Metadata proof liên cấp và public inputs ZK dùng Merkle root của event trong block: root block trước và root block mới nhất (hoặc fallback genesis/hash hiện có tại vị trí tương ứng). Vì vậy anchor giữ contract về event trong block, không phải root projection entity. Thay đổi commitment này cần migration riêng cho schema proof và verifier.
+`WorldState.get_state_root()` băm projection entity hiện tại để phục vụ chẩn đoán. Metadata proof liên cấp dùng Merkle root của event trong block: root block trước và root block mới nhất (hoặc fallback genesis/hash hiện có tại vị trí tương ứng). Vì vậy anchor giữ contract về event trong block, không phải root projection entity. Thay đổi commitment này cần migration riêng cho schema proof và verifier.

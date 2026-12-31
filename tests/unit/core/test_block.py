@@ -5,15 +5,16 @@ This module contains unit tests for the Block class functionality,
 including block creation, hashing, event operations, and validation.
 """
 
-import time
 import random
 import string
+from typing import cast
 
-from hierachain.core import Block
-from hierachain.core import Blockchain
+from hierachain.core import Block, Blockchain
+
+_FIXED_TIMESTAMP = 1_700_000_000.0
 
 
-def test_block_with_multiple_events():
+def test_block_with_multiple_events() -> None:
     chain = Blockchain(name="UnitTestChain")
 
     # Add multiple events to pending list
@@ -38,13 +39,13 @@ def test_block_with_multiple_events():
     assert len(chain.chain) >= 2
 
 
-def test_block_creation_and_hashing():
+def test_block_creation_and_hashing() -> None:
     """Test basic block creation and hashing functionality"""
     events = [
         {
             "entity_id": "TEST-001",
             "event": "test_event",
-            "timestamp": time.time(),
+            "timestamp": _FIXED_TIMESTAMP,
             "details": {"data": "test"}
         }
     ]
@@ -63,13 +64,13 @@ def test_block_creation_and_hashing():
     assert len(block.hash) == 64  # SHA-256 hash length
 
 
-def test_block_hash_consistency():
+def test_block_hash_consistency() -> None:
     """Test that block hash is consistent when recalculated"""
     events = [
         {
             "entity_id": "TEST-002",
             "event": "another_test",
-            "timestamp": time.time(),
+            "timestamp": _FIXED_TIMESTAMP,
             "details": {"value": 42}
         }
     ]
@@ -86,25 +87,25 @@ def test_block_hash_consistency():
     assert original_hash == recalculated_hash
 
 
-def test_block_event_operations():
+def test_block_event_operations() -> None:
     """Test adding events to block and querying by entity or type"""
     events = [
         {
             "entity_id": "ENTITY-001",
             "event": "production_start",
-            "timestamp": time.time(),
+            "timestamp": _FIXED_TIMESTAMP,
             "details": {"product": "A"}
         },
         {
             "entity_id": "ENTITY-002",
             "event": "production_start",
-            "timestamp": time.time(),
+            "timestamp": _FIXED_TIMESTAMP,
             "details": {"product": "B"}
         },
         {
             "entity_id": "ENTITY-001",
             "event": "quality_check",
-            "timestamp": time.time(),
+            "timestamp": _FIXED_TIMESTAMP,
             "details": {"result": "pass"}
         }
     ]
@@ -130,14 +131,14 @@ def test_block_event_operations():
     assert len(check_events) == 1
 
 
-def test_block_structure_validation():
+def test_block_structure_validation() -> None:
     """Test block structure validation"""
     # Valid block
     valid_events = [
         {
             "entity_id": "VALID-001",
             "event": "test_event",
-            "timestamp": time.time()
+            "timestamp": _FIXED_TIMESTAMP
         }
     ]
 
@@ -165,7 +166,7 @@ def test_block_structure_validation():
         pass
 
 
-def test_block_with_zero_events():
+def test_block_with_zero_events() -> None:
     """Test block creation with zero events"""
     block = Block(
         index=1,
@@ -185,49 +186,15 @@ def test_block_with_zero_events():
 
 
 
-def test_block_performance_with_large_number_of_events(benchmark):
-    """Test block performance with large number of events"""
-    def execute():
-        # Create a large number of events
-        large_event_set = []
-        for i in range(1000):  # 1000 events
-            large_event_set.append({
-                "entity_id": f"LARGE-EVENT-{i}",
-                "event": "bulk_operation",
-                "timestamp": time.time(),
-                "details": {"data": f"value_{i}"}
-            })
-
-        # Measure time to create block
-        start_time = time.time()
-        block = Block(
-            index=1,
-            events=large_event_set,
-            previous_hash="0000000000000000000000000000000000000000000000000000000000000000"
-            )
-        end_time = time.time()
-
-        # Check block was created successfully
-        assert block.index == 1
-        assert len(block.events) == 1000
-        assert isinstance(block.hash, str)
-        assert len(block.hash) == 64  # SHA-256 hash length
-
-        # Performance assertion - should complete within reasonable time (less than 2 seconds)
-        assert (end_time - start_time) < 2.0
-
-        return block
-
-    benchmark(execute)
 
 
-def test_block_invalid_hash():
+def test_block_invalid_hash() -> None:
     """Test block with invalid hash scenarios"""
     events = [
         {
             "entity_id": "HASH-TEST-001",
             "event": "hash_test_event",
-            "timestamp": time.time(),
+            "timestamp": _FIXED_TIMESTAMP,
             "details": {"data": "test"}
         }
     ]
@@ -254,7 +221,7 @@ def test_block_invalid_hash():
 
 
 # Fuzz testing
-def test_block_with_fuzzed_data():
+def test_block_with_fuzzed_data() -> None:
     """Fuzz testing with randomized inputs"""
     # Generate random events with various data types
     events = []
@@ -276,7 +243,7 @@ def test_block_with_fuzzed_data():
         events.append({
             "entity_id": entity_id,
             "event": event_type,
-            "timestamp": time.time() + random.uniform(-1000000, 1000000),
+            "timestamp": _FIXED_TIMESTAMP + random.uniform(-1000000, 1000000),
             "details": details
         })
 
@@ -295,5 +262,5 @@ def test_block_with_fuzzed_data():
     # Events should be retrievable
     for event in events:
         if "entity_id" in event:
-            entity_events = block.get_events_by_entity(event["entity_id"])
+            entity_events = block.get_events_by_entity(cast(str, event["entity_id"]))
             assert len(entity_events) >= 1

@@ -1,24 +1,23 @@
 ---
 title: "Add/Customize Consensus"
-description: "Guide to configuring PoA/PoF or adding new consensus mechanisms; reference hierachain/consensus/base_consensus.py and hierachain/consensus/bft/."
+description: "Configure PoA or add a block consensus implementation through BaseConsensus."
 icon: material/cog-sync
 ---
 
 # Add/Customize Consensus
 
-Use this guide to configure PoA or PoF for MainChain and SubChain, or to integrate another consensus mechanism through `BaseConsensus`.
+Use this guide to configure PoA or integrate a block consensus implementation through `BaseConsensus`. The [PoF sharing workflow](../consensus/pof.md) runs over PoA.
 
-## Configure PoA or PoF
+## Configure PoA
 
-1. Choose PoA or PoF for MainChain. The example uses `HRC_CONSENSUS_TYPE`; `HRC_MAINCHAIN_CONSENSUS` is also supported:
+1. Set MainChain consensus to PoA. The MainChain selector takes precedence over `HRC_CONSENSUS_TYPE`.
 
     ```dotenv
     # .env (example)
-    HRC_CONSENSUS_TYPE=proof_of_authority   # or proof_of_federation
-    HRC_ZK_REQUIRED_MAINCHAIN=false         # if using ZK, set true
+    HRC_MAINCHAIN_CONSENSUS=proof_of_authority
     ```
 
-MainChain and SubChain use PoA or PoF in the current runtime flow. BFT has a separate implementation under `hierachain/consensus/bft/`; the API Ledger does not select it, and there is no `HRC_BFT_ENABLED` environment variable. SubChain uses PoA by default; pass `config={"consensus_type": "proof_of_federation"}` when initializing it to use PoF.
+Sub-Chains always use PoA. To let several nodes agree on one MainChain, set `HRC_MAINCHAIN_CONSENSUS=proof_of_federation` and configure the members. See [PoF Linking Layer over PoA](../consensus/pof-linking.md).
 
 2. Start API server and verify basic flow works:
 
@@ -48,8 +47,7 @@ curl -s -X POST http://localhost:2661/api/ledger/chains/supply_chain/submit-proo
 
     * Base: `hierachain/consensus/base_consensus.py`
     * PoA: `hierachain/consensus/proof_of_authority.py`
-    * PoF: `hierachain/consensus/proof_of_federation.py`
-    * BFT (separate implementation, not selected by current MainChain/SubChain configuration): `hierachain/consensus/bft/`
+    * PoF linking layer: `hierachain/consensus/proof_of_federation.py`
 
 2. Create new class extending `BaseConsensus` (example):
 
@@ -70,7 +68,7 @@ curl -s -X POST http://localhost:2661/api/ledger/chains/supply_chain/submit-proo
 
 3. Wiring at initialization point (factory/integration point):
 
-    * Update the chain initialization or integration point to construct the new class. `HRC_CONSENSUS_TYPE` currently supports PoA/PoF; a new name also requires configuration validation and selector support.
+    * Update chain initialization and `validate_ledger_runtime()` to register the new selector and define its supported environments.
     * If a factory exists, add the mapping case `my_consensus` → `MyConsensus`.
 
 4. Test the implemented `can_create_block()`, `finalize_block()` and `validate_block()` methods, including invalid signatures and unauthorized proposers. Then verify the API integration: submit an event, wait for its persisted Sub-Chain block, and submit its proof. The base interface has no `propose` or `commit` methods.

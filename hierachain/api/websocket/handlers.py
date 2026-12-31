@@ -7,10 +7,11 @@ including ping/pong handling and dead connection detection.
 
 import asyncio
 import logging
-from collections.abc import Awaitable, Callable
+from collections.abc import Awaitable, Callable, Mapping
 from datetime import datetime
 
-from hierachain.serialization import dumps_json
+from hierachain.api.websocket.registry import WebSocketConnection, WebSocketTransport
+from hierachain.config.serialization import dumps_json
 
 logger = logging.getLogger(__name__)
 
@@ -22,11 +23,11 @@ class ConnectionHealthHandler:
         self,
         ping_interval: int = 30,
         ping_timeout: int = 10,
-    ):
-        self.ping_interval = ping_interval
-        self.ping_timeout = ping_timeout
+    ) -> None:
+        self.ping_interval: int = ping_interval
+        self.ping_timeout: int = ping_timeout
     
-    async def ping_connection(self, websocket, connection_id: str) -> bool:
+    async def ping_connection(self, websocket: WebSocketConnection | WebSocketTransport, connection_id: str) -> bool:
         """
         Ping a single connection.
         
@@ -34,8 +35,13 @@ class ConnectionHealthHandler:
             True if ping successful, False otherwise
         """
         try:
+            send_text = (
+                websocket.send_text
+                if isinstance(websocket, WebSocketConnection)
+                else websocket.send_text
+            )
             await asyncio.wait_for(
-                websocket.send_text(dumps_json({
+                send_text(dumps_json({
                     "type": "ping",
                     "timestamp": datetime.now().isoformat()
                 })),
@@ -47,32 +53,35 @@ class ConnectionHealthHandler:
             return False
     
     async def _check_single_connection(
-        self, connection_id: str, conn
+        self, connection_id: str, conn: WebSocketConnection
     ) -> bool:
         """Check if a single connection is dead."""
         if conn.is_closed:
             return True
         
-        is_alive = await self.ping_connection(conn.websocket, connection_id)
+        is_alive = await self.ping_connection(conn, connection_id)
         return not is_alive
 
     @staticmethod
     async def _disconnect_dead_connections(
-        dead_connections: list,
+        dead_connections: list[str],
         disconnect_callback: Callable[[str], Awaitable[None]]
-    ):
+    ) -> None:
         """Disconnect all dead connections."""
-        for connection_id in dead_connections:
+        async def disconnect_one(connection_id: str) -> None:
             try:
                 await disconnect_callback(connection_id)
             except Exception as e:
                 logger.error(f"Error disconnecting {connection_id}: {e}")
 
+        if dead_connections:
+            await asyncio.gather(*(disconnect_one(connection_id) for connection_id in dead_connections))
+
     async def check_dead_connections(
         self,
-        active_connections: dict,
+        active_connections: Mapping[str, WebSocketConnection],
         disconnect_callback: Callable[[str], Awaitable[None]]
-    ) -> list:
+    ) -> list[str]:
         """
         Check all connections and identify dead ones.
         
@@ -83,14 +92,17 @@ class ConnectionHealthHandler:
         Returns:
             List of dead connection IDs
         """
-        dead_connections = []
+        items = list(active_connections.items())
+        checks = await asyncio.gather(*(
+            self._check_single_connection(connection_id, conn)
+            for connection_id, conn in items
+        ))
+        dead_connections = [
+            connection_id
+            for (connection_id, _conn), is_dead in zip(items, checks)
+            if is_dead
+        ]
         
-        for connection_id, conn in active_connections.items():
-            is_dead = await self._check_single_connection(connection_id, conn)
-            if is_dead:
-                dead_connections.append(connection_id)
-        
-        # Remove dead connections
         await self._disconnect_dead_connections(dead_connections, disconnect_callback)
         
         return dead_connections
@@ -99,28 +111,27 @@ class ConnectionHealthHandler:
 class PingLoopRunner:
     """Helper class to run the ping loop in background."""
     
-    def __init__(self, health_handler: ConnectionHealthHandler):
-        self._health_handler = health_handler
-        self._running = False
-        self._task: asyncio.Task | None = None
+    def __init__(self, health_handler: ConnectionHealthHandler) -> None:
+        self._health_handler: ConnectionHealthHandler = health_handler
+        self._running: bool = False
+        self._task: asyncio.Task[None] | None = None
     
     async def start(
         self,
-        active_connections_getter: Callable[[], dict],
+        active_connections_getter: Callable[[], Mapping[str, WebSocketConnection]],
         disconnect_callback: Callable[[str], Awaitable[None]]
-    ):
+    ) -> asyncio.Task[None]:
         """Start the ping loop."""
         self._running = True
         self._task = asyncio.create_task(
             self._run_loop(active_connections_getter, disconnect_callback)
         )
-    
-    @property
-    def task(self) -> asyncio.Task | None:
-        """Get the current ping task."""
         return self._task
+
+    def is_running(self) -> bool:
+        return self._task is not None and not self._task.done()
     
-    async def stop(self):
+    async def stop(self) -> None:
         """Stop the ping loop."""
         self._running = False
         if self._task:
@@ -132,9 +143,9 @@ class PingLoopRunner:
     
     async def _run_loop(
         self,
-        active_connections_getter: Callable[[], dict],
+        active_connections_getter: Callable[[], Mapping[str, WebSocketConnection]],
         disconnect_callback: Callable[[str], Awaitable[None]]
-    ):
+    ) -> None:
         """Background task to ping connections and detect dead connections."""
         while self._running:
             try:

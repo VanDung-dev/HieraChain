@@ -1,30 +1,63 @@
-"""API business — private data endpoint placeholder."""
+"""API business — endorsed writes and reads of private channel data."""
 
-from fastapi import APIRouter, Depends, HTTPException, status
+from typing import Annotated
 
-from hierachain.api.business.schemas import PrivateDataRequest
-from hierachain.api.business.state import _private_collections
-from hierachain.security.verify.api_key_verifier import require_chain_access
+from fastapi import APIRouter, Path, Response
 
-router = APIRouter(tags=["HieraChain-business"])
-
-
-@router.post(
-    "/private-data",
-    status_code=status.HTTP_501_NOT_IMPLEMENTED,
-    dependencies=[Depends(require_chain_access)]
+from hierachain.api.business.channel_access import Caller, channel_errors
+from hierachain.api.business.schemas import (
+    PrivateDataEndorsementRequest,
+    PrivateDataResponse,
+    PrivateDataWriteRequest,
 )
-async def add_private_data(
-    data_request: PrivateDataRequest,
-) -> None:
-    collection_name = data_request.collection
-    if collection_name not in _private_collections:
-        raise HTTPException(
-            status_code=status.HTTP_404_NOT_FOUND,
-            detail=f"Private collection '{collection_name}' not found"
-        )
+from hierachain.config.secure_logging import SecureLogger
 
-    raise HTTPException(
-        status_code=status.HTTP_501_NOT_IMPLEMENTED,
-        detail="Private-data storage is not implemented.",
+router = APIRouter(
+    prefix="/channels/{channel_id}/organizations/{org_id}/private-collections/{collection}/data/{key}",
+    tags=["HieraChain-business"],
+)
+api_logger = SecureLogger("hierachain.api.business.private_data")
+
+_MISSING = "Private data not found"
+DataKey = Annotated[str, Path(min_length=1, max_length=256)]
+
+
+def _audit(action: str, caller: Caller, org_id: str, collection: str) -> None:
+    api_logger.audit(
+        action=action, resource="private_data", success=True, actor=caller.user_id,
+        channel_id=caller.channel.channel_id, org_id=org_id, collection_name=collection,
     )
+
+
+@router.put("")
+def write_private_data(
+    org_id: str, collection: str, key: DataKey, request: PrivateDataWriteRequest, caller: Caller, response: Response,
+) -> PrivateDataResponse:
+    with channel_errors(_MISSING):
+        record = caller.channel.write_private_data(collection, key, request.value, org_id, caller.user_id)
+    _audit("write", caller, org_id, collection)
+    response.headers["Cache-Control"] = "no-store"
+    return PrivateDataResponse.model_validate(record)
+
+
+@router.post("/endorsements")
+def endorse_private_data(
+    org_id: str, collection: str, key: DataKey, request: PrivateDataEndorsementRequest, caller: Caller,
+    response: Response,
+) -> PrivateDataResponse:
+    with channel_errors(_MISSING):
+        record = caller.channel.endorse_private_data(collection, key, request.value_hash, org_id, caller.user_id)
+    _audit("endorse", caller, org_id, collection)
+    response.headers["Cache-Control"] = "no-store"
+    return PrivateDataResponse.model_validate(record)
+
+
+@router.get("")
+def read_private_data(
+    org_id: str, collection: str, key: DataKey, caller: Caller, response: Response,
+) -> PrivateDataResponse:
+    with channel_errors(_MISSING):
+        record = caller.channel.read_private_data(collection, key, org_id, caller.user_id)
+    _audit("read", caller, org_id, collection)
+    response.headers["Cache-Control"] = "no-store"
+    return PrivateDataResponse.model_validate(record)

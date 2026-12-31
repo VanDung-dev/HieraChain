@@ -16,7 +16,7 @@ def _format_release_suffix(releaselevel: str, serial: int) -> str:
     if releaselevel == "final":
         return ""
     if releaselevel == "dev":
-        prefix = ".dev"
+        prefix: str = ".dev"
     else:
         prefix = f"-{releaselevel}"
     return f"{prefix}{serial}" if serial > 0 else prefix

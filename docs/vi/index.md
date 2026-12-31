@@ -18,7 +18,7 @@ Lưu ý quan trọng về phạm vi:
 
 ## Phạm vi triển khai hiện tại
 
-Ledger hierarchy dùng block ký Ed25519 và SQLite/PostgreSQL hoặc Redis có cấu hình AOF bền dữ liệu. PoA mặc định; PoF cần cấp validator và BFT là thành phần riêng. ZK production, thực thi contract và ghi private data chưa triển khai. ERP vendor có sẵn chỉ mô phỏng; triển khai Redis ledger cần [chính sách persistence đã ghi rõ](modules/storage.md#redis-ledger). Xem [phạm vi tính năng](modules/hierarchical.md) và [bắt đầu nhanh có cấu hình ký](getting-started/quickstart.md).
+HieraChain dùng block ký Ed25519 và lưu bền vững trên SQLite, PostgreSQL hoặc Redis với cấu hình AOF bắt buộc. Mỗi Sub-Chain chạy PoA trên một node; MainChain chạy PoA, hoặc PoF khi [nhiều node dùng chung](consensus/pof-linking.md). [Quy trình chia sẻ PoF](consensus/pof.md) cho phép bên phát hành công bố phiên bản, cấp quyền có thời hạn cho đối tác và thu hồi quyền. Private collection do manager quản lý lưu dữ liệu mã hóa và khóa đã bọc trong hierarchy registry. Xem [phạm vi tính năng](modules/hierarchical.md) và [bắt đầu nhanh](getting-started/quickstart.md).
 
 ## Điều hướng theo chủ đề
 
@@ -41,7 +41,6 @@ Ledger hierarchy dùng block ký Ed25519 và SQLite/PostgreSQL hoặc Redis có 
     * [Phân cấp (chi tiết)](architecture/hierarchy.md)
     * [Bảo mật (chuyên sâu)](architecture/security.md)
     * [Triển khai (Deployment)](architecture/deployment.md)
-    * [ZK Proofs](architecture/zk-proofs.md)
 
 * :material-routes:{ .lg .middle } __Luồng công việc__
 
@@ -49,25 +48,23 @@ Ledger hierarchy dùng block ký Ed25519 và SQLite/PostgreSQL hoặc Redis có 
 
     * [Tổng quan](workflows/overview.md) · [Cơ chế đồng thuận](workflows/consensus_mechanisms.md)
     * [Gửi Sự kiện](workflows/event-submission.md) · [Neo giữ Bằng chứng](workflows/proof-anchoring.md)
-    * [Sự kiện Liên chuỗi (2PC)](workflows/cross-chain-2pc.md) · [Đồng thuận BFT](workflows/bft-consensus.md)
+    * [Sự kiện Liên chuỗi (2PC)](workflows/cross-chain-2pc.md)
     * [Giảm thiểu Lỗi & Phục hồi](workflows/error-recovery.md)
     * [Truy vết Thực thể](workflows/entity-tracing.md) · [Khôi phục trạng thái chuỗi](workflows/chain-rehydration.md)
-    * [Xác thực Tính toàn vẹn](workflows/integrity-validation.md) · [Thực thi Chính sách](workflows/policy-enforcement.md)
+    * [Xác thực Tính toàn vẹn](workflows/integrity-validation.md)
     * [Luồng dữ liệu WebSocket](workflows/websocket-streaming.md) · [Lưu trữ Mã hóa IPFS](workflows/ipfs-storage.md)
-    * [Cảnh báo Rủi ro](workflows/risk-alerts.md) · [Đồng bộ Tích hợp ERP](workflows/erp-integration.md)
-    * [Định danh & Ủy quyền MSP](workflows/msp-identity.md) · [Sao lưu & Khôi phục Khóa](workflows/key-backup.md)
+    * [Sao lưu & Khôi phục Khóa](workflows/key-backup.md)
 
 * :material-cube-outline:{ .lg .middle } __Modules__
 
     ---
 
     * [Core](modules/core.md) · [Hierarchical](modules/hierarchical.md) · [Consensus](modules/consensus.md) · [Security](modules/security.md)
-    * [Storage](modules/storage.md) · [Error Mitigation](modules/error-mitigation.md)
-    * [Adapters](modules/adapters.md) · [Network](modules/network.md) · [API](modules/api.md)
+    * [Storage](modules/storage.md) · [Journal](modules/journal.md)
+    * [Adapters](modules/adapters.md) · [API](modules/api.md)
     * [Config](modules/config.md) · [CLI](modules/cli.md) · [SDK](modules/sdk.md)
     * [Cluster](modules/cluster.md) · [Domains](modules/domains.md)
-    * [Monitoring](modules/monitoring.md) · [Risk Management](modules/risk-management.md)
-    * [Integration](modules/integration.md) · [Units](modules/units.md)
+    * [Units](modules/units.md)
 
 * :material-security:{ .lg .middle } __Hệ thống Bảo mật__
 
@@ -78,23 +75,21 @@ Ledger hierarchy dùng block ký Ed25519 và SQLite/PostgreSQL hoặc Redis có 
     * [Fault-tolerance & Integrity](security/fault-tolerance-integrity.md)
     * [Làm sạch Input](security/risk-analyzer.md)
     * [Encryption & Keys](security/encryption-keys.md)
-    * [Decentralized ZKP (Bằng chứng không tri thức phân tán)](security/decentralized-zkp.md)
 
 * :material-shield-check:{ .lg .middle } __Cơ chế đồng thuận__
 
     ---
 
     * [Base Consensus](consensus/base_consensus.md)
-    * [BFT Consensus](consensus/bft_consensus.md)
     * [Ordering](consensus/ordering.md)
-    * [PoA](consensus/poa.md) · [PoF](consensus/pof.md)
+    * [PoA](consensus/poa.md) · [PoF](consensus/pof.md) · [PoF linking](consensus/pof-linking.md)
 
 * :material-book-open-variant:{ .lg .middle } __Tham chiếu__
 
     ---
 
     * [Config](reference/config.md)
-    * [Python SDK](reference/sdk-reference.md) · [GraphQL API](reference/graphql-api.md)
+    * [Python SDK](reference/sdk-reference.md)
     * [API Ledger](reference/api-ledger.md) · [API business](reference/api-business.md) · [API Admin](reference/api-admin.md)
     * [Data Models](reference/data-models.md) · [Data Schema](reference/data-schema.md)
     * [Code Map](reference/code-map.md) · [Thuật ngữ](glossary.md)
@@ -108,11 +103,9 @@ Ledger hierarchy dùng block ký Ed25519 và SQLite/PostgreSQL hoặc Redis có 
     * [Thêm/Tùy biến Consensus](how-to/add-consensus.md)
     * [Sự kiện Liên chuỗi (2PC)](how-to/cross-chain-transactions.md)
     * [Viết Hợp đồng Miền (Domain Contracts)](how-to/write-domain-contracts.md)
-    * [Sử dụng Blockchain Explorer](how-to/use-explorer.md)
     * [Sử dụng WebSocket](how-to/add-websocket.md) · [Tích hợp Web2](how-to/integrate-web2.md)
     * [Triển khai an toàn](how-to/secure-deployment.md) · [Xử lý sự cố](how-to/troubleshooting.md)
     * [Khôi phục sau thảm họa (Disaster Recovery)](how-to/disaster-recovery.md)
-    * [Hướng dẫn chạy Demo](how-to/use-demos.md)
 
 * :material-rocket-launch:{ .lg .middle } __Hướng dẫn chung__
 

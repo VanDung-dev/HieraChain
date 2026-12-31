@@ -40,7 +40,7 @@ try:
     import asyncio
 
     import websockets
-    HAS_WEBSOCKETS = True
+    HAS_WEBSOCKETS: bool = True
 except ImportError:
     HAS_WEBSOCKETS = False
     pytestmark = pytest.mark.skipif(
@@ -51,14 +51,14 @@ except ImportError:
 class WebSocketLoadTest:
     """Manage multiple WebSocket connections for stress testing."""
 
-    def __init__(self, url: str, max_connections: int = 100):
-        self.url = url.replace("http://", "ws://").replace("https://", "wss://")
-        self.ws_url = f"{self.url}/ws"
+    def __init__(self, url: str, max_connections: int = 100) -> None:
+        self.url: str = url.replace("http://", "ws://").replace("https://", "wss://")
+        self.ws_url: str = f"{self.url}/ws"
         self.connections: dict[int, object] = {}
         self.messages: dict[int, list[dict]] = {}
         self.errors: dict[int, list[str]] = {}
         self.lock = threading.Lock()
-        self.max_connections = max_connections
+        self.max_connections: int = max_connections
         self._loop = None
 
     def _get_loop(self):
@@ -141,7 +141,7 @@ class WebSocketLoadTest:
         with self.lock:
             return sum(len(msgs) for msgs in self.messages.values())
 
-    def cleanup(self):
+    def cleanup(self) -> None:
         """Close all connections."""
         for conn_id in list(self.connections.keys()):
             self.disconnect_sync(conn_id)
@@ -153,7 +153,7 @@ class TestWebSocketBasic:
     """Basic WebSocket — connect, subscribe, receive events."""
 
     @pytest.fixture(autouse=True)
-    def setup(self):
+    def setup(self) -> None:
         if not HAS_WEBSOCKETS:
             pytest.skip("websockets library not installed")
         self.client = RealStressClient()
@@ -163,7 +163,7 @@ class TestWebSocketBasic:
         if healthy:
             self.client.create_chain(healthy[0], WS_CHAIN)
 
-    def test_connect_and_subscribe(self):
+    def test_connect_and_subscribe(self) -> None:
         """Connect to WebSocket, subscribe, receive broadcast."""
         healthy = [nid for nid, s in self.client.node_status.items() if s.is_healthy]
         if not healthy:
@@ -226,7 +226,7 @@ class TestWebSocketConcurrent:
     CONCURRENT_CLIENTS = 50
 
     @pytest.fixture(autouse=True)
-    def setup(self):
+    def setup(self) -> None:
         if not HAS_WEBSOCKETS:
             pytest.skip("websockets library not installed")
         self.client = RealStressClient()
@@ -237,7 +237,7 @@ class TestWebSocketConcurrent:
             self.client.create_chain(healthy[0], WS_CHAIN)
 
     def _connect_clients(self, tester: WebSocketLoadTest, count: int) -> tuple[int, int]:
-        successful = 0
+        successful: int = 0
         for i in range(count):
             ok = tester.connect_sync(conn_id=i, chain_name=WS_CHAIN)
             if ok:
@@ -246,7 +246,7 @@ class TestWebSocketConcurrent:
                 logger.error("First WS connect failed for %s: %s", tester.ws_url, tester.errors.get(i, ["No details"]))
         return successful, count - successful
 
-    def test_many_concurrent_connections(self):
+    def test_many_concurrent_connections(self) -> None:
         """Connect N concurrent WebSocket clients."""
         healthy = [nid for nid, s in self.client.node_status.items() if s.is_healthy]
         if not healthy:
@@ -267,7 +267,7 @@ class TestWebSocketConcurrent:
 
         tester.cleanup()
 
-    def test_connection_churn(self):
+    def test_connection_churn(self) -> None:
         """Connect/disconnect continuously — measure memory/CPU impact."""
         healthy = [nid for nid, s in self.client.node_status.items() if s.is_healthy]
         if not healthy:
@@ -297,7 +297,7 @@ class TestWebSocketBroadcastLoad:
     """Broadcast throughput test."""
 
     @pytest.fixture(autouse=True)
-    def setup(self):
+    def setup(self) -> None:
         if not HAS_WEBSOCKETS:
             pytest.skip("websockets library not installed")
         self.client = RealStressClient()
@@ -323,7 +323,7 @@ class TestWebSocketBroadcastLoad:
                 return (time.time() - start) * 1000
         return None
 
-    def test_broadcast_latency(self):
+    def test_broadcast_latency(self) -> None:
         """Measure broadcast latency to multiple subscribers."""
         healthy = [nid for nid, s in self.client.node_status.items() if s.is_healthy]
         if not healthy:

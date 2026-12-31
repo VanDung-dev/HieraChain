@@ -7,8 +7,8 @@ from fastapi import APIRouter
 router = APIRouter(tags=["HieraChain-business"])
 
 
-@router.get("/health")
-async def health_check():
+@router.get("/health", response_model=None)
+async def health_check() -> dict[str, str | float]:
     return {
         "status": "healthy",
         "version": "business",

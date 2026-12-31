@@ -5,7 +5,6 @@ Test suite for the Hierachain API server module.
 import asyncio
 import json
 import logging
-import os
 from pathlib import Path
 from unittest.mock import AsyncMock, patch
 
@@ -16,20 +15,69 @@ from starlette.websockets import WebSocketDisconnect
 
 from hierachain.api import create_app, server
 from hierachain.config import (
-    DevelopmentSettings,
-    ProductionSettings,
-    Settings,
-    TestingSettings,
+    get_settings,
 )
 from hierachain.security.key_manager import KeyManager
+from hierachain.security.key_store import HashedKeyStorage
 
 
 def _run_server_lifespan() -> None:
     async def run() -> None:
-        async with server.lifespan(server.app):
+        with patch.object(server, "_load_key_manager", return_value=KeyManager()):
+            app = create_app()
+        async with server.lifespan(app):
             pass
 
     asyncio.run(run())
+
+
+def test_graphql_route_is_removed(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("HRC_ENV", "test")
+    monkeypatch.setenv("HRC_AUTH_ENABLED", "false")
+    app = create_app()
+    with TestClient(app) as client:
+        assert client.post("/graphql", json={"query": "{ allChains { chainName } }"}).status_code == 404
+        assert client.get("/api/ledger/health").status_code == 200
+
+
+def test_pof_internal_endorsement_route_registered_in_production(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setenv("HRC_ENV", "production")
+    monkeypatch.setenv("HRC_AUTH_ENABLED", "true")
+    instance = get_settings()
+    monkeypatch.setattr(instance, "MAINCHAIN_CONSENSUS", "proof_of_authority")
+    with patch.object(server, "_load_key_manager", return_value=KeyManager()):
+        app = create_app()
+    paths = {f"/internal/pof/{name}" for name in ("status", "endorse", "vote", "append")}
+    assert paths <= {getattr(route, "path", None) for route in app.routes}
+    assert paths <= server.EXEMPT_PATHS
+
+
+def test_run_server_passes_configured_ssl_files(monkeypatch: pytest.MonkeyPatch) -> None:
+    import sys
+    from types import SimpleNamespace
+
+    captured: dict[str, object] = {}
+
+    def fake_run(*_args: object, **kwargs: object) -> None:
+        captured.update(kwargs)
+
+    monkeypatch.setenv("HRC_ENV", "test")
+    monkeypatch.setenv("HRC_API_SSL_CERTFILE", "/run/tls/server.crt")
+    monkeypatch.setenv("HRC_API_SSL_KEYFILE", "/run/tls/server.key")
+    monkeypatch.setitem(sys.modules, "uvloop", SimpleNamespace(install=lambda: None))
+    monkeypatch.setitem(sys.modules, "uvicorn", SimpleNamespace(run=fake_run))
+    server.run_server()
+    assert captured["ssl_certfile"] == "/run/tls/server.crt"
+    assert captured["ssl_keyfile"] == "/run/tls/server.key"
+
+    monkeypatch.delenv("HRC_API_SSL_CERTFILE", raising=False)
+    monkeypatch.delenv("HRC_API_SSL_KEYFILE", raising=False)
+    captured.clear()
+    server.run_server()
+    assert captured["ssl_certfile"] is None
+    assert captured["ssl_keyfile"] is None
 
 
 def test_json_responses_preserve_http_and_validation_contracts(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -82,234 +130,187 @@ def test_default_json_response_preserves_model_schema_and_large_integers(monkeyp
     assert model_schema == {"$ref": "#/components/schemas/Reading"}
 
 
-def test_global_exception_handler_dev_debug():
-    """Test exception handler in dev with DEBUG logging (shows details)"""
-    with (
-        patch.dict(os.environ, {"HRC_ENV": "dev"}),
-        patch.object(DevelopmentSettings, 'LOG_LEVEL', 'DEBUG'),
-        patch.object(DevelopmentSettings, 'ENV', 'dev', create=True),
-        patch.object(TestingSettings, 'LOG_LEVEL', 'DEBUG'),
-        patch.object(TestingSettings, 'ENV', 'dev', create=True),
-        patch.object(Settings, 'LOG_LEVEL', 'DEBUG'),
-        patch.object(Settings, 'ENV', 'dev', create=True),
-    ):
-        app = create_app()
-        
-        @app.get("/test-error")
-        async def throw_error():
-            raise ValueError("Secret database connection string failed!")
-            
-        client = TestClient(app, raise_server_exceptions=False)
-        response = client.get("/test-error")
-        assert response.status_code == 500
-        data = response.json()
-        assert data["error"] == "Internal server error"
-        assert data["message"] == "An unexpected error occurred"
-        assert "Secret database connection string" in data["detail"]
+def test_global_exception_handler_dev_debug(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("HRC_ENV", "dev")
+    monkeypatch.setattr(get_settings(), "LOG_LEVEL", "DEBUG")
+    app = create_app()
+
+    @app.get("/test-error")
+    async def throw_error() -> None:
+        raise ValueError("Secret database connection string failed!")
+
+    client = TestClient(app, raise_server_exceptions=False)
+    response = client.get("/test-error")
+    assert response.status_code == 500
+    data = response.json()
+    assert data["error"] == "Internal server error"
+    assert data["message"] == "An unexpected error occurred"
+    assert "Secret database connection string" in data["detail"]
 
 
-def test_global_exception_handler_production():
-    """Test exception handler in production (hides details)"""
-    with (
-        patch.object(ProductionSettings, 'LOG_LEVEL', 'DEBUG'),
-        patch.object(server, '_load_production_key_manager', return_value=KeyManager()),
-        patch(
-            'os.getenv',
-            side_effect=lambda k, d=None: (
-                'production' if k == 'ENV' else 'sqlite' if k == 'HRC_STORAGE_BACKEND' else d
-            ),
-        ),
-    ):
-        app = create_app()
-        api_key = app.state.auth_verifier.key_manager.create_key("test_user", ["all"])
-        
-        @app.get("/test-error-prod")
-        async def throw_error_prod():
-            raise ValueError("Secret database connection string failed!")
-            
-        client = TestClient(app, raise_server_exceptions=False)
-        response = client.get("/test-error-prod", headers={"X-API-Key": api_key})
-        assert response.status_code == 500
-        data = response.json()
-        assert data["error"] == "Internal server error"
-        assert data["message"] == "An unexpected error occurred"
-        assert data["detail"] == "Contact system administrator"
-        assert "Secret database" not in data["detail"]
 
 
-def test_global_exception_handler_dev_info():
-    """Test exception handler in dev with INFO logging (hides details)"""
-    with (
-        patch.dict(os.environ, {"HRC_ENV": "dev"}),
-        patch.object(DevelopmentSettings, 'LOG_LEVEL', 'INFO'),
-        patch.object(DevelopmentSettings, 'ENV', 'dev', create=True),
-        patch.object(TestingSettings, 'LOG_LEVEL', 'INFO'),
-        patch.object(TestingSettings, 'ENV', 'dev', create=True),
-        patch.object(Settings, 'LOG_LEVEL', 'INFO'),
-        patch.object(Settings, 'ENV', 'dev', create=True),
-    ):
-        app = create_app()
-        
-        @app.get("/test-error-info")
-        async def throw_error_info():
-            raise ValueError("Secret database connection string failed!")
-            
-        client = TestClient(app, raise_server_exceptions=False)
-        response = client.get("/test-error-info")
-        assert response.status_code == 500
-        data = response.json()
-        assert data["error"] == "Internal server error"
-        assert data["message"] == "An unexpected error occurred"
-        assert data["detail"] == "Contact system administrator"
-        assert "Secret database" not in data["detail"]
+def test_global_exception_handler_production(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("HRC_ENV", "production")
+    monkeypatch.setenv("HRC_AUTH_ENABLED", "true")
+    monkeypatch.setenv("HRC_STORAGE_BACKEND", "sqlite")
+    monkeypatch.setattr(get_settings(), "LOG_LEVEL", "DEBUG")
+    monkeypatch.setattr(server, "_load_key_manager", lambda: KeyManager())
+    app = create_app()
+    api_key = app.state.auth_verifier.key_manager.create_key("test_user", ["all"])
+
+    @app.get("/test-error-prod")
+    async def throw_error_prod() -> None:
+        raise ValueError("Secret database connection string failed!")
+
+    client = TestClient(app, raise_server_exceptions=False)
+    response = client.get("/test-error-prod", headers={"X-API-Key": api_key})
+    assert response.status_code == 500
+    data = response.json()
+    assert data["error"] == "Internal server error"
+    assert data["message"] == "An unexpected error occurred"
+    assert data["detail"] == "Contact system administrator"
+    assert "Secret database" not in data["detail"]
 
 
-def test_cors_middleware_dev_allow_all():
+
+
+def test_global_exception_handler_dev_info(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("HRC_ENV", "dev")
+    monkeypatch.setattr(get_settings(), "LOG_LEVEL", "INFO")
+    app = create_app()
+
+    @app.get("/test-error-info")
+    async def throw_error_info() -> None:
+        raise ValueError("Secret database connection string failed!")
+
+    client = TestClient(app, raise_server_exceptions=False)
+    response = client.get("/test-error-info")
+    assert response.status_code == 500
+    data = response.json()
+    assert data["error"] == "Internal server error"
+    assert data["message"] == "An unexpected error occurred"
+    assert data["detail"] == "Contact system administrator"
+    assert "Secret database" not in data["detail"]
+
+
+
+
+def test_cors_middleware_dev_allow_all(monkeypatch: pytest.MonkeyPatch) -> None:
     """Test CORS in dev: wildcard origins, credentials=False"""
-    with (
-        patch.dict(os.environ, {"HRC_ENV": "dev"}),
-        patch.object(DevelopmentSettings, 'CORS_ALLOW_ALL', True),
-        patch.object(DevelopmentSettings, 'ENV', 'dev', create=True),
-        patch.object(TestingSettings, 'CORS_ALLOW_ALL', True),
-        patch.object(TestingSettings, 'ENV', 'dev', create=True),
-        patch.object(Settings, 'CORS_ALLOW_ALL', True),
-        patch.object(Settings, 'ENV', 'dev', create=True),
-    ):
-        app = create_app()
-        client = TestClient(app)
-        response = client.options("/", headers={
-            "Origin": "http://localhost:2661",
-            "Access-Control-Request-Method": "GET"
-        })
+    monkeypatch.setenv("HRC_ENV", "dev")
+    monkeypatch.setattr(get_settings(), "CORS_ALLOW_ALL", True)
+    app = create_app()
+    client = TestClient(app)
+    response = client.options("/", headers={
+        "Origin": "http://localhost:2661",
+        "Access-Control-Request-Method": "GET"
+    })
 
-        assert response.status_code == 200
-        # Wildcard origins should return the origin or "*"
-        acao = response.headers.get("access-control-allow-origin")
-        assert acao in ("http://localhost:2661", "*")
-        # When CORS_ALLOW_ALL=True, credentials must be disabled
-        # (CORS spec forbids allow_origins=["*"] with credentials)
-        acac = response.headers.get("access-control-allow-credentials")
-        assert acac is None or acac == "false"
+    assert response.status_code == 200
+    acao = response.headers.get("access-control-allow-origin")
+    assert acao in ("http://localhost:2661", "*")
+    acac = response.headers.get("access-control-allow-credentials")
+    assert acac is None or acac == "false"
 
 
-def test_cors_middleware_prod_allow_origins():
+
+
+def test_cors_middleware_prod_allow_origins(monkeypatch: pytest.MonkeyPatch) -> None:
     """Test CORS in production: only explicit origins allowed"""
     allowed = ['https://dashboard.hierachain.com']
-    with (
-        patch.object(ProductionSettings, 'CORS_ALLOW_ALL', False),
-        patch.object(ProductionSettings, 'CORS_ORIGINS', allowed),
-        patch.object(ProductionSettings, 'ENV', 'product', create=True),
-        patch.object(server, '_load_production_key_manager', return_value=KeyManager()),
-        patch(
-            'os.getenv',
-            side_effect=lambda k, d=None: (
-                'product' if k == 'HRC_ENV' else 'sqlite' if k == 'HRC_STORAGE_BACKEND' else d
-            ),
-        ),
-    ):
-        app = create_app()
-        client = TestClient(app)
+    monkeypatch.setenv("HRC_ENV", "production")
+    monkeypatch.setenv("HRC_AUTH_ENABLED", "true")
+    monkeypatch.setenv("HRC_STORAGE_BACKEND", "sqlite")
+    instance = get_settings()
+    monkeypatch.setattr(instance, "CORS_ALLOW_ALL", False)
+    monkeypatch.setattr(instance, "CORS_ORIGINS", allowed)
+    monkeypatch.setattr(server, "_load_key_manager", lambda: KeyManager())
+    app = create_app()
+    client = TestClient(app)
 
-        # Request from allowed origin
-        response = client.options("/", headers={
-            "Origin": "https://dashboard.hierachain.com",
-            "Access-Control-Request-Method": "GET"
-        })
-        assert response.status_code == 200
-        assert (response.headers.get("access-control-allow-origin") == "https://dashboard.hierachain.com")
-        assert (response.headers.get("access-control-allow-credentials") == "true")
+    response = client.options("/", headers={
+        "Origin": "https://dashboard.hierachain.com",
+        "Access-Control-Request-Method": "GET"
+    })
+    assert response.status_code == 200
+    assert (response.headers.get("access-control-allow-origin") == "https://dashboard.hierachain.com")
+    assert (response.headers.get("access-control-allow-credentials") == "true")
 
-        # Request from disallowed origin
-        response2 = client.options("/", headers={
-            "Origin": "https://malicious.com",
-            "Access-Control-Request-Method": "GET"
-        })
-        # Disallowed origins should NOT get ACAO header
-        assert (
-            response2.headers.get("access-control-allow-origin")
-            is None
-            or response2.headers.get("access-control-allow-origin") != "https://malicious.com"
-        )
+    response2 = client.options("/", headers={
+        "Origin": "https://malicious.com",
+        "Access-Control-Request-Method": "GET"
+    })
+    assert (
+        response2.headers.get("access-control-allow-origin")
+        is None
+        or response2.headers.get("access-control-allow-origin") != "https://malicious.com"
+    )
 
 
-def test_cors_prod_restricted_methods():
+
+
+def test_cors_prod_restricted_methods(monkeypatch: pytest.MonkeyPatch) -> None:
     """Test CORS in production: only configured methods allowed"""
     allowed_methods = ["GET", "POST", "OPTIONS"]
-    with (
-        patch.object(ProductionSettings, 'CORS_ALLOW_ALL', False),
-        patch.object(ProductionSettings, 'CORS_ORIGINS', ['https://dashboard.hierachain.com']),
-        patch.object(ProductionSettings, 'CORS_ALLOW_METHODS', allowed_methods),
-        patch.object(ProductionSettings, 'ENV', 'product', create=True),
-        patch.object(server, '_load_production_key_manager', return_value=KeyManager()),
-        patch(
-            'os.getenv',
-            side_effect=lambda k, d=None: (
-                'product' if k == 'HRC_ENV' else 'sqlite' if k == 'HRC_STORAGE_BACKEND' else d
-            ),
-        ),
-    ):
-        app = create_app()
-        client = TestClient(app)
+    monkeypatch.setenv("HRC_ENV", "production")
+    monkeypatch.setenv("HRC_AUTH_ENABLED", "true")
+    monkeypatch.setenv("HRC_STORAGE_BACKEND", "sqlite")
+    instance = get_settings()
+    monkeypatch.setattr(instance, "CORS_ALLOW_ALL", False)
+    monkeypatch.setattr(instance, "CORS_ORIGINS", ['https://dashboard.hierachain.com'])
+    monkeypatch.setattr(instance, "CORS_ALLOW_METHODS", allowed_methods)
+    monkeypatch.setattr(server, "_load_key_manager", lambda: KeyManager())
+    app = create_app()
+    client = TestClient(app)
 
-        # Preflight for allowed method
-        response = client.options("/", headers={
-            "Origin": "https://dashboard.hierachain.com",
-            "Access-Control-Request-Method": "GET"
-        })
-        assert response.status_code == 200
-        methods_header = response.headers.get("access-control-allow-methods", "")
-        assert "GET" in methods_header
+    response = client.options("/", headers={
+        "Origin": "https://dashboard.hierachain.com",
+        "Access-Control-Request-Method": "GET"
+    })
+    assert response.status_code == 200
+    methods_header = response.headers.get("access-control-allow-methods", "")
+    assert "GET" in methods_header
 
 
-def test_cors_prod_wildcard_warning(caplog):
-    """Test that production with CORS_ALLOW_ALL=True logs a warning"""
-    with (
-        patch.object(ProductionSettings, 'CORS_ALLOW_ALL', True),
-        patch.object(ProductionSettings, 'ENV', 'product', create=True),
-        patch.object(server, '_load_production_key_manager', return_value=KeyManager()),
-        patch(
-            'os.getenv',
-            side_effect=lambda k, d=None: (
-                'product' if k == 'HRC_ENV' else 'sqlite' if k == 'HRC_STORAGE_BACKEND' else d
-            ),
-        ),
-    ):
-        app = create_app()
-        with caplog.at_level(logging.WARNING, logger="hierachain.api.server"):
-            # TestClient triggers lifespan startup/shutdown
-            with TestClient(app):
-                pass
-
-        assert any(
-            "CORS_ALLOW_ALL is True in production" in msg
-            for msg in caplog.messages
-        )
 
 
-def test_cors_prod_empty_origins_warning(caplog):
+def test_cors_prod_wildcard_rejected_at_startup(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Production refuses CORS_ALLOW_ALL=True at startup (fail-fast)."""
+    monkeypatch.setenv("HRC_ENV", "production")
+    monkeypatch.setenv("HRC_AUTH_ENABLED", "true")
+    monkeypatch.setenv("HRC_STORAGE_BACKEND", "sqlite")
+    monkeypatch.setattr(get_settings(), "CORS_ALLOW_ALL", True)
+    monkeypatch.setattr(server, "_load_key_manager", lambda: KeyManager())
+
+    with pytest.raises(RuntimeError, match="HRC_CORS_ALLOW_ALL=false"):
+        create_app()
+
+
+
+
+
+
+def test_cors_prod_empty_origins_warning(caplog: pytest.LogCaptureFixture, monkeypatch: pytest.MonkeyPatch) -> None:
     """Test that production with empty CORS_ORIGINS logs a warning"""
-    with (
-        patch.object(ProductionSettings, 'CORS_ALLOW_ALL', False),
-        patch.object(ProductionSettings, 'CORS_ORIGINS', []),
-        patch.object(ProductionSettings, 'ENV', 'product', create=True),
-        patch.object(server, '_load_production_key_manager', return_value=KeyManager()),
-        patch(
-            'os.getenv',
-            side_effect=lambda k, d=None: (
-                'product' if k == 'HRC_ENV' else 'sqlite' if k == 'HRC_STORAGE_BACKEND' else d
-            ),
-        ),
-    ):
-        app = create_app()
-        with caplog.at_level(logging.WARNING, logger="hierachain.api.server"):
-            # TestClient triggers lifespan startup/shutdown
-            with TestClient(app):
-                pass
+    monkeypatch.setenv("HRC_ENV", "production")
+    monkeypatch.setenv("HRC_AUTH_ENABLED", "true")
+    monkeypatch.setenv("HRC_STORAGE_BACKEND", "sqlite")
+    instance = get_settings()
+    monkeypatch.setattr(instance, "CORS_ALLOW_ALL", False)
+    monkeypatch.setattr(instance, "CORS_ORIGINS", [])
+    monkeypatch.setattr(server, "_load_key_manager", lambda: KeyManager())
+    app = create_app()
+    with caplog.at_level(logging.WARNING, logger="hierachain.api.server"):
+        with TestClient(app):
+            pass
 
-        assert any(
-            "CORS_ORIGINS is empty in production" in msg
-            for msg in caplog.messages
-        )
+    assert any(
+        "CORS_ORIGINS is empty in production" in msg
+        for msg in caplog.messages
+    )
+
+
 
 
 def test_production_postgres_startup_requires_explicit_database_url(
@@ -324,7 +325,6 @@ def test_production_postgres_startup_requires_explicit_database_url(
     with (
         patch.object(server.ws_manager, "start", new=AsyncMock()) as start,
         patch.object(server.ws_manager, "stop", new=AsyncMock()),
-        patch.object(server, "_start_p2p_network_layer", new=AsyncMock()),
         pytest.raises(RuntimeError, match="requires DATABASE_URL or HRC_DATABASE_URL"),
     ):
         _run_server_lifespan()
@@ -356,7 +356,12 @@ def test_production_key_file_survives_app_restart(
     provisioner = KeyManager()
     api_key = provisioner.create_key("operator", ["chains", "events"])
     key_file = tmp_path / "api_keys.json"
-    key_file.write_text(json.dumps(provisioner.storage), encoding="utf-8")
+    storage = provisioner.storage
+    assert isinstance(storage, HashedKeyStorage)
+    key_file.write_text(
+        json.dumps({api_key: storage[api_key]}), encoding="utf-8"
+    )
+    key_file.chmod(0o600)
     monkeypatch.setenv("HRC_ENV", "production")
     monkeypatch.setenv("HRC_AUTH_ENABLED", "true")
     monkeypatch.setenv("HRC_API_KEYS_FILE", str(key_file))
@@ -404,7 +409,6 @@ def test_invalid_storage_backend_prevents_startup(
     with (
         patch.object(server.ws_manager, "start", new=AsyncMock()) as start,
         patch.object(server.ws_manager, "stop", new=AsyncMock()),
-        patch.object(server, "_start_p2p_network_layer", new=AsyncMock()),
         pytest.raises(ValueError, match="Unsupported HRC_STORAGE_BACKEND value"),
     ):
         _run_server_lifespan()
@@ -427,6 +431,59 @@ def test_production_postgres_startup_accepts_explicit_database_url(
     with (
         patch.object(server.ws_manager, "start", new=AsyncMock()),
         patch.object(server.ws_manager, "stop", new=AsyncMock()),
-        patch.object(server, "_start_p2p_network_layer", new=AsyncMock()),
     ):
         _run_server_lifespan()
+
+
+@pytest.mark.parametrize("host", ["0.0.0.0", "::", "node.example.internal"])
+def test_non_loopback_bind_without_auth_is_rejected(
+    monkeypatch: pytest.MonkeyPatch, host: str,
+) -> None:
+    monkeypatch.setenv("HRC_ENV", "test")
+    instance = get_settings()
+    monkeypatch.setattr(instance, "API_HOST", host)
+    monkeypatch.setattr(instance, "AUTH_ENABLED", False)
+
+    with pytest.raises(RuntimeError, match="non-loopback API host with authentication disabled"):
+        create_app()
+
+
+def test_loopback_bind_without_auth_is_allowed(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("HRC_ENV", "test")
+    instance = get_settings()
+    monkeypatch.setattr(instance, "API_HOST", "127.0.0.1")
+    monkeypatch.setattr(instance, "AUTH_ENABLED", False)
+
+    assert create_app() is not None
+
+
+def test_production_memory_storage_is_rejected_at_startup(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setenv("HRC_ENV", "production")
+    monkeypatch.setenv("HRC_AUTH_ENABLED", "true")
+    monkeypatch.setenv("HRC_STORAGE_BACKEND", "memory")
+    instance = get_settings()
+    monkeypatch.setattr(instance, "CORS_ALLOW_ALL", False)
+    monkeypatch.setattr(server, "_load_key_manager", lambda: KeyManager())
+
+    with pytest.raises(RuntimeError, match="durable storage, not memory"):
+        create_app()
+
+
+def test_production_env_file_must_be_owner_only(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path,
+) -> None:
+    env_file = tmp_path / ".env"
+    env_file.write_text("HRC_ENV=production\n")
+    env_file.chmod(0o644)
+    monkeypatch.setenv("HRC_ENV", "production")
+    monkeypatch.setenv("HRC_AUTH_ENABLED", "true")
+    monkeypatch.setenv("HRC_STORAGE_BACKEND", "sqlite")
+    monkeypatch.setenv("HRC_ENV_FILE", str(env_file))
+    instance = get_settings()
+    monkeypatch.setattr(instance, "CORS_ALLOW_ALL", False)
+    monkeypatch.setattr(server, "_load_key_manager", lambda: KeyManager())
+
+    with pytest.raises(RuntimeError, match="owner-only"):
+        create_app()

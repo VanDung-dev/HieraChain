@@ -9,10 +9,13 @@ import pytest
 from websockets.exceptions import InvalidStatus
 from websockets.sync.client import connect
 
-from hierachain.security.security_utils import KeyPair
+from hierachain.config.serialization import JSONObject, JSONValue, loads_json, require_json_object, require_json_string
+from hierachain.core.cryptographic import KeyPair
 from hierachain.security.verify.signature_verifier import SignatureVerifier
 
 pytestmark = pytest.mark.docker
+
+AuthHeaders = dict[str, dict[str, str]]
 
 
 @pytest.fixture(params=["sqlite", "postgres", "redis"])
@@ -22,31 +25,45 @@ def api(request: pytest.FixtureRequest) -> Iterator[httpx.Client]:
 
 
 @pytest.fixture
-def keys() -> dict[str, dict[str, str]]:
+def keys() -> AuthHeaders:
     path = os.getenv("HRC_CHAIN_CONFIG")
     if not path:
         pytest.skip("Run through docker/scripts/verify_chain_access.py")
-    records = json.loads(Path(path).read_text())
-    return {record["app_details"]["name"]: {"X-API-Key": key} for key, record in records.items()}
+    records = require_json_object(loads_json(Path(path).read_text()))
+    headers: AuthHeaders = {}
+    for key, raw_record in records.items():
+        record = require_json_object(raw_record)
+        app_details = require_json_object(record["app_details"])
+        name = require_json_string(app_details["name"])
+        headers[name] = {"X-API-Key": key}
+    return headers
 
 
-def expect(response: httpx.Response, status: int = 200) -> dict | list:
+def expect(response: httpx.Response, status: int = 200) -> JSONValue:
     assert response.status_code == status, response.text
-    return response.json()
+    return loads_json(response.content)
 
 
-def policy(api: httpx.Client, keys: dict, org: str, permissions: list[str]) -> None:
+def _object_items(value: JSONValue) -> list[JSONObject]:
+    assert isinstance(value, list)
+    return [require_json_object(item) for item in value]
+
+
+def _committed_entity_ids(response: httpx.Response) -> set[str]:
+    blocks = _object_items(require_json_object(expect(response))["blocks"])
+    return {
+        require_json_string(event["entity_id"])
+        for block in blocks
+        for event in _object_items(block["events"])
+    }
+
+
+def policy(api: httpx.Client, keys: AuthHeaders, org: str, permissions: list[str]) -> None:
     expect(api.put(f"/api/ledger/chains/access-private/organizations/{org}",
                    headers=keys["platform"], json={"permissions": permissions}))
 
 
-def events(api: httpx.Client, headers: dict[str, str]) -> httpx.Response:
-    return api.post("/graphql", headers=headers, json={
-        "query": '{ events(chainName:"access-private") { entityId eventType } }',
-    })
-
-
-def test_live_access(api: httpx.Client, keys: dict) -> None:
+def test_live_access(api: httpx.Client, keys: AuthHeaders) -> None:
     expect(api.get("/api/ledger/chains"), 401)
     for org, member in (("org-a", "alice"), ("org-b", "bob")):
         expect(api.post("/api/business/organizations", headers=keys["platform"], json={"org_id": org, "ca_config": {}}))
@@ -66,35 +83,28 @@ def test_live_access(api: httpx.Client, keys: dict) -> None:
                         json={"entity_id": "blocked", "event_type": "created"}), 403)
         expect(api.post(path + "/submit-proof", headers=keys[user]), 403)
         expect(api.post("/api/admin/chains/access-private/secure-events", headers=keys[user], json={}), 403)
-        expect(events(api, keys[user]), 400)
-        listed = expect(api.get("/api/ledger/chains", headers=keys[user]))
+        listed = _object_items(expect(api.get("/api/ledger/chains", headers=keys[user])))
         assert "access-private" not in [chain["name"] for chain in listed]
-        listed = expect(api.post("/graphql", headers=keys[user], json={"query": "{ allChains { chainName } }"}))
-        assert "access-private" not in [chain["chainName"] for chain in listed["data"]["allChains"]]
     payload = {"entity_id": "docker-item", "event_type": "created", "details": {"value": "private"}}
     expect(api.post(path + "/events", headers=keys["reader"], json=payload), 403)
-    expect(api.post(path + "/events", headers=keys["alice"], json=payload))
-    mutation = {"query": 'mutation { addEvent(event:{chainName:"access-private", entityId:"graphql-item", '
-                         'eventType:"created"}) { success } }'}
-    expect(api.post("/graphql", headers=keys["bob"], json=mutation), 400)
-    assert expect(api.post("/graphql", headers=keys["alice"], json=mutation))["data"]["addEvent"]["success"]
+    expect(api.post(path + "/events", headers=keys["alice"], json=payload), 422)
     signer = KeyPair.generate()
+    payload["sender"] = signer.public_key
+    payload["signature"] = signer.sign(SignatureVerifier.get_canonical_bytes(payload))
+    expect(api.post(path + "/events", headers=keys["alice"], json=payload))
     signed = {"entity_id": "secure-item", "event_type": "created", "details": {},
               "sender": "0x" + signer.public_key}
     signed["signature"] = "0x" + signer.sign(SignatureVerifier.get_canonical_bytes(signed))
     expect(api.post("/api/admin/chains/access-private/secure-events", headers=keys["alice"], json=signed))
     deadline = time.monotonic() + 15
     while True:
-        blocks = expect(api.get(path + "/blocks", headers=keys["alice"]))["blocks"]
-        committed = {event.get("entity_id") for block in blocks for event in block["events"]}
-        if {"docker-item", "graphql-item", "secure-item"} <= committed:
+        committed = _committed_entity_ids(api.get(path + "/blocks", headers=keys["alice"]))
+        if {"docker-item", "secure-item"} <= committed:
             break
         assert time.monotonic() < deadline, "Accepted event did not commit"
         time.sleep(0.1)
-    found = expect(events(api, keys["alice"]))["data"]["events"]
-    assert any(event["entityId"] == "docker-item" for event in found)
     expect(api.post(path + "/submit-proof", headers=keys["alice"]))
-    trace = expect(api.get("/api/ledger/entities/docker-item/trace", headers=keys["bob"]))
+    trace = require_json_object(expect(api.get("/api/ledger/entities/docker-item/trace", headers=keys["bob"])))
     assert not trace["events"]
     expect(api.get(path + "/blocks", headers=keys["alice"]))
     ws_url = str(api.base_url).replace("http://", "ws://").rstrip("/") + "/ws?chain_name=access-private"
@@ -117,15 +127,14 @@ def test_live_access(api: httpx.Client, keys: dict) -> None:
     expect(api.post(path + "/submit-proof", headers=keys["alice"]), 403)
 
 
-def test_recovered_access(api: httpx.Client, keys: dict) -> None:
-    data = expect(events(api, keys["alice"]))
-    assert {"docker-item", "graphql-item", "secure-item"} <= {
-        event["entityId"] for event in data["data"]["events"]
-    }
-    assert expect(api.get("/api/ledger/chains/main_chain/stats", headers=keys["alice"]))["proof_count"] > 0
-    expect(events(api, keys["bob"]), 400)
+def test_recovered_access(api: httpx.Client, keys: AuthHeaders) -> None:
     path = "/api/ledger/chains/access-private"
-    saved = expect(api.get(path + "/organizations", headers=keys["platform"]))
+    assert {"docker-item", "secure-item"} <= _committed_entity_ids(api.get(path + "/blocks", headers=keys["alice"]))
+    expect(api.get(path + "/blocks", headers=keys["bob"]), 403)
+    stats = require_json_object(expect(api.get("/api/ledger/chains/main_chain/stats", headers=keys["alice"])))
+    proof_count = stats["proof_count"]
+    assert type(proof_count) is int and proof_count > 0
+    saved = require_json_object(expect(api.get(path + "/organizations", headers=keys["platform"])))
     assert saved["managed"] and saved["organizations"] == {"org-a": ["read"]}
     payload = {"entity_id": "blocked", "event_type": "created"}
     expect(api.post(path + "/events", headers=keys["alice"], json=payload), 403)
@@ -133,11 +142,10 @@ def test_recovered_access(api: httpx.Client, keys: dict) -> None:
     expect(api.get(path + "/blocks", headers=keys["alice"]), 403)
 
 
-def test_empty_policy_survives_recreation(api: httpx.Client, keys: dict) -> None:
+def test_empty_policy_survives_recreation(api: httpx.Client, keys: AuthHeaders) -> None:
     path = "/api/ledger/chains/access-private"
-    saved = expect(api.get(path + "/organizations", headers=keys["platform"]))
+    saved = require_json_object(expect(api.get(path + "/organizations", headers=keys["platform"])))
     assert saved["managed"] and saved["organizations"] == {}
     for user in ("alice", "bob", "outsider"):
         expect(api.get(path + "/blocks", headers=keys[user]), 403)
-        expect(events(api, keys[user]), 400)
         expect(api.get("/api/ledger/chains/access-public/blocks", headers=keys[user]))

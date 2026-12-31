@@ -26,11 +26,11 @@ The Arrow `EVENT_SCHEMA` is defined in `hierachain/core/block.py`.
 
 ### REST input
 
-`EventRequest` in `hierachain/api/ledger/schemas.py` requires `entity_id` and `event_type`. Optional fields are `details`, `details_cid`, `details_nonce`, `details_metadata`, `sender` and `signature`. It has no `timestamp` field. The Ledger API maps `event_type` to the internal `event` field and assigns the current server time.
+`EventRequest` in `hierachain/api/ledger/schemas.py` requires `entity_id` and `event_type`. Optional fields are `event_id`, `timestamp`, `details`, `details_cid`, `details_nonce`, `details_metadata`, `sender` and `signature`. The Ledger API maps `event_type` to the internal `event` field. It uses the current server time when `timestamp` is absent and creates an ID when `event_id` is absent.
 
-The seven-column Arrow schema has no dedicated columns for `signature`, `zk_proof` or `zk_public_inputs`. Additional JSON fields can still be stored in canonical event bytes; their presence alone does not establish cryptographic verification.
+The seven-column Arrow schema has no dedicated columns for `signature`. Additional JSON fields can still be stored in canonical event bytes; their presence alone does not establish cryptographic verification.
 
-The HTTP SDK sends the caller's event data to the Ledger API as JSON. It does not wrap it in a separate signed object or generate a ZK proof. MainChain proof submissions and signed block headers have separate validation contracts.
+The HTTP SDK sends the caller's event data to the Ledger API as JSON. It does not wrap it in a separate signed object. MainChain proof submissions and signed block headers have separate validation contracts.
 
 ## Block
 
@@ -41,7 +41,7 @@ The HTTP SDK sends the caller's event data to the Ledger API as JSON. It does no
 | `index` | Block position in the chain |
 | `timestamp` | Block creation timestamp |
 | `previous_hash` | Previous block hash |
-| `nonce` | Header field included in serialization and hashing; PoA/PoF do not use it for work-based consensus |
+| `nonce` | Header field included in serialization and hashing |
 | `merkle_root` | Root derived from the block's events |
 | `hash` | Calculated block hash |
 | `creator_id` | Node identity of the block signer |
@@ -56,8 +56,8 @@ Header fields are not an additional Arrow event schema. Verifiers use the operat
 3. The background processor certifies events and batches them. The block manager assigns the block index and link, runs consensus finalization, signs the header and persists the block before queueing it for the Sub-Chain consumer.
 4. The consumer validates and applies the persisted block unchanged, updates WorldState, and checks whether proof submission is due.
 
-See [Event Submission](../workflows/event-submission.md) for failure handling. BFT is a separate library implementation; MainChain/SubChain runtime selection uses PoA or PoF.
+See [Event Submission](../workflows/event-submission.md) for failure handling. Sub-Chains use PoA. The MainChain uses PoA, or PoF when several nodes share it.
 
 ## Serialization and transport
 
-REST uses JSON. Internal event tables and the event journal use Arrow representations with canonical event bytes for integrity checks. Network messaging is implemented under `hierachain/network/`; the package does not provide a Protobuf/gRPC transport. Do not infer a transport protocol from the event table format.
+REST uses JSON. Internal event tables and the event journal use Arrow representations with canonical event bytes for integrity checks. Nodes talk to each other over HTTP with JSON bodies: `hierachain/network/remote_anchor.py` sends proofs to a remote MainChain, and `hierachain/consensus/pof_client.py` calls the other PoF members.

@@ -12,10 +12,11 @@ Fuzzes API endpoints with potentially dangerous inputs:
 
 import asyncio
 import time
-import httpx
 from typing import Any
-from .base_probe import BaseProbe, ProbeResult, parse_args, run_probe
 
+import httpx
+
+from .base_probe import BaseProbe, ProbeResult, parse_args, run_probe
 
 # Fuzz payloads by category
 FUZZ_PAYLOADS = {
@@ -121,7 +122,7 @@ def _analyze_response(
     response: httpx.Response,
     category: str,
     payload: str
-):
+) -> None:
     """Analyze response for signs of vulnerability."""
     status = response.status_code
     body = response.text[:1000] if response.text else ""
@@ -171,7 +172,7 @@ def _analyze_response(
 class InputFuzzerProbe(BaseProbe):
     """Probe for input validation vulnerabilities."""
     
-    async def run(self):
+    async def run(self) -> None:
         """Run all fuzzing tests."""
         async with httpx.AsyncClient(
             base_url=self.base_url,
@@ -192,7 +193,7 @@ class InputFuzzerProbe(BaseProbe):
         target: dict,
         category: str,
         payload: Any
-    ):
+    ) -> None:
         """Fuzz a single endpoint with a payload."""
         # Convert payload to string for path/query params
         payload_str = str(payload) if not isinstance(payload, str) else payload
@@ -253,7 +254,7 @@ class InputFuzzerProbe(BaseProbe):
                 result[key] = value
         return result
 
-    async def _test_json_bombs(self, client: httpx.AsyncClient):
+    async def _test_json_bombs(self, client: httpx.AsyncClient) -> None:
         """Test with JSON bombs (deeply nested, oversized)."""
         # Deeply nested JSON
         deep_nested = {"a": {}}

@@ -11,19 +11,32 @@ import json
 import logging
 import time
 from abc import ABC, abstractmethod
-from collections.abc import Callable
-from typing import Any
+from collections.abc import Callable, Iterable, Mapping, Sequence
+from typing import cast
 
+from hierachain.config.serialization import dumps_canonical_json, dumps_json, loads_json
+from hierachain.consensus.ordering.types import OrderingBackpressureError, OrderingUnavailableError
+from hierachain.core.block import Block
+from hierachain.core.identity_loader import NodeIdentity
 from hierachain.core.utils import get_block_events as _get_block_events
+from hierachain.domains.chains.handlers import DomainEventHandlersMixin
 from hierachain.domains.events.base_event import BaseEvent
 from hierachain.domains.events.domain_event import DomainEvent
 from hierachain.hierarchical.sub_chain import SubChain
-from hierachain.serialization import dumps_canonical_json, dumps_json, loads_json
+from hierachain.hierarchical.sub_chain.snapshot import read_snapshot, verify_snapshot
+from hierachain.hierarchical.sub_chain.stats import DomainStatistics
 
 logger = logging.getLogger(__name__)
 
 
-class BaseChain(SubChain, ABC):
+class BaseDomainStatistics(DomainStatistics):
+    registered_entities: int
+    entity_statuses: dict[str, int]
+    domain_rules: int
+    event_handlers: int
+
+
+class BaseChain(DomainEventHandlersMixin, SubChain, ABC):
     """
     Abstract base class for domain-specific chains in the hierarchical Ledger.
     
@@ -33,8 +46,16 @@ class BaseChain(SubChain, ABC):
     - Maintains entity lifecycle management
     - Supports domain-specific business rules
     """
-    
-    def __init__(self, name: str, domain_type: str) -> None:
+
+    chain_kind = "domain"
+
+    def __init__(
+        self,
+        name: str,
+        domain_type: str,
+        config: Mapping[str, object] | None = None,
+        node_identity: NodeIdentity | None = None,
+    ) -> None:
         """
         Initialize a base domain chain.
         
@@ -42,12 +63,18 @@ class BaseChain(SubChain, ABC):
             name: Name identifier for the chain
             domain_type: Type of domain this chain handles
         """
-        super().__init__(name, domain_type)
-        self.entity_registry: dict[str, dict[str, Any]] = {}
-        self.domain_rules: dict[str, Callable] = {}
-        self.event_handlers: dict[str, Callable] = {}
-        self._default_event_handler_methods: dict[str, Any] = {}
-        self._domain_projection_healthy = True
+        super().__init__(
+            name,
+            domain_type,
+            config=config,
+            node_identity=node_identity,
+        )
+        self.entity_registry: dict[str, dict[str, object]] = {}
+        self._pending_operations: dict[str, str] = {}
+        self.domain_rules: dict[str, Callable[[Mapping[str, object], str], bool]] = {}
+        self.event_handlers: dict[str, Callable[[BaseEvent], None]] = {}
+        self._default_event_handler_methods: dict[str, object] = {}
+        self._domain_projection_healthy: bool = True
         self._domain_projection_errors: list[dict[str, str]] = []
         
         # Register default event handlers
@@ -73,13 +100,16 @@ class BaseChain(SubChain, ABC):
             for name, handler in handlers.items()
         })
     
-    def register_entity(self, entity_id: str, entity_data: dict[str, Any]) -> bool:
+    def register_entity(
+        self, entity_id: str, entity_data: Mapping[str, object], provenance: Mapping[str, object] | None = None,
+    ) -> bool:
         """
         Register a new entity in the domain chain.
         
         Args:
             entity_id: Unique identifier for the entity
             entity_data: Initial data for the entity
+            provenance: Who requested the registration, kept next to the event data
             
         Returns:
             True if entity was registered successfully, False otherwise
@@ -95,18 +125,12 @@ class BaseChain(SubChain, ABC):
                 initial_data_json = dumps_canonical_json(
                     initial_data
                 ).decode("utf-8")
-                registered_data = {
-                    **copy.deepcopy(initial_data),
-                    "registered_at": time.time(),
-                    "registered_by": self.name,
-                    "domain_type": self.domain_type,
-                    "status": "registered",
-                }
                 registration_event = {
                     "entity_id": entity_id,
                     "event": "entity_registration",
                     "timestamp": time.time(),
                     "details": {
+                        **(provenance or {}),
                         "domain_type": self.domain_type,
                         "registered_by": self.name,
                         "initial_status": "registered",
@@ -117,10 +141,11 @@ class BaseChain(SubChain, ABC):
                 }
                 if not self.add_event(registration_event):
                     return False
+            except (OrderingBackpressureError, OrderingUnavailableError):
+                raise
             except Exception:
                 logger.exception("Could not register entity %s", entity_id)
                 return False
-            self.entity_registry[entity_id] = registered_data
             return True
 
     @property
@@ -128,37 +153,99 @@ class BaseChain(SubChain, ABC):
         """Whether the in-memory domain projection matches its accepted log."""
         return self._domain_projection_healthy
 
-    @property
-    def domain_projection_errors(self) -> tuple[dict[str, str], ...]:
-        """Summaries for accepted events whose projections could not be applied."""
-        return tuple(dict(error) for error in self._domain_projection_errors)
-
     def rebuild_domain_state(self) -> bool:
         """Rebuild deterministic built-in projections from accepted events."""
         with self.lock:
             return self._rebuild_domain_state()
 
+    def _projection_snapshot_data(self) -> dict[str, object]:
+        with self.lock:
+            data = super()._projection_snapshot_data()
+            data["entity_registry"] = copy.deepcopy(self.entity_registry)
+            data["completed_operations"] = self.completed_operations
+            data["projection_errors"] = copy.deepcopy(self._domain_projection_errors)
+            data["custom_handlers"] = sorted(
+                event_type
+                for event_type, handler in self.event_handlers.items()
+                if self._default_event_handler_methods.get(event_type)
+                is not getattr(handler, "__func__", handler)
+            )
+            return data
+
+    def _snapshot_prefix(
+        self, snapshot: Mapping[str, object] | None
+    ) -> tuple[int, list[dict[str, str]]] | None:
+        if not snapshot or snapshot.get("version") != 1:
+            return None
+        if snapshot.get("chain_name") != self.name or not verify_snapshot(
+            snapshot, self.node_identity.block_signing_keypair.public_key
+        ):
+            return None
+        tip_index = snapshot.get("tip_index")
+        tip_hash = snapshot.get("tip_hash")
+        registry = snapshot.get("entity_registry")
+        completed = snapshot.get("completed_operations")
+        errors = snapshot.get("projection_errors")
+        custom_handlers = snapshot.get("custom_handlers")
+        if (
+            type(tip_index) is not int
+            or not isinstance(tip_hash, str)
+            or not isinstance(registry, dict)
+            or type(completed) is not int
+            or not isinstance(errors, list)
+            or not isinstance(custom_handlers, list)
+            or any(not isinstance(error, dict) for error in errors)
+            or not 0 <= tip_index < len(self.chain)
+        ):
+            return None
+        tip_block = self.chain[tip_index]
+        if tip_block.index != tip_index or tip_block.hash != tip_hash:
+            return None
+        current_custom = sorted(
+            event_type
+            for event_type, handler in self.event_handlers.items()
+            if self._default_event_handler_methods.get(event_type)
+            is not getattr(handler, "__func__", handler)
+        )
+        if sorted(str(item) for item in custom_handlers) != current_custom:
+            return None
+        self.entity_registry = cast(
+            dict[str, dict[str, object]], copy.deepcopy(registry)
+        )
+        self.completed_operations = completed
+        return tip_index + 1, cast(list[dict[str, str]], copy.deepcopy(errors))
+
     def _rebuild_domain_state(self) -> bool:
         """Rebuild entity state and deterministic handler projections."""
-        self.entity_registry.clear()
-        self.completed_operations = 0
-        projection_errors: list[dict[str, str]] = []
+        errors: list[dict[str, str]] = []
+        start_block = 0
+        prefix = self._snapshot_prefix(read_snapshot(self.name))
+        if prefix is not None:
+            start_block, errors = prefix
+        else:
+            self.entity_registry.clear()
+            self.completed_operations = 0
         accepted_events = [
             event_data
-            for block in self.chain
+            for block in self.chain[start_block:]
             for event_data in _get_block_events(block)
         ]
-        accepted_events.extend(getattr(self, "pending_events", []))
+        self._replay_domain_events(accepted_events, errors)
+        self._domain_projection_errors = errors
+        self._domain_projection_healthy = not errors
+        return self._domain_projection_healthy
+
+    def _replay_domain_events(
+        self, accepted_events: Iterable[Mapping[str, object]], projection_errors: list[dict[str, str]]
+    ) -> None:
         replayed_events: set[str] = set()
         for event_data in accepted_events:
             if not isinstance(event_data, dict):
                 continue
             event_id = event_data.get("event_id")
             if isinstance(event_id, str) and event_id:
-                replay_key = f"event_id:{event_id}"
+                replay_key: str = f"event_id:{event_id}"
             else:
-                # Legacy events without IDs can only be deduplicated by their
-                # full content when journal and pending copies overlap.
                 try:
                     replay_key = dumps_json(event_data, default=str, sort_keys=True)
                 except (TypeError, ValueError):
@@ -179,7 +266,7 @@ class BaseChain(SubChain, ABC):
             if event_type == "entity_registration":
                 if entity_id in self.entity_registry:
                     continue
-                initial_data: Any = details.get("initial_data", {})
+                initial_data: object = details.get("initial_data", {})
                 initial_data_json = details.get("initial_data_json")
                 if isinstance(initial_data_json, str):
                     try:
@@ -209,14 +296,22 @@ class BaseChain(SubChain, ABC):
                 })
                 continue
             try:
+                timestamp = event_data.get("timestamp")
+                if timestamp is not None and not isinstance(timestamp, (int, float)):
+                    raise TypeError("Invalid event timestamp")
                 replay_event = DomainEvent(
                     entity_id=entity_id,
                     event_type=event_type,
                     domain_type=str(details.get("domain_type", self.domain_type)),
                     details=copy.deepcopy(details),
-                    timestamp=event_data.get("timestamp"),
+                    timestamp=timestamp,
                 )
+                if event_type.startswith("resource_") and not self._can_apply_resource_allocation(replay_event):
+                    logger.warning("Ignored %s for entity %s: it does not fit the entity state", event_type, entity_id)
+                    continue
                 handler(replay_event)
+            except (TypeError, ValueError) as error:
+                logger.warning("Ignored malformed %s for entity %s: %s", event_type, entity_id, error)
             except Exception as error:
                 projection_errors.append({
                     "entity_id": entity_id,
@@ -228,11 +323,8 @@ class BaseChain(SubChain, ABC):
                     event_type,
                     entity_id,
                 )
-        self._domain_projection_errors = projection_errors
-        self._domain_projection_healthy = not projection_errors
-        return self._domain_projection_healthy
-    
-    def get_entity_info(self, entity_id: str) -> dict[str, Any] | None:
+
+    def get_entity_info(self, entity_id: str) -> dict[str, object] | None:
         """
         Get information about a registered entity.
         
@@ -242,9 +334,10 @@ class BaseChain(SubChain, ABC):
         Returns:
             Entity information or None if not found
         """
-        return self.entity_registry.get(entity_id)
+        entity = self.entity_registry.get(entity_id)
+        return copy.deepcopy(entity) if entity is not None else None
     
-    def get_entity_history(self, entity_id: str) -> list[dict[str, Any]]:
+    def get_entity_history(self, entity_id: str) -> list[dict[str, object]]:
         """
         Get complete history of events for a specific entity.
         
@@ -260,8 +353,8 @@ class BaseChain(SubChain, ABC):
             # Filter events for this entity
             entity_events = [e for e in events if e.get("entity_id") == entity_id]
             history.extend(entity_events)
-            
-        return history
+
+        return copy.deepcopy(history)
 
     def add_domain_event(
         self,
@@ -296,35 +389,51 @@ class BaseChain(SubChain, ABC):
                 event_dict["transaction_id"] = transaction_id
                 event_dict["transaction_step"] = transaction_step
             try:
-                if not self.add_event(event_dict):
+                event_id = self.add_event(event_dict)
+                if not event_id:
                     return False
+            except (OrderingBackpressureError, OrderingUnavailableError):
+                raise
             except Exception:
                 logger.exception("Could not add domain event %s", event.event_type)
                 return False
 
-            handler = self.event_handlers.get(event.event_type)
-            if handler is not None:
-                try:
-                    handler(event)
-                except Exception:
-                    self._domain_projection_healthy = False
-                    self._domain_projection_errors.append({
-                        "entity_id": event.entity_id,
-                        "event_type": event.event_type,
-                        "reason": "handler_failure",
-                    })
-                    logger.exception(
-                        "Domain event %s was accepted, but its in-memory projection "
-                        "failed; the projection can be rebuilt from the accepted log",
-                        event.event_type,
-                    )
+            if event.event_type == "operation_start":
+                self._pending_operations[event.entity_id] = event_id
+            elif event.event_type == "operation_complete":
+                self._pending_operations.pop(event.entity_id, None)
             return True
+
+    def _has_pending_operation(self, entity_id: str) -> bool:
+        event_id = self._pending_operations.get(entity_id)
+        if event_id is None:
+            return False
+        status = self.ordering_service.get_event_status(event_id)
+        return status is None or status["status"] != "rejected"
+
+    def _apply_committed_domain_events(self, events: Sequence[Mapping[str, object]]) -> None:
+        """Apply domain projection handlers for events from a committed block."""
+        with self.lock:
+            errors = list(self._domain_projection_errors)
+            error_count = len(errors)
+            self._replay_domain_events(events, errors)
+            for event in events:
+                entity_id = event.get("entity_id")
+                if isinstance(entity_id, str) and self._pending_operations.get(entity_id) == event.get("event_id"):
+                    self._pending_operations.pop(entity_id, None)
+            self._domain_projection_errors = errors
+            if len(errors) > error_count:
+                self._domain_projection_healthy = False
+
+    def _apply_committed_block(self, block: Block) -> None:
+        super()._apply_committed_block(block)
+        self._apply_committed_domain_events(block.to_event_list())
 
     def start_operation(
         self,
         entity_id: str,
         operation_type: str,
-        details: dict[str, Any] | None = None,
+        details: Mapping[str, object] | None = None,
         transaction_id: str | None = None,
     ) -> bool:
         """Append an operation start and update its projection atomically."""
@@ -353,7 +462,7 @@ class BaseChain(SubChain, ABC):
         self,
         entity_id: str,
         operation_type: str,
-        result: dict[str, Any] | None = None,
+        result: Mapping[str, object] | None = None,
         transaction_id: str | None = None,
     ) -> bool:
         """Append an operation completion and update its projection atomically."""
@@ -369,158 +478,20 @@ class BaseChain(SubChain, ABC):
                     "completed_at": time.time(),
                 },
             )
-            accepted = self.add_domain_event(
+            return self.add_domain_event(
                 event,
                 transaction_id=transaction_id,
                 transaction_step="complete" if transaction_id is not None else None,
             )
-            if accepted:
-                self.completed_operations += 1
-            return accepted
-    
-    def _handle_operation_start(self, event: BaseEvent) -> None:
-        """Handle operation start events."""
-        entity_id = event.entity_id
-        operation_type = event.get_detail("operation_type")
-        
-        # Update entity status if registered
-        if entity_id in self.entity_registry:
-            self.entity_registry[entity_id]["current_operation"] = operation_type
-            self.entity_registry[entity_id]["operation_started_at"] = event.timestamp
-    
-    def _handle_operation_complete(self, event: BaseEvent) -> None:
-        """Handle operation complete events."""
-        entity_id = event.entity_id
-        
-        # Update entity status if registered
-        if entity_id in self.entity_registry:
-            self.entity_registry[entity_id].pop("current_operation", None)
-            self.entity_registry[entity_id]["last_operation_completed"] = (
-                event.timestamp
-            )
-    
-    def _handle_status_update(self, event: BaseEvent) -> None:
-        """Handle status update events."""
-        entity_id = event.entity_id
-        new_status = event.get_detail("new_status")
-        
-        # Update entity status if registered
-        if entity_id in self.entity_registry:
-            self.entity_registry[entity_id]["status"] = new_status
-            self.entity_registry[entity_id]["status_updated_at"] = event.timestamp
     
     def _ensure_resource_list(self, entity_id: str, field: str) -> list[str]:
         """Ensure the entity has the requested resource list."""
-        return self.entity_registry[entity_id].setdefault(field, [])
+        resources = self.entity_registry[entity_id].setdefault(field, [])
+        if not isinstance(resources, list):
+            raise TypeError("Entity resources must be a list")
+        return resources
 
-    def _can_apply_resource_allocation(self, event: BaseEvent) -> bool:
-        """Reject unsupported or impossible resource transitions before appending."""
-        resource_id = event.get_detail("resource_id")
-        resource_type = event.get_detail("resource_type")
-        allocation_type = event.get_detail("allocation_type")
-        if (
-            not isinstance(resource_id, str) or not resource_id
-            or not isinstance(resource_type, str) or not resource_type
-            or event.event_type != f"resource_{allocation_type}"
-        ):
-            return False
-
-        entity = self.entity_registry[event.entity_id]
-        allocated = entity.get("allocated_resources", [])
-        reserved = entity.get("reserved_resources", [])
-        if not isinstance(allocated, list) or not isinstance(reserved, list):
-            return False
-        if allocation_type == "assigned":
-            return resource_id not in allocated
-        if allocation_type == "reserved":
-            return resource_id not in allocated and resource_id not in reserved
-        if allocation_type == "released":
-            return resource_id in allocated or resource_id in reserved
-        if allocation_type == "transferred":
-            target_id = event.get_detail("target_entity_id")
-            if not isinstance(target_id, str) or not target_id or target_id == event.entity_id:
-                return False
-            target = self.entity_registry.get(target_id)
-            if target is None:
-                return False
-            target_allocated = target.get("allocated_resources", [])
-            target_reserved = target.get("reserved_resources", [])
-            return (
-                resource_id in allocated
-                and isinstance(target_allocated, list)
-                and isinstance(target_reserved, list)
-                and resource_id not in target_allocated
-                and resource_id not in target_reserved
-            )
-        return False
-
-    def _handle_resource_allocation(self, event: BaseEvent) -> None:
-        """Handle resource allocation events."""
-        entity_id = event.entity_id
-        resource_id = event.get_detail("resource_id")
-        allocation_type = event.get_detail("allocation_type")
-        allocated = self._ensure_resource_list(entity_id, "allocated_resources")
-        reserved = self._ensure_resource_list(entity_id, "reserved_resources")
-        
-        if allocation_type == "assigned":
-            if resource_id in reserved:
-                reserved.remove(resource_id)
-            allocated.append(resource_id)
-        elif allocation_type == "reserved":
-            reserved.append(resource_id)
-        elif allocation_type == "released":
-            resources = allocated if resource_id in allocated else reserved
-            resources.remove(resource_id)
-        elif allocation_type == "transferred":
-            allocated.remove(resource_id)
-            target_id = event.get_detail("target_entity_id")
-            self._ensure_resource_list(target_id, "allocated_resources").append(resource_id)
-    
-    def _handle_quality_check(self, event: BaseEvent) -> None:
-        """Handle quality check events."""
-        entity_id = event.entity_id
-        check_result = event.get_detail("check_result")
-        
-        # Update entity quality status if registered
-        if entity_id in self.entity_registry:
-            self.entity_registry[entity_id]["last_quality_check"] = {
-                "result": check_result,
-                "timestamp": event.timestamp
-            }
-    
-    def _handle_approval(self, event: BaseEvent) -> None:
-        """Handle approval events."""
-        entity_id = event.entity_id
-        approval_status = event.get_detail("approval_status")
-        approval_type = event.get_detail("approval_type")
-        
-        # Update entity approval status if registered
-        if entity_id in self.entity_registry:
-            if "approvals" not in self.entity_registry[entity_id]:
-                self.entity_registry[entity_id]["approvals"] = {}
-            
-            self.entity_registry[entity_id]["approvals"][approval_type] = {
-                "status": approval_status,
-                "timestamp": event.timestamp
-            }
-    
-    def _handle_compliance_check(self, event: BaseEvent) -> None:
-        """Handle compliance check events."""
-        entity_id = event.entity_id
-        compliance_status = event.get_detail("compliance_status")
-        compliance_type = event.get_detail("compliance_type")
-        
-        # Update entity compliance status if registered
-        if entity_id in self.entity_registry:
-            if "compliance" not in self.entity_registry[entity_id]:
-                self.entity_registry[entity_id]["compliance"] = {}
-            
-            self.entity_registry[entity_id]["compliance"][compliance_type] = {
-                "status": compliance_status,
-                "timestamp": event.timestamp
-            }
-    
-    def add_domain_rule(self, rule_name: str, rule_function: Callable) -> None:
+    def add_domain_rule(self, rule_name: str, rule_function: Callable[[Mapping[str, object], str], bool]) -> None:
         """
         Add a domain-specific business rule.
         
@@ -560,7 +531,7 @@ class BaseChain(SubChain, ABC):
         self,
         entity_id: str,
         operation_type: str,
-        operation_data: dict[str, Any]
+        operation_data: Mapping[str, object]
     ) -> bool:
         """
         Validate a domain-specific operation.
@@ -581,7 +552,7 @@ class BaseChain(SubChain, ABC):
         )
     
     @abstractmethod
-    def get_domain_statistics(self) -> dict[str, Any]:
+    def get_domain_statistics(self) -> DomainStatistics:
         """
         Get domain-specific statistics.
         
@@ -593,7 +564,7 @@ class BaseChain(SubChain, ABC):
         """
         raise NotImplementedError("Subclasses must implement get_domain_statistics()")
     
-    def get_base_domain_statistics(self) -> dict[str, Any]:
+    def get_base_domain_statistics(self) -> BaseDomainStatistics:
         """
         Get base domain statistics common to all domain chains.
         
@@ -605,17 +576,17 @@ class BaseChain(SubChain, ABC):
         # Add domain-specific stats
         entity_statuses: dict[str, int] = {}
         for entity_info in self.entity_registry.values():
-            status = entity_info.get("status", "unknown")
+            raw_status = entity_info.get("status", "unknown")
+            status = raw_status if isinstance(raw_status, str) else "unknown"
             entity_statuses[status] = entity_statuses.get(status, 0) + 1
         
-        base_stats.update({
+        return {
+            **base_stats,
             "registered_entities": len(self.entity_registry),
             "entity_statuses": entity_statuses,
             "domain_rules": len(self.domain_rules),
             "event_handlers": len(self.event_handlers)
-        })
-        
-        return base_stats
+        }
     
     def __str__(self) -> str:
         """String representation of the base chain."""

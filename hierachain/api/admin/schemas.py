@@ -2,11 +2,9 @@
 Pydantic schemas for API admin requests and responses (System Management)
 """
 
-from typing import Any
-
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
-from hierachain.serialization import dumps_json
+from hierachain.config.serialization import dumps_json
 
 
 class VerifyIdentityRequest(BaseModel):
@@ -19,7 +17,13 @@ class VerifyIdentityRequest(BaseModel):
         }
     )
 
-    challenge: str = Field(..., description="Challenge string to sign (hex encoded)")
+    challenge: str = Field(
+        ...,
+        min_length=1,
+        max_length=256,
+        pattern=r"^[0-9a-fA-F]+$",
+        description="Challenge string to sign (hex encoded)",
+    )
 
 
 class VerifyIdentityResponse(BaseModel):
@@ -49,45 +53,15 @@ class NodeStatusResponse(BaseModel):
                 "status": "active",
                 "version": "0.1.0",
                 "chains_active": 5,
-                "license_active": True,
                 "uptime": "1d 2h 30m"
             }
         }
     )
 
     status: str = Field(..., description="Current status of the node")
-    version: str = Field(..., description="Ledgerrsion")
+    version: str = Field(..., description="Ledger version")
     chains_active: int = Field(..., description="Number of currently active chains")
-    license_active: bool = Field(..., description="Whether a valid license is active")
     uptime: str = Field(..., description="Node uptime duration")
-
-
-class InjectLicenseRequest(BaseModel):
-    """Request schema for injecting a license key"""
-    model_config = ConfigDict(
-        json_schema_extra={
-            "example": {
-                "license_key": "abcdef123456..."
-            }
-        }
-    )
-
-    license_key: str = Field(..., description="License key string")
-
-
-class InjectLicenseResponse(BaseModel):
-    """Response schema for license injection"""
-    model_config = ConfigDict(
-        json_schema_extra={
-            "example": {
-                "status": "success",
-                "message": "License key injected successfully"
-            }
-        }
-    )
-
-    status: str = Field(..., description="Operation status")
-    message: str = Field(..., description="Status message")
 
 
 class SecureEventRequest(BaseModel):
@@ -101,7 +75,7 @@ class SecureEventRequest(BaseModel):
             "example": {
                 "entity_id": "asset-001",
                 "event_type": "transfer",
-                "details": {"amount": 100, "currency": "HRC"},
+                "details": {"value": 100, "currency": "HRC"},
                 "sender": "0x1234567890abcdef...",
                 "signature": "0xabcdef1234567890..."
             }
@@ -110,10 +84,15 @@ class SecureEventRequest(BaseModel):
 
     entity_id: str = Field(..., min_length=1, max_length=128)
     event_type: str = Field(..., min_length=1, max_length=64)
-    details: dict[str, Any] = Field(default_factory=dict)
+    details: dict[str, object] = Field(default_factory=dict)
     sender: str = Field(..., description="Hex-encoded sender identity")
     signature: str = Field(..., description="Hex-encoded digital signature")
-    nonce: str | None = Field(default=None, description="Optional unique nonce for replay prevention")
+    nonce: str = Field(
+        ...,
+        min_length=8,
+        max_length=128,
+        description="Unique nonce for replay prevention",
+    )
     timestamp: float | None = Field(default=None, description="Optional event timestamp")
     chain_id: str | None = Field(default=None, description="Optional destination chain identifier")
 
@@ -130,9 +109,9 @@ class SecureEventRequest(BaseModel):
         return v
 
     @staticmethod
-    def _validate_payload_depth(v: dict[str, Any]) -> None:
+    def _validate_payload_depth(v: dict[str, object]) -> None:
         """Helper to verify data depth using a stack-based traversal."""
-        stack: list[tuple[Any, int]] = [(v, 0)]
+        stack: list[tuple[object, int]] = [(v, 0)]
         while stack:
             current_obj, current_depth = stack.pop()
             if current_depth > 10:
@@ -145,7 +124,7 @@ class SecureEventRequest(BaseModel):
 
     @field_validator('details')
     @classmethod
-    def validate_details_integrity(cls, v: dict[str, Any]) -> dict[str, Any]:
+    def validate_details_integrity(cls, v: dict[str, object]) -> dict[str, object]:
         """Verify payload integrity, size, and depth to prevent recursion attacks."""
         if len(dumps_json(v).encode("utf-8")) > 1024 * 1024:
             raise ValueError("Event details exceed 1MB size limit")

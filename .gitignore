@@ -135,5 +135,6 @@ docker/ipfs/encryption.key
 docker/nodes/
 !docker/nodes/README.md
 docker/bin/
-
+data/
 graphify-out/
+.scratch/

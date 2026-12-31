@@ -7,11 +7,12 @@ This script benchmarks the performance of two hashing methods:
 """
 
 
-import time
-import json
 import hashlib
+import json
+import time
 
 from hierachain.core.block import Block
+
 
 def simulate_old_calculate_hash(block: Block) -> str:
     """Simulate the old O(N) hashing method."""
@@ -29,7 +30,7 @@ def simulate_old_calculate_hash(block: Block) -> str:
     block_string = json.dumps(block_data, sort_keys=True, separators=(',', ':'))
     return hashlib.sha256(block_string.encode()).hexdigest()
 
-def benchmark_hashing():
+def benchmark_hashing() -> None:
     print("Preparing benchmark data...")
     # Create 10,000 events
     events = []
@@ -44,7 +45,7 @@ def benchmark_hashing():
     print(f"Created {len(events)} events.")
     
     print("Initializing Block (Builds Merkle Tree)...")
-    start_time = time.time()
+    start_time: float = time.time()
     block = Block(index=1, events=events)
     init_duration = time.time() - start_time
     print(f"Block Init Time: {init_duration:.4f}s")

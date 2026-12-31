@@ -21,7 +21,7 @@ Trang này cung cấp checklist và các bước chẩn đoán nhanh cho các l�
 
 ## 401/403 khi gọi API
 
-* Production yêu cầu `settings.AUTH_ENABLED=True`. Route được bảo vệ cần API key có scope phù hợp; route health/status có thể được miễn. Kiểm tra một route được bảo vệ:
+* Production yêu cầu `settings.AUTH_ENABLED=True`. Route được bảo vệ cần API key có scope phù hợp; chỉ các route health và ready dùng được khi không có key. Kiểm tra một route được bảo vệ:
 
     ```bash
     curl -H "X-API-Key: <your-key>" http://localhost:2661/api/ledger/chains
@@ -42,7 +42,8 @@ Trang này cung cấp checklist và các bước chẩn đoán nhanh cho các l�
     ```
 
 * REST `details` là đối tượng JSON và giữ nguyên kiểu dữ liệu được hỗ trợ trong payload sự kiện canonical. Cột metadata `details` của Arrow là bản biểu diễn chuỗi; nó không thay thế payload gốc.
-* Request model của API không có trường timestamp và event builder lấy thời gian từ server. Timestamp do client gửi không được sử dụng.
+* `timestamp` và `event_id` là tùy chọn. Server dùng thời gian của mình khi thiếu `timestamp` và tạo ID khi thiếu `event_id`. Hãy gửi cả hai để retry an toàn.
+* Production còn yêu cầu `sender` và `signature`; event không ký trả HTTP 422.
 
 ## Không tạo được Sub-Chain
 
@@ -66,7 +67,8 @@ Trang này cung cấp checklist và các bước chẩn đoán nhanh cho các l�
 
 ## Hiệu năng kém/503 Service Unavailable
 
-* Kiểm tra payload/rate limit của API, lỗi Redis, giới hạn event pool/RAM trong ordering và log lỗi storage. Không có `ResourceGuardMiddleware` CPU/RAM ở API.
+* Gọi `/api/ledger/ready` và đọc `checks` để biết database, ổ đĩa, journal, ordering hay phục hồi đang lỗi.
+* Kiểm tra payload/rate limit của API, lỗi Redis, giới hạn event pool trong ordering và log lỗi storage.
 * Kiểm tra giới hạn tốc độ API và CORS trong `settings.py`; cấu hình HSTS tại proxy HTTPS.
 * Giảm kích thước lô sự kiện; chỉ điều chỉnh instance cache hiện có sau khi đo việc sử dụng chúng.
 
@@ -75,9 +77,9 @@ Trang này cung cấp checklist và các bước chẩn đoán nhanh cho các l�
 * Kiểm tra biến môi trường:
 
   * `DATABASE_URL` (SQLite/PostgreSQL)
-  * `REDIS_HOST`, `REDIS_PORT`, `REDIS_DB`
+  * `HRC_REDIS_HOST`, `HRC_REDIS_PORT` (`REDIS_HOST`, `REDIS_PORT`), `REDIS_DB`
 
-* Chỉ đặt `HRC_STORAGE_BACKEND=memory` cho test biệt lập; backend này không giữ dữ liệu ledger sau khi process kết thúc. Dùng `sqlite` hoặc `postgres` để lưu bền block có chữ ký.
+* Chỉ đặt `HRC_STORAGE_BACKEND=memory` cho test biệt lập; backend này không giữ dữ liệu ledger sau khi process kết thúc. Dùng `sqlite`, `postgres` hoặc `redis` để lưu bền block có chữ ký. Redis cần AOF fsync ở mỗi lần ghi và policy `noeviction`; thiếu các cấu hình này, ứng dụng không khởi động.
 
 ## business endpoints trả lỗi
 
@@ -90,10 +92,10 @@ Trang này cung cấp checklist và các bước chẩn đoán nhanh cho các l�
 
 ## Chữ ký/khóa
 
-* Kiểm tra public key 64‑hex (Ed25519) khi đăng ký người dùng (`security/identity.py`).
-* Dùng `security/security_utils.py` để sinh cặp khóa test.
+* Kiểm tra public key 64‑hex (Ed25519) khi cấu hình node identity (`hierachain/core/identity_loader.py`).
+* Dùng `hrc key generate` để sinh cặp khóa test.
 
 ## Nhật ký và kiểm toán
 
-* Bật mức log phù hợp, xem `settings.LOG_LEVEL`.
-* Dùng `risk_management/audit_logger.py` cho vết kiểm toán.
+* Môi trường quyết định mức log: `DEBUG` cho development và test, `WARNING` cho production. `HRC_LOG_FORMAT=json` chọn log JSON theo dòng.
+* Logging và kiểm toán do `hierachain/config/secure_logging.py` cung cấp; không có audit archive riêng.

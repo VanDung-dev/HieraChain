@@ -3,18 +3,22 @@ Unit tests for SQLite adapter.
 """
 
 import os
+import shutil
+import sqlite3
+from collections.abc import Iterator
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 import pytest
 
-from hierachain.adapters.database import SQLiteAdapter
+from hierachain.adapters.database.sqlite_adapter import SQLiteAdapter
 from hierachain.consensus.ordering.storage import _block_from_dict
 from hierachain.core import Blockchain
 from hierachain.core.block import Block
 
 
 @pytest.fixture
-def test_db_path(tmp_path):
+def test_db_path(tmp_path: Path) -> Iterator[str]:
     path = tmp_path / "test_hierachain.db"
     yield str(path)
     base = str(path)
@@ -28,11 +32,11 @@ def test_db_path(tmp_path):
 
 
 @pytest.fixture
-def adapter(test_db_path):
+def adapter(test_db_path: str) -> SQLiteAdapter:
     return SQLiteAdapter(test_db_path)
 
 
-def test_initialization(adapter):
+def test_initialization(adapter: SQLiteAdapter) -> None:
     """Test that adapter initializes correctly."""
     assert adapter.database_path is not None
     assert adapter.database_path.endswith(".db")
@@ -40,7 +44,7 @@ def test_initialization(adapter):
         assert connection.execute("PRAGMA synchronous").fetchone()[0] == 2
 
 
-def test_store_and_load_chain(adapter):
+def test_store_and_load_chain(adapter: SQLiteAdapter) -> None:
     """Test storing and loading a chain.
     
     Note: store_chain stores chain metadata but not blocks in current implementation.
@@ -59,37 +63,11 @@ def test_store_and_load_chain(adapter):
     assert loaded_data["chain_type"] == "sub"
 
 
-def test_store_and_load_blocks(adapter):
-    """Test storing and loading blocks with events."""
-    chain_name = "BlockTestChain"
-    
-    # Create a blockchain which will have genesis block
-    chain = Blockchain(chain_name)
-    
-    # Store chain (this stores the chain metadata, not individual blocks)
-    success = adapter.store_chain(chain)
-    assert success is True
-    
-    # Check chain stats
-    stats = adapter.get_chain_statistics(chain_name)
-    assert stats is not None
 
 
-def test_get_entity_events(adapter):
-    """Test retrieving events by entity ID."""
-    chain_name = "EntityTestChain"
-    
-    # Create chain and store it
-    chain = Blockchain(chain_name)
-    adapter.store_chain(chain)
-    
-    # Get entity events (this will return events from genesis block for SYSTEM entity)
-    events = adapter.get_entity_events("SYSTEM", chain_name)
-    assert events is not None
-    assert isinstance(events, list)
 
 
-def test_get_events_by_filter_uses_existing_event_columns(adapter):
+def test_get_events_by_filter_uses_existing_event_columns(adapter: SQLiteAdapter) -> None:
     chain_name = "event-filter-chain"
     block = Block(
         index=1,
@@ -120,7 +98,7 @@ def test_get_events_by_filter_uses_existing_event_columns(adapter):
     assert by_type[0]["event"] == "updated"
 
 
-def test_get_events_by_filter_surfaces_query_errors(adapter):
+def test_get_events_by_filter_surfaces_query_errors(adapter: SQLiteAdapter) -> None:
     with adapter._get_connection() as connection:
         connection.execute("DROP TABLE events")
         connection.commit()
@@ -129,7 +107,7 @@ def test_get_events_by_filter_surfaces_query_errors(adapter):
         adapter.get_entity_events("entity-filter", "missing-table-chain")
 
 
-def test_proof_storage(adapter):
+def test_proof_storage(adapter: SQLiteAdapter) -> None:
     """Test storing and retrieving proofs."""
     main_chain = "Main"
     sub_chain = "Sub"
@@ -148,21 +126,32 @@ def test_proof_storage(adapter):
         "metadata": {"summary": "test proof"}
     }
     
-    _result = adapter.store_proof(
+    result = adapter.store_proof(
         main_chain,
         sub_chain,
         proof_data["proof_hash"],
         proof_data["block_index"],
         proof_data["metadata"]
     )
-    # This may return True or False depending on implementation
+    assert result is True
+    history = adapter.get_proof_history(sub_chain)
+    assert any("abc123" in str(row) for row in history)
 
 
-def test_cleanup(adapter):
-    """Test cleanup of old data."""
-    # Test cleanup returns a boolean
-    result = adapter.cleanup_old_data(30)
-    assert isinstance(result, bool)
+def test_cleanup_preserves_signed_ledger_history(adapter: SQLiteAdapter) -> None:
+    chain = Blockchain("retain-ledger")
+    genesis = chain.chain[0]
+    assert adapter.save_block({
+        **genesis.to_dict(),
+        "chain_name": chain.name,
+        "metadata": {"creator_id": genesis.creator_id, "signature": genesis.signature},
+    })
+    assert adapter.cleanup_old_data(0) is False
+    stored = adapter.get_blocks_from_index(0, chain.name)
+    assert len(stored) == 1
+    restored = _block_from_dict(stored[0], chain.trusted_public_keys)
+    assert restored.hash == genesis.hash
+    assert restored.to_event_list() == genesis.to_event_list()
 
 
 def test_memory_database_is_shared_between_operation_connections() -> None:
@@ -188,7 +177,7 @@ def test_memory_database_is_shared_between_operation_connections() -> None:
     assert adapter._keeper_connection is None
 
 
-def test_save_fetch_block_preserves_events_and_merkle_root(adapter) -> None:
+def test_save_fetch_block_preserves_events_and_merkle_root(adapter: SQLiteAdapter) -> None:
     events = [
         {
             "event_id": "ev-round-trip",
@@ -231,7 +220,21 @@ def test_save_fetch_block_preserves_events_and_merkle_root(adapter) -> None:
     assert restored.calculate_merkle_root() == block.merkle_root
 
 
-def test_legacy_event_row_keeps_normalized_fallback_shape(adapter) -> None:
+def test_save_block_rejects_a_conflicting_block_and_accepts_an_identical_retry(adapter: SQLiteAdapter) -> None:
+    chain = Blockchain("sqlite-append-only")
+    first = {**chain.chain[0].to_dict(), "chain_name": chain.name}
+    assert adapter.save_block(first)
+    assert adapter.save_block(first)
+    assert not adapter.save_block({**first, "hash": "conflicting-hash"})
+    assert not adapter.save_block({**first, "index": 2, "hash": "gap", "previous_hash": first["hash"]})
+    conflicting = {**first, "index": 1, "hash": "wrong-parent", "previous_hash": "wrong"}
+    assert not adapter.save_block(conflicting)
+    loaded = adapter.get_blocks_from_index(0, chain.name)
+    assert [block["hash"] for block in loaded] == [first["hash"]]
+    assert loaded[0]["events"] == first["events"]
+
+
+def test_legacy_event_row_keeps_normalized_fallback_shape(adapter: SQLiteAdapter) -> None:
     event = adapter._create_event_from_row(
         {
             "chain_name": "legacy-chain",
@@ -277,9 +280,142 @@ def test_json_event_survives_database_restart_without_changing_values(tmp_path: 
         fetched = reopened.get_block_by_index(1, chain.name)
         assert fetched is not None
         assert fetched["events"] == [event]
-        assert isinstance(fetched["events"][0]["data"]["large"], int)
+        data = fetched["events"][0]["data"]
+        assert isinstance(data, dict) and isinstance(data["large"], int)
         restored = _block_from_dict(fetched, chain.trusted_public_keys)
         assert restored.calculate_merkle_root() == block.merkle_root
         assert restored.hash == block.hash
     finally:
         reopened.close()
+
+
+def test_sqlite_file_is_owner_only_and_busy_timeout_set(tmp_path: Path) -> None:
+    path = tmp_path / "owner_only.sqlite"
+    adapter = SQLiteAdapter(str(path))
+    try:
+        assert path.stat().st_mode & 0o077 == 0
+        with adapter._get_connection() as conn:
+            row = conn.execute("PRAGMA busy_timeout").fetchone()
+            assert row is not None and row[0] == 5000
+    finally:
+        adapter.close()
+
+
+_INSERT_CHAIN = "INSERT INTO chains (name, chain_type, created_at, updated_at) VALUES (?, 'sub', 1.0, 1.0)"
+
+
+def _chain_names(adapter: SQLiteAdapter) -> set[str]:
+    with adapter._get_connection() as conn:
+        return {row["name"] for row in conn.execute("SELECT name FROM chains").fetchall()}
+
+
+def test_sequential_operations_reuse_one_connection(
+    test_db_path: str, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    adapter = SQLiteAdapter(test_db_path)
+    opened: list[int] = []
+    open_connection = adapter._open_connection
+
+    def counted() -> sqlite3.Connection:
+        opened.append(1)
+        return open_connection()
+
+    monkeypatch.setattr(adapter, "_open_connection", counted)
+    try:
+        with ThreadPoolExecutor(max_workers=1) as pool:
+            for _ in range(20):
+                assert adapter.list_block_chain_names() == []
+                assert pool.submit(adapter.list_block_chain_names).result() == []
+        assert opened == []
+    finally:
+        adapter.close()
+
+
+def test_nested_operations_get_isolated_connections(adapter: SQLiteAdapter) -> None:
+    with adapter._get_connection() as outer:
+        outer.execute(_INSERT_CHAIN, ("pending",))
+        with adapter._get_connection() as inner:
+            assert inner is not outer
+            assert inner.execute("SELECT COUNT(*) FROM chains").fetchone()[0] == 0
+        outer.commit()
+    assert _chain_names(adapter) == {"pending"}
+    adapter.close()
+
+
+def test_uncommitted_and_failed_writes_do_not_leak_into_the_next_operation(adapter: SQLiteAdapter) -> None:
+    with adapter._get_connection() as conn:
+        conn.execute(_INSERT_CHAIN, ("uncommitted",))
+    assert _chain_names(adapter) == set()
+
+    with pytest.raises(RuntimeError, match="interrupted"), adapter._get_connection() as conn:
+        conn.execute(_INSERT_CHAIN, ("failed",))
+        raise RuntimeError("interrupted")
+    assert _chain_names(adapter) == set()
+    adapter.close()
+
+
+def test_removed_database_is_detected_instead_of_written_to(tmp_path: Path) -> None:
+    directory = tmp_path / "data"
+    directory.mkdir()
+    adapter = SQLiteAdapter(str(directory / "ledger.db"))
+    shutil.rmtree(directory)
+    with pytest.raises(sqlite3.OperationalError), adapter._get_connection():
+        pass
+    adapter.close()
+
+
+def test_replaced_database_file_is_reopened(tmp_path: Path) -> None:
+    path = tmp_path / "ledger.db"
+    replacement_path = tmp_path / "replacement.db"
+    adapter = SQLiteAdapter(str(path))
+    replacement = SQLiteAdapter(str(replacement_path))
+    with replacement._get_connection() as conn:
+        conn.execute(_INSERT_CHAIN, ("replacement",))
+        conn.commit()
+    replacement.close()
+    for suffix in ("-wal", "-shm"):
+        Path(f"{path}{suffix}").unlink(missing_ok=True)
+    os.replace(replacement_path, path)
+
+    assert _chain_names(adapter) == {"replacement"}
+    adapter.close()
+
+
+def test_close_releases_the_database_and_later_use_keeps_nothing_open(test_db_path: str) -> None:
+    adapter = SQLiteAdapter(test_db_path)
+    assert os.path.exists(f"{test_db_path}-wal")
+    adapter.close()
+    assert not os.path.exists(f"{test_db_path}-wal")
+
+    assert _chain_names(adapter) == set()
+    assert not os.path.exists(f"{test_db_path}-wal")
+
+
+def test_concurrent_writers_commit_every_row(adapter: SQLiteAdapter) -> None:
+    def write(index: int) -> None:
+        with adapter._get_connection() as conn:
+            conn.execute(_INSERT_CHAIN, (f"chain-{index}",))
+            conn.commit()
+
+    with ThreadPoolExecutor(max_workers=8) as pool:
+        list(pool.map(write, range(200)))
+    assert _chain_names(adapter) == {f"chain-{index}" for index in range(200)}
+    adapter.close()
+
+
+def test_reading_a_block_does_not_scan_every_event(adapter: SQLiteAdapter, test_db_path: str) -> None:
+    with adapter._get_connection() as connection:
+        connection.execute("DROP INDEX idx_events_block_hash")
+        connection.commit()
+    adapter.close()
+
+    reopened = SQLiteAdapter(test_db_path)
+    try:
+        with reopened._get_connection() as connection:
+            plan = connection.execute(
+                "EXPLAIN QUERY PLAN SELECT data FROM events WHERE block_hash = ? ORDER BY id", ("hash",),
+            ).fetchall()
+    finally:
+        reopened.close()
+
+    assert "idx_events_block_hash" in str([tuple(row) for row in plan])

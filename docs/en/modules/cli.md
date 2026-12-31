@@ -37,7 +37,7 @@ Used to initialize and monitor the hierarchical structure of chains.
     *   The current hierarchy manager attaches sub-chains to `main`; a named nested parent is rejected explicitly.
 
 *   **`hrc chain list`**: List all existing chains and their block counts.
-*   **`hrc chain submit-proof`**: Currently exits with a nonzero status. Use the authenticated REST proof endpoint backed by durable SQL storage.
+*   **`hrc chain submit-proof <chain_name>`**: Anchor the latest block of a sub-chain on the MainChain. It needs durable SQLite or PostgreSQL storage and exits with a nonzero status when the proof is not accepted. On a PoF MainChain it may report that the proof is queued until this node's turn.
 
 ### `event` Commands (Event Management)
 
@@ -47,6 +47,7 @@ Used to record and query business activities.
 
     *   *Arguments*: `<chain_name>`, `[start_operation|complete_operation|quality_check|status_change]`
     *   *Options*: `--entity-id` (Required), `--details` (JSON string describing event details).
+    *   `quality_check` requires `result` and `status_change` requires `status` in `--details`; the command does not fill in an outcome.
 
 *   **`hrc event show`**: Display event history in a chain.
 
@@ -59,9 +60,16 @@ Used to generate and verify Ed25519 key pairs for Validators.
 *   **`hrc key generate`**: Generate a new key pair in a new file with mode `0600` on POSIX systems. An existing output file is never overwritten; the private key is not printed.
 
     *   *Options*: `--output` (Default: `validator_key.json`), `--format` (`json` or `hex`). The hex file contains the private key on the first line and the public key on the second line.
+    *   `--node-id` (with optional `--msp-id`) writes a complete node identity for `HRC_VALIDATOR_IDENTITY` and prints the matching entry for `HRC_BLOCK_TRUSTED_KEYS_FILE`.
 
 *   **`hrc key show`**: Display key information from a file (masks the secret key).
 *   **`hrc key verify`**: Verify the validity of a key pair (public key matches secret key).
+*   **`hrc key create-api-key`**: Create an API key and add it to the server's key file. The key is printed once on standard output; a running server loads it on the next request.
+
+    *   *Options*: `--user-id` (Required), `--permission`/`-p` (Required, repeatable), `--expires-in-days`, `--file` (Default: `HRC_API_KEYS_FILE`).
+    *   Permissions: `events`, `chains`, `chains:manage`, `proofs`, `admin`, `organizations:manage`, `channels:manage`, `federation:access`, `federation:manage`, `all`.
+
+*   **`hrc key revoke-api-key`**: Revoke every key of `--user-id`, or one key entered at a hidden prompt. Running servers that share the revocation store reject it at once.
 
 ### `node` Commands (Node Management)
 
@@ -72,6 +80,13 @@ Used to operate API nodes.
     *   *Options*: `--host`, `--port`, `--reload` (For development). The global `--config` option selects the node configuration loaded before startup.
 
 *   **`hrc node init`**: Initialize data directory and default configuration for a new node.
+*   **`hrc node backup`**: Copy the data directory of a stopped node, its identity, trusted keys, API key file and `.env` into an empty directory, with a SHA-256 manifest. The copy is not encrypted.
+
+    *   *Options*: `--data-dir` (Default: `data`), `--out` (Required).
+
+*   **`hrc node restore`**: Verify a backup and copy it into an empty data directory. Files from outside the data directory land in `external/`. See [Durability and disaster recovery](../how-to/disaster-recovery.md).
+
+    *   *Options*: `--backup` (Required), `--data-dir` (Default: `data`), `--verify/--no-verify`.
 
 ### `verify` Commands (Verification)
 
@@ -82,7 +97,7 @@ Tools for auditors to check ledger integrity.
 
 Both commands accept `--db` (SQLite path/URL or PostgreSQL URL; otherwise the configured database is used). `verify signatures` also accepts `--limit` to check only the N most recent blocks in each chain. Signed events need a public key in `details.public_key` or `details.sender_public_key` for verification.
 
-These commands inspect stored blocks. Chain creation and event commands use the durable `HierarchyManager` registry and restore registered sub-chains from the configured SQLite or PostgreSQL store on each invocation. Event ordering uses each sub-chain's durable ordering journal.
+These commands inspect stored blocks. Chain creation and event commands use the durable `HierarchyManager` registry and restore registered sub-chains from the configured SQLite or PostgreSQL store on each invocation. Event ordering uses each sub-chain's durable ordering journal. One process owns a journal at a time, so stop an API server that uses the same data directory first, or use its REST API.
 
 ---
 
@@ -104,11 +119,11 @@ hrc --config ./my_data/config.yaml chain create supply_chain --name logistics_01
 # Start production of entity ITEM-99
 hrc --config ./my_data/config.yaml event add logistics_01 start_operation --entity-id ITEM-99 --details '{"line": "A1"}'
 
+# Anchor the chain on the MainChain
+hrc --config ./my_data/config.yaml chain submit-proof logistics_01
+
 # Start the API with the same node configuration
 hrc --config ./my_data/config.yaml node start
-
-# Submit proofs through the authenticated REST API backed by durable SQL storage
-curl -X POST -H "X-API-Key: $HRC_API_KEY" http://localhost:2661/api/ledger/chains/logistics_01/submit-proof
 ```
 
 ### 3. Verify Data Integrity

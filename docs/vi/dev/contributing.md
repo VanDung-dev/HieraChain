@@ -19,7 +19,7 @@ Chúng tôi sử dụng quy trình Fork & Pull tiêu chuẩn:
 2. Clone bản fork về máy cá nhân:
 
     ```bash
-    git clone https://github.com/VanDung-dev/HieraChain.git
+    git clone https://github.com/<your-username>/HieraChain.git
     cd HieraChain
     ```
 
@@ -60,7 +60,7 @@ Chúng tôi sử dụng quy trình Fork & Pull tiêu chuẩn:
 * ❌ Sử dụng thuật ngữ tiền điện tử: Không dùng các từ như `transaction`, `mining`, `coin`, `token`, `wallet`, `address`, `amount`, `fee`. Thay vào đó, hãy dùng `event`, `entity_id`, `details`.
 * ❌ Sử dụng `print()`: Luôn sử dụng `logging.getLogger(__name__)`.
 * ❌ Truy cập DB trực tiếp: Không gọi trực tiếp `sqlite3` hoặc `redis` bên ngoài thư mục `adapters/database/`.
-* ❌ Bỏ qua Journal: Không bỏ qua bước ghi `TransactionJournal` khi thiết lập luồng ordering mới.
+* ❌ Bỏ qua Journal: Không bỏ qua bước ghi `EventJournal` khi thiết lập luồng ordering mới.
 * ❌ Lưu secret trong code: Luôn sử dụng biến môi trường hoặc Secret Manager.
 
 ## Kiểm thử
@@ -78,7 +78,7 @@ HieraChain duy trì tiêu chuẩn cao về chất lượng mã. Mọi đóng gó
 Chạy lần lượt các file test liên quan bằng môi trường của repository:
 
 ```bash
-.venv/bin/python -m pytest tests/unit/test_reported_issue_regressions.py -v
+.venv/bin/python -m pytest tests/unit/regression/test_reported_issue_regressions.py -v
 ```
 
 Chọn file kiểm tra phần bạn thay đổi. Tránh chạy toàn bộ suite cùng lúc vì các test có thể tranh chấp tài nguyên dùng chung.

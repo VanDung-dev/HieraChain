@@ -52,20 +52,37 @@ TTL expiration is lazy: reads reject expired entries; writes at capacity, statis
 
 The Arrow table has metadata columns for filtering and a binary `data` column for canonical JSON event bytes. `to_event_list()` decodes those bytes to preserve JSON types and nested details. See [Data models](../reference/data-models.md) for the seven-column schema.
 
-`calculate_hash()` hashes `index`, `timestamp`, `previous_hash`, `nonce`, `merkle_root` and `creator_id`. The signature and event table are not direct header fields in that hash; the Merkle root binds the event bytes to the header.
+`calculate_hash()` hashes `index`, `timestamp`, `previous_hash`, `nonce`, `merkle_root` and `creator_id`. The header field list, canonical JSON encoding and SHA-256 digest are centralized in `hierachain/core/block_contract.py` (`BLOCK_CONTRACT_VERSION = 1`); `Block.calculate_hash()` delegates there and produces byte-identical hashes. The signature and event table are not direct header fields in that hash; the Merkle root binds the event bytes to the header.
 
 ```python
 # Query events by entity on a Block instance
 entity_events = block.get_events_by_entity("PROD-123")
 ```
 
+## Reading finalized event pages {#finalized-event-pages}
+
+`Blockchain.get_event_page()` returns finalized events in ledger order. It supports an entity ID, an event type, inclusive timestamp bounds, and a page size. Each row contains `block_index`, `event_index`, and an independent `event` payload. Pass the last row's `(block_index, event_index)` as `after` to continue from that position.
+
+```python
+page = chain.get_event_page(entity_id="PROD-123", limit=20)
+if page:
+    last = page[-1]
+    next_page = chain.get_event_page(
+        entity_id="PROD-123",
+        limit=20,
+        after=(last["block_index"], last["event_index"]),
+    )
+```
+
+The chain uses the narrowest available entity or event-type index. Reads without an index filter Arrow metadata before decoding event payloads. Pending events are outside the finalized sequence.
+
 ## Blockchain locking
 
-`Blockchain.lock` is a reentrant lock, which allows methods such as `finalize_block()` to call other locked methods in the same thread. Internal `with self.lock` blocks wait for acquisition without a configured timeout. There is no `safe_lock(timeout)`, deadlock detector or contention callback in this class. `get_events_by_filter()` scans the chain without acquiring the lock; callers that need a consistent view during concurrent writes must coordinate access.
+`Blockchain.lock` is a reentrant lock, which allows methods such as `finalize_block()` to call other locked methods in the same thread. Internal `with self.lock` blocks wait for acquisition without a configured timeout. `get_events_by_filter()` scans the whole chain while holding the lock, so prefer `get_event_page()` on long chains.
 
 ## Execution
 
-Block hash and Merkle root calculations run synchronously. Core does not create a worker pool. `verify_batch_signatures()` in `hierachain/security/security_utils.py` uses a shared thread pool for batches of at least four signatures; this does not make block hashing or chain-wide integrity checks parallel.
+Block hash and Merkle root calculations run synchronously. Core does not create a worker pool. `verify_batch_signatures()` in `hierachain/core/cryptographic.py` uses a shared thread pool for batches of at least four signatures; this does not make block hashing or chain-wide integrity checks parallel.
 
 ## Related
 
@@ -81,6 +98,6 @@ An explicit block timestamp of `0` is preserved across serialization and hash ve
 
 ### JSON serialization
 
-`hierachain.serialization` uses Python standard-library `json`. Writers reject non-finite numbers instead of converting them to `null`; readers reject `NaN`, `Infinity` and float overflow. Integers retain Python integer precision within its configured conversion limit. UTF-8 output is compact; digest and signature payloads use sorted object keys. Unsupported objects require an explicitly configured serializer in components that already support them.
+`hierachain.config.serialization` uses Python standard-library `json`. Writers reject non-finite numbers instead of converting them to `null`; readers reject `NaN`, `Infinity` and float overflow. Integers retain Python integer precision within its configured conversion limit. UTF-8 output is compact; digest and signature payloads use sorted object keys. Unsupported objects require an explicitly configured serializer in components that already support them.
 
-Canonical encoding is part of the integrity contract for hashes, event IDs, Merkle roots, signatures, encrypted metadata AAD and uploaded IPFS content. Changing an encoder's number formatting can change these bytes even when decoded values are equal. Historical roots and signatures are not automatically rewritten or accepted through a fallback encoder. Coordinate encoder changes across nodes and verify existing history before migration. The BFT request digest also uses the shared `dumps_canonical_json()` helper. Decimal values requiring exact decimal arithmetic and large identifiers shared with limited-precision clients should have an explicit string or integer schema.
+Canonical encoding is part of the integrity contract for hashes, event IDs, Merkle roots, signatures, encrypted metadata AAD and uploaded IPFS content. Changing an encoder's number formatting can change these bytes even when decoded values are equal. Historical roots and signatures are not automatically rewritten or accepted through a fallback encoder. Coordinate encoder changes across nodes and verify existing history before migration. Decimal values requiring exact decimal arithmetic and large identifiers shared with limited-precision clients should have an explicit string or integer schema.

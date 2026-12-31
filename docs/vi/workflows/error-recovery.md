@@ -1,44 +1,40 @@
 ---
 title: "Xử lý lỗi và phục hồi"
-description: "Xác thực runtime, ghi nhật ký sự kiện bền vững và view change BFT."
+description: "Xác thực runtime và ghi nhật ký sự kiện bền vững."
 icon: material/alert-decagram
 ---
 
 # Xử lý lỗi và phục hồi
 
 HieraChain giữ trách nhiệm phục hồi gần với component sở hữu trạng thái:
-`ErrorClassifier` ghi log và phân loại lỗi, `TransactionJournal` bảo vệ các sự
-kiện đang chờ, còn implementation BFT xử lý view change khi leader không khả
-dụng. Snapshot và phục hồi hạ tầng thuộc về deployment, không phải các service
-tự động trong package này.
+`EventJournal` bảo vệ các sự kiện đang chờ, còn `OrderingRecovery` phát
+lại chúng sau restart. Phục hồi hạ tầng thuộc về deployment.
 
 ## Luồng runtime
 
 ```mermaid
 flowchart TD
-    ERR["Error or node failure"] --> CLASS["ErrorClassifier\nclassify and log"]
-    CLASS -->|Eligible priority/category and configured callback| LOCK["Optional lockdown callback"]
-    EVENT["Pending journal event"] --> JOURNAL["TransactionJournal\nwrite before ordering"]
+    EVENT["Pending journal event"] --> JOURNAL["EventJournal\nwrite before ordering"]
     JOURNAL --> RECOVERY["OrderingRecovery\nreplay after restart"]
     RECOVERY --> VALIDATE["Validate before ordering"]
-    LEADER["Leader unavailable"] --> VIEW["BFTConsensus\nBFTViewChangeManager"]
-    VIEW --> CONSENSUS["Install new view\nresume BFT phases"]
 ```
 
-Đây là các luồng riêng do từng component phụ trách, không phải chuỗi điều phối từ `ErrorClassifier`. `classify_error()` ghi lại và trả về `ErrorInfo`; hàm chỉ có thể gọi callback lockdown tùy chọn đối với lỗi security/performance mức CRITICAL hoặc lỗi security mức HIGH, và chỉ khi đã cấu hình callback. `OrderingRecovery` phát lại các mục trong journal, còn `BFTConsensus` phụ trách view change khi leader gặp sự cố.
-
-## Phục hồi đồng thuận
-
-`BFTConsensus` sở hữu việc xử lý leader hỏng thông qua
-`BFTViewChangeManager`. Manager phát các message view-change, thu thập quorum
-và cài đặt view mới. Luồng này là một phần của consensus runtime và không phụ
-thuộc vào recovery engine riêng.
+Đây là các luồng riêng do từng component phụ trách. `OrderingRecovery` phát lại các mục trong journal.
 
 ## Độ bền sự kiện
 
-`TransactionJournal` ghi các sự kiện đang chờ trước khi ordering. Sau khi
+`EventJournal` ghi các sự kiện đang chờ trước khi ordering. Sau khi
 restart, ordering service có thể phát lại các entry trong journal và xác thực
 chúng trước khi đưa trở lại pipeline sự kiện.
+
+Ordering service ghi các quyết định từ chối vào journal riêng trước khi báo
+trạng thái từ chối. Khi phục hồi, service nạp các quyết định này và bỏ qua
+những sự kiện tương ứng. Với bản ghi mới chưa có quyết định, recovery dùng
+thời điểm tiếp nhận đã lưu và ghi bền vững kết quả từ chối trước khi tiếp tục.
+Lỗi do thành phần xác thực phụ thuộc chưa sẵn sàng sẽ dừng recovery. Bản ghi cũ
+chưa có thời điểm tiếp nhận tiếp tục dùng quy tắc replay cũ. Watchdog dựng lại
+queue và batch đang chờ từ dữ liệu bền vững sau khi processor gặp lỗi.
+Giữ cả hai journal cùng nhau khi sao lưu và khôi phục.
 
 Nếu thao tác ghi lỗi sau khi đã ghi một phần frame, journal cắt file về offset
 ban đầu của frame và fsync phần sửa chữa trước khi chấp nhận lần ghi tiếp theo.
@@ -47,21 +43,20 @@ khi được đóng và mở lại thành instance mới; bước khởi động
 chưa hoàn chỉnh của file đang hoạt động.
 
 ```python
-from hierachain.error_mitigation.journal import TransactionJournal
+from hierachain.journal.journal import EventJournal
 
-journal = TransactionJournal(storage_dir="data/journal")
+journal = EventJournal(storage_dir="data/journal")
 journal.log_event(event_dict)
 ```
 
 ## Phục hồi vận hành
 
-Backup database, snapshot filesystem, khôi phục khóa và mở rộng hạ tầng phải do
-môi trường deployment cung cấp. Repository không tuyên bố có rollback tự động,
-khôi phục backup, transport mạng dự phòng hoặc autoscaling node thông qua các
-class trong `error_mitigation`.
+`hrc node backup` và `hrc node restore` sao chép thư mục dữ liệu và file khóa của
+node đã dừng; xem [Độ bền dữ liệu và phục hồi sau sự cố](../how-to/disaster-recovery.md).
+Backup PostgreSQL và Redis, bản sao ở nơi khác và mở rộng hạ tầng phải do môi
+trường deployment cung cấp. Không có cơ chế tự động rollback hoặc khôi phục node.
 
 ## Tài liệu liên quan
 
-- [Đồng thuận BFT](./bft-consensus.md): Chi tiết View Change
 - [Nạp lại trạng thái chuỗi](./chain-rehydration.md): Tải lại toàn bộ chuỗi từ DB
-- [Module Error Mitigation](../modules/error-mitigation.md): Xác thực và journaling
+- [Module Journal](../modules/journal.md): Ghi nhật ký bền vững

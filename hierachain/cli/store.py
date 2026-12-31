@@ -5,20 +5,29 @@ from __future__ import annotations
 import json
 import logging
 import os
-from typing import Any
+from typing import TYPE_CHECKING, TypedDict, cast
 
 import click
 from click.core import ParameterSource
 
-from hierachain.config.settings import get_settings, settings
-from hierachain.serialization import loads_json
+from hierachain.config.serialization import loads_json
+from hierachain.config.settings import settings
+from hierachain.config.storage import storage_backend_from_url
+
+if TYPE_CHECKING:
+    from hierachain.domains.chains.domain_chain import DomainChain
+    from hierachain.hierarchical.hierarchy_manager import HierarchyManager
 
 logger = logging.getLogger(__name__)
 
 
-def _parse_node_yaml(text: str) -> dict[str, Any]:
+class _InvocationState(TypedDict, total=False):
+    hierarchy_manager: HierarchyManager
+
+
+def _parse_node_yaml(text: str) -> dict[str, object]:
     """Parse the flat scalar YAML fields supported by the CLI config."""
-    values: dict[str, Any] = {}
+    values: dict[str, object] = {}
     for line_number, line in enumerate(text.splitlines(), start=1):
         content = line.strip()
         if not content or content.startswith("#"):
@@ -32,6 +41,7 @@ def _parse_node_yaml(text: str) -> dict[str, Any]:
         if key in values:
             raise ValueError(f"Duplicate configuration field {key!r}")
         raw_value = raw_value.strip()
+        value: object
         if raw_value.startswith('"'):
             value = loads_json(raw_value)
         elif raw_value.startswith("'"):
@@ -42,16 +52,6 @@ def _parse_node_yaml(text: str) -> dict[str, Any]:
             value = raw_value.split(" #", maxsplit=1)[0].strip()
         values[key] = value
     return values
-
-
-def _storage_backend_for_database_url(database_url: str) -> str | None:
-    """Infer supported SQL backends from a configured database URL."""
-    scheme = database_url.partition(":")[0].lower()
-    if scheme in {"sqlite", "sqlite3"}:
-        return "sqlite"
-    if scheme in {"postgres", "postgresql", "postgresql+psycopg"}:
-        return "postgres"
-    return None
 
 
 def load_node_config(ctx: click.Context, filepath: str) -> None:
@@ -65,7 +65,7 @@ def load_node_config(ctx: click.Context, filepath: str) -> None:
         with open(filepath, encoding="utf-8") as config_file:
             text = config_file.read()
         try:
-            values = loads_json(text)
+            values: object = loads_json(text)
         except json.JSONDecodeError:
             values = _parse_node_yaml(text)
     except (OSError, UnicodeError, ValueError) as exc:
@@ -73,15 +73,16 @@ def load_node_config(ctx: click.Context, filepath: str) -> None:
 
     if not isinstance(values, dict):
         raise click.ClickException("Node configuration must be an object")
-    unsupported = set(values) - {"database_url", "node_id"}
+    fields = cast(dict[str, object], values)
+    unsupported = set(fields) - {"database_url", "node_id"}
     if unsupported:
         names = ", ".join(sorted(str(name) for name in unsupported))
         raise click.ClickException(f"Unsupported node configuration field(s): {names}")
-    if not values:
+    if not fields:
         raise click.ClickException("Node configuration must set database_url or node_id")
 
-    database_url = values.get("database_url")
-    node_id = values.get("node_id")
+    database_url = fields.get("database_url")
+    node_id = fields.get("node_id")
     if database_url is not None and (not isinstance(database_url, str) or not database_url.strip()):
         raise click.ClickException("database_url must be a non-empty string")
     if node_id is not None and (not isinstance(node_id, str) or not node_id.strip()):
@@ -90,24 +91,14 @@ def load_node_config(ctx: click.Context, filepath: str) -> None:
     previous_database_url = settings.DATABASE_URL
     previous_node_id = settings.NODE_ID
     changed_environment: dict[str, str | None] = {}
-    settings_class = type(get_settings())
-    had_class_database_url = "DATABASE_URL" in settings_class.__dict__
-    previous_class_database_url = getattr(settings_class, "DATABASE_URL", None)
-    applied_config_database_url = False
-
     if database_url and not any(
         os.getenv(name, "").strip() for name in ("DATABASE_URL", "HRC_DATABASE_URL")
     ):
-        applied_config_database_url = True
         changed_environment["HRC_DATABASE_URL"] = os.environ.get("HRC_DATABASE_URL")
         os.environ["HRC_DATABASE_URL"] = database_url
         settings.DATABASE_URL = database_url
-        # The API lifespan obtains a fresh Settings object. Its class attribute was
-        # captured when this module was imported, so update this environment's
-        # settings class for the duration of this CLI invocation as well.
-        setattr(settings_class, "DATABASE_URL", database_url)
 
-        inferred_backend = _storage_backend_for_database_url(database_url)
+        inferred_backend = storage_backend_from_url(database_url)
         if inferred_backend and not os.getenv("HRC_STORAGE_BACKEND", "").strip():
             changed_environment["HRC_STORAGE_BACKEND"] = os.environ.get("HRC_STORAGE_BACKEND")
             os.environ["HRC_STORAGE_BACKEND"] = inferred_backend
@@ -122,11 +113,6 @@ def load_node_config(ctx: click.Context, filepath: str) -> None:
     def restore_settings() -> None:
         settings.DATABASE_URL = previous_database_url
         settings.NODE_ID = previous_node_id
-        if applied_config_database_url:
-            if had_class_database_url:
-                setattr(settings_class, "DATABASE_URL", previous_class_database_url)
-            else:
-                delattr(settings_class, "DATABASE_URL")
         for name, previous_value in changed_environment.items():
             if previous_value is None:
                 os.environ.pop(name, None)
@@ -136,14 +122,14 @@ def load_node_config(ctx: click.Context, filepath: str) -> None:
     ctx.call_on_close(restore_settings)
 
 
-def _new_hierarchy_manager() -> Any:
+def _new_hierarchy_manager() -> HierarchyManager:
     """Create a manager using the configured durable SQL backend."""
     from hierachain.hierarchical.hierarchy_manager import HierarchyManager
 
     return HierarchyManager()
 
 
-def _close_hierarchy_manager(manager: Any) -> None:
+def _close_hierarchy_manager(manager: HierarchyManager) -> None:
     """Release command-scoped chain, journal, and storage resources."""
     close = getattr(manager, "close", None)
     if callable(close):
@@ -158,7 +144,7 @@ def _close_hierarchy_manager(manager: Any) -> None:
     try:
         manager.transaction_manager.journal.close()
     except Exception:
-        logger.exception("Could not close CLI hierarchy transaction journal")
+        logger.exception("Could not close CLI hierarchy event journal")
 
     storage = getattr(manager, "storage", None)
     if storage is not None:
@@ -168,11 +154,11 @@ def _close_hierarchy_manager(manager: Any) -> None:
             logger.exception("Could not close CLI hierarchy storage")
 
 
-def get_hierarchy_manager(ctx: click.Context) -> Any:
+def get_hierarchy_manager(ctx: click.Context) -> HierarchyManager:
     """Return the durable manager shared by commands in this invocation."""
     root = ctx.find_root()
-    state = root.ensure_object(dict)
-    manager = state.get("hierarchy_manager")
+    state = cast(_InvocationState, root.ensure_object(dict))
+    manager: HierarchyManager | None = state.get("hierarchy_manager")
     if manager is not None:
         return manager
 
@@ -192,11 +178,11 @@ def get_hierarchy_manager(ctx: click.Context) -> Any:
     return manager
 
 
-def get_sub_chain(ctx: click.Context, name: str) -> Any | None:
+def get_sub_chain(ctx: click.Context, name: str) -> DomainChain | None:
     """Return a registered sub-chain restored by the durable manager."""
     return get_hierarchy_manager(ctx).get_sub_chain(name)
 
 
-def get_all_chains(ctx: click.Context) -> dict[str, Any]:
+def get_all_chains(ctx: click.Context) -> dict[str, DomainChain]:
     """Return all registered sub-chains restored by the durable manager."""
     return get_hierarchy_manager(ctx).get_all_sub_chains()

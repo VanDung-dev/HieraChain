@@ -4,6 +4,8 @@ description: "Giải thích tại sao HieraChain chỉ hỗ trợ HTTP/1.1 và c
 icon: material/web
 ---
 
+# Giới hạn giao thức HTTP và proxy
+
 ## Tổng quan
 
 HieraChain chạy cùng hạ tầng Web2 doanh nghiệp như một lớp hỗ trợ tính bất biến và xác minh dữ liệu. Tài liệu này mô tả giao thức mà core hỗ trợ và cách đặt proxy phía trước.
@@ -17,7 +19,7 @@ Core HieraChain hiện hỗ trợ HTTP/1.1. Core không trực tiếp phục v�
 HieraChain không thay thế Cơ sở dữ liệu hiện có mà hoạt động **song song** như một lớp xác thực bổ trợ. Dữ liệu được phân luồng dựa trên nhu cầu về tính bất biến:
 
 * **Dữ liệu thường**: Đi thẳng vào database Web2.
-* **Dữ liệu cần xác thực**: Đi qua HieraChain để tạo bằng chứng số trước khi đồng bộ.
+* **Dữ liệu cần xác thực**: Ứng dụng gửi thêm event tới HieraChain để ghi nhận và ký.
 
 ```mermaid
 graph TD
@@ -30,7 +32,7 @@ graph TD
         HC --> DB_HC[(HieraChain Private DB<br/>Proof Storage)]
     end
 
-    HC -. "Cross-check & Verify" .-> DB_Web2
+    Web2 -. "Compare record hash with event" .-> HC
 ```
 
 ### 2. Triết lý "Plugin Layer"
@@ -38,8 +40,8 @@ graph TD
 HieraChain chạy cùng các hệ thống Web2 doanh nghiệp:
 
 * **Tách biệt luồng dữ liệu**: HieraChain xử lý các event cần tính bất biến; dữ liệu khác có thể tiếp tục ở hệ thống Web2.
-* **Cơ sở dữ liệu riêng biệt**: HieraChain duy trì một DB riêng (World State/Ledger) để lưu trữ bằng chứng phân tán, tách biệt hoàn toàn với DB nghiệp vụ của Web2.
-* **Khả năng kiểm tra chéo**: HieraChain có cơ chế kết nối (read-only) vào DB Web2 để đối soát tính toàn vẹn giữa dữ liệu nghiệp vụ và bằng chứng trên chuỗi.
+* **Cơ sở dữ liệu riêng biệt**: HieraChain giữ ledger trong database riêng, tách biệt với DB nghiệp vụ của Web2.
+* **Kiểm tra chéo**: HieraChain không kết nối tới database Web2. Ứng dụng tự so sánh bản ghi của mình với event đọc từ API HieraChain.
 * **Bảo mật cổng HTTP**: Hạ tầng mạng Web2 xử lý bảo mật tại cổng 80 và 443.
 
 ### 3. Lý do sử dụng HTTP/1.1
@@ -49,7 +51,6 @@ HieraChain chạy cùng các hệ thống Web2 doanh nghiệp:
 * **Xử lý request**: HieraChain có thể dùng tài nguyên cho:
 
     * Xác thực chữ ký sự kiện (Event signatures).
-    * Đồng thuận trong thành phần BFT triển khai riêng.
     * Kiểm tra tính toàn vẹn của sổ cái.
 
 ## Cách triển khai chuẩn Enterprise

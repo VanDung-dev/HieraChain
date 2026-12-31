@@ -10,7 +10,7 @@ from pathlib import Path
 import pytest
 
 from hierachain.consensus.ordering.storage import OrderingStorageHandler
-from hierachain.error_mitigation import TransactionJournal
+from hierachain.journal import TransactionJournal
 
 pytestmark = pytest.mark.docker
 
@@ -31,7 +31,7 @@ def test_journal_replays_after_process_crash() -> None:
     writer = """
 import os
 import sys
-from hierachain.error_mitigation import TransactionJournal
+from hierachain.journal import TransactionJournal
 
 journal = TransactionJournal(storage_dir=sys.argv[1], active_log_name="events.arrow")
 if not journal.log_event({

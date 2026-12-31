@@ -1,19 +1,21 @@
 """Regression coverage for SubChain journal replay and queue rehydration."""
 
-import time
+from collections.abc import Iterator, Mapping
 from pathlib import Path
 
 import pytest
 
+from hierachain.adapters.database.sqlite_adapter import SQLiteAdapter
 from hierachain.consensus.ordering.certifier import EventCertifier
 from hierachain.consensus.ordering.service import OrderingService
 from hierachain.consensus.ordering.types import OrderingStatus, PendingEvent
 from hierachain.consensus.proof_of_authority import ProofOfAuthority
 from hierachain.core.block import Block
-from hierachain.error_mitigation.journal import TransactionJournal
+from hierachain.core.block_verifier import sign_block
 from hierachain.hierarchical.sub_chain import base as sub_chain_base
 from hierachain.hierarchical.sub_chain.base import SubChain
-from hierachain.security.verify.block_verifier import sign_block
+from hierachain.journal.journal import TransactionJournal
+from tests.support.clock import FIXED_NOW
 
 
 def test_journal_replay_rehydrates_once_and_rejects_before_persisting(
@@ -34,7 +36,7 @@ def test_journal_replay_rehydrates_once_and_rejects_before_persisting(
                 "event_id": "replay-after-genesis",
                 "entity_id": "recovery-test",
                 "event": "replayed_event",
-                "timestamp": time.time() - 60,
+                "timestamp": FIXED_NOW - 60,
                 "channel_id": chain_name,
             }
         )
@@ -91,7 +93,7 @@ def test_journal_replay_rehydrates_once_and_rejects_before_persisting(
                     "event_id": "rejected-event",
                     "entity_id": "recovery-test",
                     "event": "rejected_event",
-                    "timestamp": time.time(),
+                    "timestamp": FIXED_NOW,
                 }
             ],
             previous_hash=blocks[-1].hash,
@@ -140,7 +142,8 @@ def test_sync_does_not_rewind_orderer_after_a_concurrent_commit(
         chain.sync_chain()
         assert service.blocks_created == expected_index
         assert service.block_history[-1].index == expected_index - 1
-        assert service.storage_handler.last_block.index == expected_index - 1
+        last_block = service.storage_handler.last_block
+        assert last_block is not None and last_block.index == expected_index - 1
 
         service.processor.block_manager.commit_block(Block(index=0, events=[], previous_hash=""))
         blocks = load_blocks(0)
@@ -162,7 +165,15 @@ def test_broken_chain_is_rejected_before_journal_replay(
         assert service.wait_for_active(timeout=5)
         block = Block(index=1, events=[], previous_hash="broken")
         sign_block(block, service.node_identity.node_id, service.node_identity.signing_keypair)
-        service.storage_handler.save_block(block, chain.name)
+        read_blocks = SQLiteAdapter.iter_blocks_from_index
+
+        def read_broken_history(
+            adapter: SQLiteAdapter, start_index: int, chain_name: str | None = None,
+        ) -> Iterator[Mapping[str, object]]:
+            yield from read_blocks(adapter, start_index, chain_name)
+            yield dict(block.to_dict())
+
+        monkeypatch.setattr(SQLiteAdapter, "iter_blocks_from_index", read_broken_history)
     finally:
         chain.shutdown()
 

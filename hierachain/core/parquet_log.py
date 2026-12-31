@@ -7,26 +7,33 @@ includes a custom logging handler for integration with Python's logging
 framework.
 """
 
-import logging
 import os
 import threading
 import time
 import uuid
+from collections.abc import Mapping
 from pathlib import Path
-from typing import Any
+from typing import SupportsFloat, SupportsIndex, TypedDict, cast
 
 import pyarrow as pa
 import pyarrow.parquet as pq
 
-from hierachain.serialization import dumps_json
+from hierachain.config.serialization import dumps_json
 
 _lock = threading.Lock()
 _SCHEMA = pa.schema([("timestamp", pa.float64()), ("data", pa.string())])
 _ROW_GROUP_ROWS = 128
 _SEGMENT_ROWS = 1024
+
+
+class _LogRow(TypedDict):
+    timestamp: float
+    data: str
+
+
 # Each active segment is published as a complete, durable snapshot before ACK.
 # Only this bounded segment is rewritten; sealed segments are never rewritten.
-_writers: dict[Path, tuple[Path, list[dict[str, Any]]]] = {}
+_writers: dict[Path, tuple[Path, list[_LogRow]]] = {}
 
 
 def _normalize_path(path: str | Path) -> Path:
@@ -51,15 +58,16 @@ def _finish(path: Path) -> None:
     _writers.pop(path, None)
 
 
-def write_parquet_log(path: str | Path, record: dict[str, Any]) -> None:
+def write_parquet_log(path: str | Path, record: Mapping[str, object]) -> None:
     """Publish a complete segment snapshot and fsync it before returning.
 
     A failed append can have been published if directory fsync failed. In that
     case the segment is sealed, so later appends cannot overwrite uncertain data.
     """
     p = _normalize_path(path)
-    row = {
-        "timestamp": float(record.get("timestamp", time.time())),
+    timestamp = cast(str | bytes | bytearray | SupportsFloat | SupportsIndex, record.get("timestamp", time.time()))
+    row: _LogRow = {
+        "timestamp": float(timestamp),
         "data": dumps_json(record, default=str),
     }
     with _lock:
@@ -81,7 +89,7 @@ def write_parquet_log(path: str | Path, record: dict[str, Any]) -> None:
                 os.fsync(file.fileno())
             os.replace(temporary_path, final_path)
             _sync_directory(directory)
-        except Exception:
+        except (OSError, pa.ArrowException, TypeError, ValueError):
             _finish(p)
             raise
         finally:
@@ -103,32 +111,3 @@ def read_parquet_log(path: str | Path) -> pa.Table:
             return pa.Table.from_pylist([], schema=_SCHEMA)
         tables = [pq.read_table(file, schema=_SCHEMA) for file in files]
         return tables[0] if len(tables) == 1 else pa.concat_tables(tables)
-
-
-class ParquetLogHandler(logging.Handler):
-    def __init__(self, parquet_path: str | Path) -> None:
-        super().__init__()
-        self.parquet_path = _normalize_path(parquet_path)
-
-    def emit(self, record: logging.LogRecord) -> None:
-        try:
-            msg = self.format(record)
-            write_parquet_log(
-                self.parquet_path,
-                {
-                    "level": record.levelname,
-                    "logger": record.name,
-                    "message": msg,
-                    "created": record.created,
-                },
-            )
-        except (OSError, pa.ArrowException, ValueError, TypeError):
-            self.handleError(record)
-
-    def close(self) -> None:
-        try:
-            with _lock:
-                if self.parquet_path in _writers:
-                    _finish(self.parquet_path)
-        finally:
-            super().close()

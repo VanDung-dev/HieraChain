@@ -4,25 +4,30 @@ Poison Pill Test - CPU & Signature Stress Test.
 This test sends events designed to stress:
 - CPU-intensive signature verification
 - Malformed/invalid signature handling
-- Byzantine event rejection
+- Invalid event rejection
 - Resource exhaustion prevention
 """
 
-import time
-import random
-import threading
+import json
 import logging
-import nacl.signing
-import nacl.encoding
+import os
+import random
+import subprocess
+import threading
+import time
+import uuid
 from concurrent.futures import ThreadPoolExecutor, as_completed
+from pathlib import Path
 from typing import Any
 
+import nacl.encoding
+import nacl.signing
 import pytest
+
+from docker.stress.real_stress_client import DEFAULT_NODES
 from hierachain.security.verify.signature_verifier import SignatureVerifier
 
 logger = logging.getLogger(__name__)
-
-from docker.stress.real_stress_client import DEFAULT_NODES
 
 # Test configuration
 DEFAULT_CONFIG = {
@@ -64,10 +69,53 @@ def _build_recursive_dict(depth: int) -> dict:
     return result
 
 
-# Global test key for signing valid events
-TEST_SIGNING_KEY = nacl.signing.SigningKey.generate()
-TEST_VERIFY_KEY = TEST_SIGNING_KEY.verify_key
-TEST_SENDER_HEX = "0x" + TEST_VERIFY_KEY.encode(encoder=nacl.encoding.HexEncoder).decode()
+_SIGNING_KEY: nacl.signing.SigningKey | None = None
+_SENDER_HEX: str | None = None
+
+
+def _load_trusted_identity() -> dict[str, Any]:
+    override = os.getenv("HRC_STRESS_SIGNING_IDENTITY")
+    if override:
+        with open(override, encoding="utf-8") as handle:
+            return json.load(handle)
+
+    if os.getenv("K8S_NAMESPACE"):
+        result = subprocess.run(
+            [
+                "kubectl", "exec", "-n", os.environ["K8S_NAMESPACE"],
+                "hierachain-node-0", "--",
+                "cat", "/app/config/identity/identity.json",
+            ],
+            capture_output=True, text=True, timeout=15, check=False,
+        )
+        if result.returncode == 0 and result.stdout.strip():
+            return json.loads(result.stdout)
+    else:
+        try:
+            from docker.stress.docker_helper import run_docker_exec
+            output, error = run_docker_exec(
+                "hierachain-node1", ["cat", "/app/config/identity/identity.json"]
+            )
+        except Exception as exc:
+            output, error = "", str(exc)
+        if not error and output.strip():
+            return json.loads(output)
+
+    local_path = Path(__file__).resolve().parents[2] / "docker" / "nodes" / "node1" / "identity.json"
+    if local_path.is_file():
+        with local_path.open(encoding="utf-8") as handle:
+            return json.load(handle)
+
+    raise RuntimeError("No trusted node identity available for poison pill event signing")
+
+
+def _trusted_signer() -> tuple[nacl.signing.SigningKey, str]:
+    global _SIGNING_KEY, _SENDER_HEX
+    if _SIGNING_KEY is None:
+        identity = _load_trusted_identity()
+        _SIGNING_KEY = nacl.signing.SigningKey(bytes.fromhex(identity["signing_key"]))
+        _SENDER_HEX = "0x" + _SIGNING_KEY.verify_key.encode(encoder=nacl.encoding.HexEncoder).decode()
+    return _SIGNING_KEY, _SENDER_HEX
 
 
 def _canonicalize(data: dict) -> bytes:
@@ -77,6 +125,7 @@ def _canonicalize(data: dict) -> bytes:
 
 def generate_valid_event(entity_id: str) -> dict:
     """Generate a valid business event for testing with real signature."""
+    signing_key, sender_hex = _trusted_signer()
     event = {
         "entity_id": entity_id,
         "event_type": "business_operation",
@@ -85,13 +134,14 @@ def generate_valid_event(entity_id: str) -> dict:
             "status": "completed",
             "timestamp": int(time.time()),
         },
-        "sender": TEST_SENDER_HEX,
+        "sender": sender_hex,
+        "nonce": uuid.uuid4().hex,
+        "timestamp": time.time(),
     }
-    
-    # Sign the event
-    signature = TEST_SIGNING_KEY.sign(_canonicalize(event))
+
+    signature = signing_key.sign(_canonicalize(event))
     event["signature"] = "0x" + signature.signature.hex()
-    
+
     return event
 
 
@@ -112,6 +162,8 @@ def generate_poison_event(event_id: str, poison_type: str = "invalid_sig") -> di
             "poison_type": poison_type,
             "timestamp": int(time.time()),
         },
+        "nonce": uuid.uuid4().hex,
+        "timestamp": time.time(),
         "_is_poison": True,
         "_poison_type": poison_type,
     }
@@ -141,7 +193,7 @@ def generate_poison_event(event_id: str, poison_type: str = "invalid_sig") -> di
 class PoisonPillTest:
     """Poison pill stress test implementation."""
 
-    def __init__(self, config: dict | None = None):
+    def __init__(self, config: dict | None = None) -> None:
         self.config = config or DEFAULT_CONFIG.copy()
         self.valid_accepted = 0
         self.valid_rejected = 0
@@ -306,7 +358,7 @@ class TestPoisonPill:
             "chain_name": "stress_test",
         }
 
-    def test_valid_event_generation(self):
+    def test_valid_event_generation(self) -> None:
         """Test valid event generation."""
         event = generate_valid_event("test-1")
         assert event["entity_id"] == "test-1"
@@ -315,14 +367,14 @@ class TestPoisonPill:
         assert event["signature"].startswith("0x")
         assert len(event["signature"]) >= 66 # 0x + signature hex
 
-    def test_poison_event_generation(self):
+    def test_poison_event_generation(self) -> None:
         """Test poison event generation."""
         for poison_type in ["invalid_sig", "malformed", "oversized", "recursive"]:
             event = generate_poison_event(f"poison-{poison_type}", poison_type)
             assert event["_is_poison"]
             assert event["_poison_type"] == poison_type
 
-    def test_small_poison_test(self, small_config, require_live_nodes):
+    def test_small_poison_test(self, small_config, require_live_nodes) -> None:
         """Test small poison test completes."""
         test = PoisonPillTest(small_config)
         result = test.run_test()
@@ -332,7 +384,7 @@ class TestPoisonPill:
         assert result["valid_accepted"] + result["valid_rejected"] == result["valid_events"]
         assert result["poison_rejected"] + result["poison_accepted"] == result["poison_events"]
 
-    def test_poison_rejection(self, small_config, require_live_nodes):
+    def test_poison_rejection(self, small_config, require_live_nodes) -> None:
         """Test that poison events are rejected."""
         test = PoisonPillTest(small_config)
         result = test.run_test()
@@ -343,7 +395,7 @@ class TestPoisonPill:
         assert result["valid_acceptance_rate"] >= 0.6
         assert not result["security_breach"]
 
-    def test_valid_acceptance(self, small_config, require_live_nodes):
+    def test_valid_acceptance(self, small_config, require_live_nodes) -> None:
         """Test that valid events are accepted."""
         test = PoisonPillTest(small_config)
         result = test.run_test()
@@ -355,7 +407,7 @@ class TestPoisonPill:
         assert result["poison_rejected"] + result["poison_accepted"] == result["poison_events"]
 
     @pytest.mark.stress
-    def test_full_poison_test(self, require_live_nodes):
+    def test_full_poison_test(self, require_live_nodes) -> None:
         """Full poison test (marked as stress)."""
         test = PoisonPillTest(DEFAULT_CONFIG)
         result = test.run_test()
@@ -398,7 +450,7 @@ class TestPoisonPillAdmin:
             "chain_name": "stress_test",
         }
 
-    def test_admin_secure_rejection(self, admin_config, require_live_nodes):
+    def test_admin_secure_rejection(self, admin_config, require_live_nodes) -> None:
         """Test that API admin rejects 100% of poison events synchronously."""
         test = PoisonPillTest(admin_config)
         result = test.run_test()

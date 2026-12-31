@@ -14,20 +14,19 @@ HieraChain là ledger Python dành cho event nghiệp vụ. Sub-Chain theo domai
 ## Các khả năng đã triển khai
 
 * Bảng event Apache Arrow, truy vấn entity/event qua index và gom batch ordering bất đồng bộ.
-* Chữ ký Ed25519 với bản đồ khóa tin cậy do operator cấp, storage SQLite/PostgreSQL bền vững và journal ordering.
-* PoA mặc định; có thể cấu hình PoF với luân phiên validator. Thành phần BFT tách biệt với runtime MainChain/Sub-Chain.
-* REST, GraphQL, WebSocket, client Python đồng bộ/bất đồng bộ và công cụ CLI.
+* Chữ ký Ed25519 với bản đồ khóa tin cậy do operator cấp, storage SQLite/PostgreSQL/Redis bền vững và journal ordering. Event tự khai sender phải kèm chữ ký hợp lệ; certification từ chối event khai sender nhưng thiếu/sai chữ ký.
+* PoA mặc định; PoF cho phép nhiều node cùng thống nhất một MainChain, có bỏ phiếu quorum và tự động thay leader không hoạt động.
+* REST, WebSocket, client Python đồng bộ/bất đồng bộ và công cụ CLI.
 * Xác thực API key khi được bật, policy organization/channel, audit log và payload IPFS mã hóa AES-256-GCM tùy chọn.
 
 ## Giới hạn hiện tại
 
-* Tạo/xác minh ZK chỉ hỗ trợ mock phát triển; backend production chưa triển khai.
-* Đăng ký contract giữ implementation hoặc tham chiếu CID và metadata trong bộ nhớ tiến trình API. Thực thi contract và ghi private data trả HTTP 501 cho tài nguyên đã đăng ký, hoặc HTTP 404 nếu contract/collection không tồn tại, sau khi kiểm tra request và quyền truy cập.
-* Connector SAP/Oracle/Dynamics có sẵn yêu cầu `simulation_mode=True` và cung cấp fixture mô phỏng. Ứng dụng phải cung cấp adapter ERP thật.
-* Redis hỗ trợ adapter phụ trợ nhưng chưa làm backend block bền vững cho hierarchy.
-* Xác thực block PoF thông thường kiểm tra chữ ký leader; đường này chưa tự thu thập quorum nhiều bên hoặc cung cấp failover.
-* Subscription WebSocket nhận thông báo qua các hàm broadcast; ứng dụng phải nối các hàm này với event ledger và quá trình commit block.
-* Route REST cho event và contract nhận dữ liệu inline hoặc tham chiếu CID IPFS đã có. Ứng dụng phải chủ động upload payload off-chain; các route này chưa tự chuyển payload lớn lên IPFS.
+* Không có hệ thống zero-knowledge proof. Tính toàn vẹn dựa trên block có chữ ký và anchor Merkle; bật một cờ `HRC_*ZK*` cũ sẽ khiến ứng dụng không khởi động.
+* Không có thực thi contract và không có connector ERP. Ứng dụng tự cung cấp adapter ERP.
+* Dùng Redis làm storage ledger cần AOF fsync ở mỗi lần ghi và không eviction; ứng dụng từ chối khởi động với cấu hình khác. Các lệnh CLI cho chain và event cần SQLite hoặc PostgreSQL.
+* PoF chỉ áp dụng cho MainChain và cần hơn hai phần ba số thành viên hoạt động: ít nhất bốn node để chịu được một node dừng, với đồng hồ đã đồng bộ. Danh sách thành viên cố định sau khi đã lưu. Mỗi Sub-Chain chạy trên một node với PoA và không tự động chuyển node khi lỗi.
+* Subscription WebSocket nhận event khi ledger tiếp nhận event đó. Không có thông báo commit block; hãy đọc trạng thái event hoặc block để xác nhận đã commit.
+* Route REST cho event nhận dữ liệu inline hoặc tham chiếu CID IPFS đã có. Hãy gửi payload lớn tới route `payloads` trước; các route event không tự chuyển payload lớn lên IPFS.
 
 Xem [phạm vi tính năng](docs/vi/modules/hierarchical.md) và [phạm vi đồng thuận](docs/vi/workflows/consensus_mechanisms.md).
 
@@ -64,6 +63,7 @@ try:
     assert manager.create_sub_chain("supply_chain", "supply_chain")
     chain = manager.get_sub_chain("supply_chain")
     assert chain.register_entity("PROD-001", {"product": "sample"})
+    chain.flush_pending_and_finalize(timeout=10.0)
     assert manager.start_operation(
         "supply_chain", "PROD-001", "production_start", {"quantity": 100}
     )
@@ -103,9 +103,9 @@ Mở `http://localhost:2661/docs`. Kiểm tra `/api/ledger/ready` để xác nh�
 | Thành phần | Triển khai hiện tại |
 |------------|---------------------|
 | Python | 3.11, 3.12, 3.13, 3.14 |
-| Đồng thuận phân cấp | PoA / PoF; thành phần BFT riêng |
+| Đồng thuận phân cấp | PoA / PoF |
 | Chữ ký block | Ed25519, kể cả genesis |
-| Storage hierarchy | SQLite / PostgreSQL |
+| Storage hierarchy | SQLite / PostgreSQL / Redis có AOF |
 | Mã hóa off-chain | IPFS AES-256-GCM tùy chọn |
 
 ## Giấy phép

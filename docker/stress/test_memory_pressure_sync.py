@@ -6,15 +6,15 @@ and verifies that garbage collection and memory management mechanisms
 keep the node from experiencing OOM (Out Of Memory) conditions.
 """
 
-import time
-import threading
-import logging
 import gc
-import psutil
+import logging
 import os
+import threading
+import time
 from dataclasses import dataclass
 from typing import Optional
 
+import psutil
 import pytest
 
 logger = logging.getLogger(__name__)
@@ -31,12 +31,12 @@ class MemoryPressureSnapshot:
 
 
 class MemoryPressureSyncTest:
-    def __init__(self):
+    def __init__(self) -> None:
         self.process = psutil.Process(os.getpid())
         self.snapshots: list[MemoryPressureSnapshot] = []
         self.data_chunks: list[object] = []
         self.lock = threading.Lock()
-        self.running = False
+        self.running: bool = False
         self.worker_thread: Optional[threading.Thread] = None
 
     def _get_memory_mb(self) -> float:
@@ -86,7 +86,7 @@ class MemoryPressureSyncTest:
             logger.info(f"[Iter {iteration}] RSS: {rss_mb:.1f}MB, PyArrow: {pyarrow_mb:.1f}MB, GC: {gc_counts}")
 
     def _pressure_worker(self, interval_seconds: float = 0.5) -> None:
-        iteration = 0
+        iteration: int = 0
         while self.running:
             try:
                 self._load_pyarrow_data(chunk_size_mb=10.0)
@@ -125,7 +125,7 @@ class MemoryPressureSyncTest:
         return max(s.rss_mb for s in self.snapshots)
 
 
-def test_memory_pressure_no_oom():
+def test_memory_pressure_no_oom() -> None:
     test = MemoryPressureSyncTest()
     test.start()
     time.sleep(30)
@@ -144,7 +144,7 @@ def test_memory_pressure_no_oom():
     )
 
 
-def test_gc_effective_recovery():
+def test_gc_effective_recovery() -> None:
     test = MemoryPressureSyncTest()
     test.start()
     time.sleep(20)
@@ -168,7 +168,7 @@ def test_gc_effective_recovery():
     assert recovery_mb >= 0, "Memory should be recovered after GC"
 
 
-def test_memory_pressure_snapshot_integrity():
+def test_memory_pressure_snapshot_integrity() -> None:
     test = MemoryPressureSyncTest()
     test.start()
     time.sleep(15)
@@ -185,7 +185,7 @@ def test_memory_pressure_snapshot_integrity():
     assert timestamps == sorted(timestamps), "Snapshots should be chronological"
 
 
-def test_repeated_pressure_cycles():
+def test_repeated_pressure_cycles() -> None:
     test = MemoryPressureSyncTest()
 
     for cycle in range(3):

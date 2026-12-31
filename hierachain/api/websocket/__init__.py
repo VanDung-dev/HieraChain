@@ -7,7 +7,6 @@ This module provides WebSocket API endpoints for real-time communication with Hi
 from .builders import (
     WebSocketMessageBuilder,
     WebSocketMessageType,
-    build_block_added,
     build_event_message,
 )
 
@@ -19,7 +18,6 @@ from .handlers import (
 from .manager import (
     WebSocketConnection,
     WebSocketManager,
-    WebSocketMessage,
     WebSocketSubscription,
     ws_manager,
 )
@@ -41,7 +39,6 @@ __all__ = [
     'WebSocketManager',
     'WebSocketConnection', 
     'WebSocketSubscription',
-    'WebSocketMessage',
     'ws_manager',
     
     # Registry
@@ -55,7 +52,6 @@ __all__ = [
     # Message types
     'WebSocketMessageType',
     'WebSocketMessageBuilder',
-    'build_block_added',
     'build_event_message',
     
     # Handlers

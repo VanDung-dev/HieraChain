@@ -18,7 +18,6 @@ import httpx
 
 from .base_probe import BaseProbe, ProbeResult, parse_args, run_probe
 
-
 # Payloads that should be STORED but cause harm when RETRIEVED
 STORED_PAYLOADS = {
     "xss_script": [
@@ -99,7 +98,7 @@ STORE_ENDPOINTS = [
             "endpoint": "/api/business/channels/test-{idx}",
         }
     },
-    # business organization endpoints  
+    # business organization endpoints
     {
         "store": {
             "method": "POST",
@@ -113,28 +112,6 @@ STORE_ENDPOINTS = [
         "retrieve": {
             "method": "GET",
             "endpoint": "/api/business/organizations/test-org-{idx}",
-        }
-    },
-    # business contract endpoints
-    {
-        "store": {
-            "method": "POST",
-            "endpoint": "/api/business/contracts",
-            "body_template": {
-                "contract_id": "contract-{idx}",
-                "version": "1.0",
-                "implementation": "{payload}",
-                "metadata": {"description": "{payload}"}
-            }
-        },
-        "retrieve": {
-            "method": "POST",
-            "endpoint": "/api/business/contracts/execute",
-            "body_template": {
-                "contract_id": "contract-{idx}",
-                "event": {"event": "test", "entity_id": "e1"},
-                "context": {}
-            }
         }
     },
 ]
@@ -284,7 +261,7 @@ def _check_error_disclosure(
         result: ProbeResult,
     response: httpx.Response,
     phase: str
-):
+) -> None:
     """Check for sensitive error message disclosure."""
     if response.status_code >= 500:
         body = response.text[:500] if response.text else ""
@@ -318,7 +295,7 @@ def _analyze_stored_injection(
     retrieve_response: httpx.Response,
     category: str,
     payload: str
-):
+) -> None:
     """Analyze responses for stored injection vulnerabilities."""
     retrieve_body = retrieve_response.text[:2000] if retrieve_response.text else ""
     store_body = store_response.text[:1000] if store_response.text else ""
@@ -349,11 +326,11 @@ def _analyze_stored_injection(
 class StoredInjectionProbe(BaseProbe):
     """Probe for stored/second-order injection vulnerabilities."""
     
-    def __init__(self, base_url: str, api_key: str = None, timeout: float = 10.0):
+    def __init__(self, base_url: str, api_key: str | None = None, timeout: float = 10.0) -> None:
         super().__init__(base_url, api_key, timeout)
         self.payload_idx = 0
     
-    async def run(self):
+    async def run(self) -> None:
         """Run all stored injection tests."""
         async with httpx.AsyncClient(
             base_url=self.base_url,
@@ -374,7 +351,7 @@ class StoredInjectionProbe(BaseProbe):
         endpoint_config: dict[str, Any],
         category: str,
         payload: str
-    ):
+    ) -> None:
         """Test a single stored injection scenario."""
         store_config = endpoint_config["store"]
         retrieve_config = endpoint_config["retrieve"]

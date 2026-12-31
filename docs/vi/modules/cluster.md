@@ -1,6 +1,6 @@
 ---
 title: "Cluster Module"
-description: "Đồng bộ liên tầng và các kiểu dữ liệu thông điệp của cluster."
+description: "Đồng bộ chéo cấp giữa main chain và các sub-chain."
 icon: material/server-network
 ---
 
@@ -8,13 +8,11 @@ icon: material/server-network
 
 ## Tổng quan
 
-Module **Cluster** chứa runtime đồng bộ liên tầng và các kiểu dữ liệu dùng cho thông điệp cluster.
+Module **Cluster** chứa runtime đồng bộ chéo cấp dùng để neo proof của Sub-Chain lên MainChain.
 
 ---
 
-## Kiến trúc & Các thành phần chính
-
-Package hiện cung cấp hai khối chức năng nhỏ:
+## Kiến trúc và thành phần chính
 
 <div class="grid cards" markdown>
 
@@ -24,59 +22,81 @@ Package hiện cung cấp hai khối chức năng nhỏ:
 
     __File__: `cross_level_sync.py`
 
-    * Đồng bộ bằng chứng (proofs) giữa Main Chain và Sub-Chains.
-    * Đảm bảo tính toàn vẹn của cây phân cấp doanh nghiệp.
-
-*   :material-shield-lock:{ .lg .middle } __Kiểu dữ liệu thông điệp Lockdown__
-
-    ---
-
-    __File__: `lockdown_types.py`
-
-    * Định nghĩa thông điệp lockdown và quarantine có thể serialize.
-    * Cung cấp helper ký và xác thực HMAC.
+    * Đồng bộ proof giữa Main Chain và các Sub-Chain.
+    * Bảo đảm tính toàn vẹn của cây phân cấp doanh nghiệp.
 
 </div>
 
 ---
 
-## Sử dụng
+## Cách sử dụng
 
 `HierarchyManager` sở hữu instance `CrossLevelSyncManager` tùy chọn và dùng nó
-để đồng bộ metadata proof giữa main chain và sub-chain. Các kiểu dữ liệu trong
-`lockdown_types.py` chỉ là helper cho dữ liệu và chữ ký; chúng không triển khai
-bộ điều phối bỏ phiếu hoặc phong tỏa toàn cluster.
+để đồng bộ metadata proof giữa main chain và các sub-chain.
 
-Việc gửi proof của một Sub-Chain được tuần tự hóa trên chain đó trong lúc lấy
-tip hiện tại, kiểm tra anchor có sẵn, ghi event MainChain và xác minh đọc lại
-từ storage bền vững. Vì vậy các request đồng thời cho cùng tip sẽ dùng lại một
-proof anchor thay vì thêm bản trùng. Khóa này chỉ áp dụng trong một object
-Sub-Chain, không phải khóa phân tán giữa các tiến trình.
-
----
-
-## Chữ ký báo cáo Quarantine
-
-`QuarantineReport.compute_signature(secret_key)` tính HMAC-SHA256 trên mọi trường do `to_dict()` trả về, trừ `signature`: `msg_type`, `lockdown_type`, `node_id`, `timestamp`, `pending_event_ids`, `last_block_index`, `last_block_hash` và `total_pending`. Payload là JSON UTF-8 dạng gọn, sắp xếp khóa object, giữ nguyên Unicode và chỉ chấp nhận số hữu hạn. Thứ tự danh sách event được giữ nguyên và bảo vệ. Digest vẫn lấy 32 ký tự hex đầu tiên.
-
-Byte canonical dùng `hierachain.serialization.dumps_canonical_json(payload)`, tương đương `json.dumps(payload, sort_keys=True, ensure_ascii=False, allow_nan=False, separators=(",", ":")).encode("utf-8")` của thư viện chuẩn. Thành phần ký bên ngoài phải dùng cùng cách mã hóa. Chữ ký đã phát hành với cách biểu diễn float khác cần được ký lại từ dữ liệu tin cậy.
-
-Caller gán kết quả vào `report.signature`; `verify_signature(secret_key)` kiểm tra bằng phép so sánh thời gian hằng. Thay đổi bất kỳ trường báo cáo nào đều làm chữ ký sai. Round-trip JSON hoặc đổi thứ tự khóa object vẫn xác minh được. Chữ ký thiếu/sai định dạng và giá trị payload không được hỗ trợ trả `False`; ký timestamp không hữu hạn gây `ValueError`. `from_dict()` từ chối giá trị `msg_type` hoặc `lockdown_type` được cung cấp nhưng không mô tả báo cáo quarantine.
-
-Chữ ký tạo bằng payload cũ chỉ có ba trường bị từ chối. Cần tạo lại báo cáo từ dữ liệu tin cậy và ký payload đầy đủ; không fallback sang định dạng chữ ký cũ. Caller cung cấp và bảo vệ khóa bí mật dùng chung. Các helper không cấp khóa, kiểm tra độ mới của báo cáo hoặc tự xác thực báo cáo trong bộ điều phối runtime.
+Việc gửi proof cho một Sub-Chain được tuần tự hóa trên chain đó trong lúc chụp
+tip hiện tại, kiểm tra anchor đã tồn tại, ghi event MainChain và xác minh
+read-back bền vững. Các request đồng thời cho cùng một tip Sub-Chain vì vậy
+dùng lại một proof anchor thay vì thêm bản trùng. Khóa này cục bộ trong một
+object Sub-Chain, không phải khóa phân tán giữa các process.
 
 ---
 
 ## Liên quan
 
-*   [P2P Networking](./network.md)
-*   [Security Identity](./security.md)
-*   [Hierarchical Architecture](../architecture/hierarchy.md)
+*   [Neo proof từ xa](../workflows/proof-anchoring.md)
+*   [Bảo mật (Security)](./security.md)
+*   [Kiến trúc phân cấp](../architecture/hierarchy.md)
 
-## Trạng thái đồng bộ song song và tiếp nhận lockdown
+## Trạng thái đồng bộ song song
 
-`CrossLevelSyncManager.get_status()` giữ trạng thái đang chạy khi còn bất kỳ sync hoặc xử lý conflict nào trong nhóm tác vụ chồng lấn. Khi nhóm hoàn tất, trạng thái là `failed` nếu có tác vụ thất bại, ngược lại là `complete`. Tác vụ độc lập tiếp theo mở nhóm mới. `get_stats()` có `active_operations`; `reset()` gây `RuntimeError` khi còn công việc. Lỗi callback hoàn tất được ghi log và không đảo ngược proof đã commit.
+`CrossLevelSyncManager.get_status()` giữ trạng thái đang chạy khi còn bất kỳ sync hoặc xử lý conflict nào trong nhóm tác vụ chồng lấn. Khi nhóm hoàn tất, trạng thái là `failed` nếu có tác vụ thất bại, ngược lại là `complete`. Tác vụ độc lập tiếp theo mở nhóm mới. `get_stats()` trả về `SyncStats`, trong đó có `active_operations`; `reset()` gây `RuntimeError` khi còn công việc. Lỗi callback hoàn tất được ghi log và không đảo ngược proof đã commit.
 
-`LockdownMessage.verify_signature()` chỉ xác thực chữ ký. Trước khi xử lý thông điệp, dispatcher của ứng dụng phải gọi `LockdownMessageGuard.accept(message, secret_key)` và chỉ xử lý khi nhận `True`. Giữ một guard xuyên suốt các request. Guard kiểm tra chữ ký và timestamp hữu hạn, mặc định cho phép thông điệp cũ tối đa 60 giây hoặc đi trước 5 giây, đồng thời từ chối nguyên tử payload đã tiếp nhận, kể cả khi đổi giữa chữ ký đầy đủ và rút gọn. Có thể cấu hình `max_age`, `future_skew`, `max_entries`. Khi kho replay đầy, guard từ chối thông điệp mới đến lúc entries hết hạn; không đẩy entries còn hiệu lực ra ngoài. Chữ ký sai không chiếm dung lượng.
+`SyncResult.to_dict()` trả về `SyncResultSnapshot` gồm trạng thái, bộ đếm, thời gian thực hiện và state root trước và sau khi đồng bộ. Hãy đọc `success` và `error_message` trước. `HierarchyManager.submit_proof_to_main_chain(name)` dùng luồng này và trả về giá trị boolean.
 
-Repo chưa có dispatcher lockdown. Guard chỉ giữ trạng thái trong một process; không lưu qua restart hoặc chia sẻ giữa worker. Ứng dụng cần các bảo đảm này phải giữ trạng thái replay trong storage của dispatcher. Guard không kiểm tra tiếp nhận `QuarantineReport`.
+---
+
+## Neo proof lên main chain từ xa (đa thiết bị)
+
+Khi mỗi thiết bị chạy node riêng và giữ sub-chain của mình ở local, proof có thể neo lên một main chain trung tâm qua HTTP thay vì đường `CrossLevelSyncManager` trong tiến trình:
+
+* Nếu chỉ muốn neo lên main chain từ xa, node thiết bị tắt đồng bộ chéo cấp ở local (`HRC_CROSS_LEVEL_SYNC=false`) để proof không neo vào main chain local của nó.
+* `chain.submit_proof_to_remote_mainchain(client)` ký một anchor envelope bằng khóa ký block của node thiết bị (kèm phần đầu đã ký của block tip) và gửi tới `POST /internal/mainchain/anchors`. Receipt được lưu bền tại `data/<chain>/remote_anchor_receipt.json`; gửi lại cùng một tip là idempotent.
+* Node trung tâm kiểm chứng chữ ký envelope và chữ ký block theo `HRC_BLOCK_TRUSTED_KEYS_FILE`, ràng buộc tên sub-chain với thiết bị đầu tiên neo nó, và từ chối proof xung đột tại cùng block index cũng như index cũ hơn. Dữ liệu sub-chain ở lại trên thiết bị; main chain chỉ lưu anchor proof.
+* `GET /internal/mainchain/anchors/{sub_chain}/latest` trả receipt đã neo mới nhất để đối soát.
+
+```python
+from hierachain.config.settings import settings
+from hierachain.network.remote_anchor import RemoteMainChainClient
+
+client = RemoteMainChainClient(
+    settings.REMOTE_MAINCHAIN_URL,
+    api_key=settings.REMOTE_MAINCHAIN_API_KEY or None,
+)
+chain.submit_proof_to_remote_mainchain(client)
+```
+
+Cấu hình phía thiết bị dùng `HRC_REMOTE_MAINCHAIN_URL` và `HRC_REMOTE_MAINCHAIN_API_KEY`. Ở node trung tâm, public key ký block của thiết bị phải có trong `HRC_BLOCK_TRUSTED_KEYS_FILE` dưới block-signing key id của nó, và API key của caller cần quyền `proofs` kèm chain-access grant cho tên sub-chain.
+
+### Nhân chứng tự động và đối chiếu
+
+`HierarchyManager` chạy đối chiếu khoảng năm giây sau khi khởi động, rồi lặp lại sau mỗi `HRC_PROOF_SUBMISSION_INTERVAL` giây. Khi đặt `HRC_REMOTE_MAINCHAIN_URL`, MainChain đó là nhân chứng: mỗi lần chạy sẽ neo từng Sub-Chain có event mới sang đó, không ảnh hưởng việc neo ở local. Hãy chạy nhân chứng trên máy mà người vận hành sổ cái không kiểm soát.
+
+Mỗi lần chạy đóng các event đang chờ của MainChain vào một block và thực hiện các phép kiểm tra sau:
+
+* `stored_blocks`: mỗi chain mỗi lần đọc lại, xác minh và so sánh tối đa 200 block đã lưu với sổ cái đang chạy, theo vòng xoay. Vì vậy chỉnh sửa trong một chain dài chỉ được phát hiện khi vòng xoay đi tới block đó.
+* `main_chain`: mọi proof trên MainChain local phải khớp block của Sub-Chain tại index tương ứng.
+* `witness`: proof mới nhất ở nhân chứng phải khớp block của Sub-Chain tại index tương ứng, và nhân chứng phải còn giữ proof đã ghi trong receipt local.
+
+| Trạng thái | Ý nghĩa |
+|:-------|:--------|
+| `matched` | Các bản ghi khớp nhau |
+| `pending` | Có event chưa được neo, hoặc chưa có gì được lưu |
+| `unverified` | Không hoàn tất được phép kiểm tra, ví dụ nhân chứng không truy cập được hoặc từ chối yêu cầu |
+| `mismatch` | Các bản ghi không khớp; log lỗi được ghi ở mỗi lần chạy và không gửi thêm proof sang nhân chứng |
+
+`GET /api/admin/reconciliation` trả về kết quả gần nhất; `status` ở cấp ngoài cùng là trạng thái nghiêm trọng nhất. Node không tự dừng khi phát hiện không khớp.
+
+Anchor envelope chứa phần đầu block đã ký (index, thời gian, các hash, bên tạo và chữ ký) cùng metadata tóm tắt: loại domain, số block và số event, tên loại event trong các block gần đây. Envelope không chứa event, entity ID hay chi tiết event, vì vậy đừng đặt dữ liệu mật trong loại domain hoặc tên loại event. Nâng cấp nhân chứng trước các node neo sang đó: nhân chứng phiên bản cũ từ chối envelope chỉ có phần đầu block, và node báo `unverified` cho tới khi nhân chứng được nâng cấp.
+
+Phép kiểm tra tự động chỉ so sánh proof mới nhất ở nhân chứng; để kiểm toán độc lập, hãy so sánh toàn bộ proof trên MainChain của nhân chứng với sổ cái. Khi chuyển sang nhân chứng mới, hãy xóa `data/<chain>/remote_anchor_receipt.json`; nếu không, proof bị thiếu sẽ được báo là không khớp.

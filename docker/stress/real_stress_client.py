@@ -6,19 +6,30 @@ This replaces the simulation-based tests with real network requests.
 """
 
 import hashlib
+import json
 import logging
 import os
 import random
+import subprocess
 import threading
 import time
-from concurrent.futures import ThreadPoolExecutor, as_completed
+from _thread import LockType
+from collections.abc import Iterable, Mapping
+from concurrent.futures import Future, ThreadPoolExecutor, as_completed
 from dataclasses import dataclass, field
-from typing import Any
+from pathlib import Path
+from typing import cast
 
+import nacl.encoding
+import nacl.signing
 import requests
 import requests.exceptions
 from requests.adapters import HTTPAdapter
 from urllib3.util import Timeout
+
+from docker.scripts.generate_node_identities import validate_hospital_api_keys
+from hierachain.config.serialization import JSONValue
+from hierachain.security.verify.signature_verifier import SignatureVerifier
 
 logger = logging.getLogger(__name__)
 
@@ -35,10 +46,35 @@ REAL_REQUESTS = os.getenv("REAL_REQUESTS", "true").lower() == "true"
 # Default chain name for stress testing
 DEFAULT_CHAIN_NAME = os.getenv("STRESS_CHAIN_NAME", "stress_test")
 
+# Stress-generated events must be signed by a node identity trusted by production nodes.
+_STRESS_SIGNING_KEY: nacl.signing.SigningKey | None = None
+STRESS_SENDER_HEX: str | None = None
+
+
+def get_test_key(user_id: str) -> str:
+    path = os.getenv("HRC_API_KEYS_FILE")
+    if not path:
+        return ""
+    try:
+        records: object = json.loads(Path(path).read_text())
+    except (OSError, ValueError) as exc:
+        raise RuntimeError("Cannot read the stress API-key fixture") from exc
+    if not isinstance(records, dict):
+        raise RuntimeError("Stress API-key fixture must contain a JSON object")
+    matches: list[str] = []
+    for key, metadata in records.items():
+        if not isinstance(key, str) or not isinstance(metadata, dict):
+            raise RuntimeError("Stress API-key fixture must map keys to user records")
+        if metadata.get("user_id") == user_id:
+            matches.append(key)
+    if len(matches) > 1:
+        raise RuntimeError(f"Expected one stress key for {user_id}")
+    return matches[0] if matches else ""
+
 
 def get_auth_headers() -> dict[str, str]:
     """Use the same configured credential for HTTP and WebSocket stress clients."""
-    api_key = os.getenv("HRC_API_KEY", "")
+    api_key = os.getenv("HRC_API_KEY", "").strip() or get_test_key("stress-platform")
     return {os.getenv("HRC_API_KEY_NAME", "X-API-Key"): api_key} if api_key.strip() else {}
 
 
@@ -66,14 +102,72 @@ class StressTestResult:
     nodes: dict[str, NodeStatus] = field(default_factory=dict)
 
 
-def generate_event() -> dict[str, Any]:
+def _canonicalize_for_signing(data: Mapping[str, object]) -> bytes:
+    return SignatureVerifier.get_canonical_bytes(data)
+
+
+def _load_trusted_identity() -> dict[str, object]:
+    override = os.getenv("HRC_STRESS_SIGNING_IDENTITY")
+    if override:
+        with open(override, encoding="utf-8") as handle:
+            return json.load(handle)
+
+    if os.getenv("K8S_NAMESPACE"):
+        result = subprocess.run(
+            [
+                "kubectl", "exec", "-n", os.environ["K8S_NAMESPACE"],
+                "hierachain-node-0", "--",
+                "cat", "/app/config/identity/identity.json",
+            ],
+            capture_output=True, text=True, timeout=15, check=False,
+        )
+        if result.returncode == 0 and result.stdout.strip():
+            return json.loads(result.stdout)
+    else:
+        try:
+            from docker.stress.docker_helper import run_docker_exec
+            output, error = run_docker_exec(
+                "hierachain-node1", ["cat", "/app/config/identity/identity.json"]
+            )
+        except Exception as exc:
+            output, error = "", str(exc)
+        if not error and output.strip():
+            return json.loads(output)
+
+    local_path = Path(__file__).resolve().parents[2] / "docker" / "nodes" / "node1" / "identity.json"
+    if local_path.is_file():
+        with local_path.open(encoding="utf-8") as handle:
+            return json.load(handle)
+
+    raise RuntimeError("No trusted node identity available for stress event signing")
+
+
+def _get_stress_signer() -> tuple[nacl.signing.SigningKey, str]:
+    global _STRESS_SIGNING_KEY, STRESS_SENDER_HEX
+    if _STRESS_SIGNING_KEY is None or STRESS_SENDER_HEX is None:
+        identity = _load_trusted_identity()
+        signing_key = nacl.signing.SigningKey(bytes.fromhex(str(identity["signing_key"])))
+        _STRESS_SIGNING_KEY = signing_key
+        STRESS_SENDER_HEX = "0x" + signing_key.verify_key.encode(encoder=nacl.encoding.HexEncoder).decode()
+    return _STRESS_SIGNING_KEY, STRESS_SENDER_HEX
+
+
+def sign_event(event: dict[str, object]) -> dict[str, object]:
+    event.pop("signature", None)
+    signing_key, _ = _get_stress_signer()
+    signature = signing_key.sign(_canonicalize_for_signing(event))
+    event["signature"] = "0x" + signature.signature.hex()
+    return event
+
+
+def generate_event() -> dict[str, object]:
     """Generate a valid event for submission matching EventRequest schema."""
     event_id = hashlib.sha256(
         f"{time.time()}-{random.random()}".encode()
     ).hexdigest()[:16]
+    _, sender_hex = _get_stress_signer()
 
-    # Match EventRequest schema from hierachain.api.ledger.schemas
-    return {
+    event: dict[str, object] = {
         "entity_id": f"stress_entity_{event_id}",
         "event_type": "stress_test",
         "details": {
@@ -81,12 +175,12 @@ def generate_event() -> dict[str, Any]:
             "size": random.randint(100, 1000),
             "timestamp": time.time(),
         },
-        "sender": "0x" + "a" * 64,  # Simulated Ed25519 public key
-        "signature": "0x" + "b" * 128,  # Simulated signature
+        "sender": sender_hex,
     }
+    return sign_event(event)
 
 
-def _collect_worker_results(futures: list) -> None:
+def _collect_worker_results(futures: Iterable[Future[int]]) -> None:
     """Collect results from all worker futures.
 
     Args:
@@ -103,13 +197,13 @@ class RealStressClient:
         self,
         nodes: list[str] | None = None,
         timeout: float = 15.0,
-    ):
-        self.nodes = nodes or DEFAULT_NODES
-        self.timeout = timeout
+    ) -> None:
+        self.nodes: list[str] = nodes or DEFAULT_NODES
+        self.timeout: float = timeout
         self.node_status: dict[str, NodeStatus] = {}
-        self.lock = threading.Lock()
-        self.results = StressTestResult()
-        self.session = requests.Session()
+        self.lock: LockType = threading.Lock()
+        self.results: StressTestResult = StressTestResult()
+        self.session: requests.Session = requests.Session()
         
         # Each attempt must fit its request budget and expose actual cluster failures.
         adapter = HTTPAdapter(pool_connections=150, pool_maxsize=150, max_retries=0)
@@ -130,7 +224,7 @@ class RealStressClient:
             port = int(parts[1]) if len(parts) > 1 else 2661
             if port == 80:
                 continue
-            node_id = parts[0]
+            node_id: str = parts[0]
             pod_name = node_id.split(".", 1)[0]
             if pod_name.startswith("hierachain-node-") and pod_name.removeprefix("hierachain-node-").isdigit():
                 node_id = f"node{int(pod_name.removeprefix('hierachain-node-')) + 1}"
@@ -139,13 +233,8 @@ class RealStressClient:
 
     def preflight_auth(self) -> None:
         """Abort before load or chaos if a node rejects the configured credential."""
-        unauthenticated_k8s_test = (
-            os.getenv("HRC_STRESS_ENV") == "k8s"
-            and os.getenv("HRC_ENV") == "test"
-            and os.getenv("HRC_AUTH_ENABLED", "true").lower() == "false"
-        )
-        if not get_auth_headers() and not unauthenticated_k8s_test:
-            raise RuntimeError("Set HRC_API_KEY to a provisioned stress key before sending requests")
+        if not get_auth_headers():
+            raise RuntimeError("Set HRC_API_KEY or provision stress-platform before sending requests")
         try:
             for node_id, status in self.node_status.items():
                 response = self.session.get(f"{status.url}/api/ledger/chains", timeout=self.timeout)
@@ -154,8 +243,53 @@ class RealStressClient:
                         f"Authentication preflight failed on {node_id}: HTTP {response.status_code}; "
                         "check key permissions and active lockout before retrying"
                     )
+            self._preflight_chain_management()
         except requests.RequestException as exc:
             raise RuntimeError("Authentication preflight could not reach all configured nodes") from exc
+        finally:
+            self.session.close()
+
+    def _preflight_chain_management(self) -> None:
+        """Fail fast if the configured key cannot create chains required by stress tests."""
+        probe_chain = "__hrc_stress_preflight__"
+        for node_id, status in self.node_status.items():
+            response = self.session.post(
+                f"{status.url}/api/ledger/chains/{probe_chain}/create",
+                params={"chain_type": "generic"},
+                timeout=self.timeout,
+                headers={"Connection": "close"},
+            )
+            if response.status_code in (200, 201):
+                continue
+            if response.status_code == 403:
+                raise RuntimeError(
+                    f"Chain-management preflight failed on {node_id}: HTTP 403; "
+                    "the configured key needs chains, chains:manage, events, and proofs permissions"
+                )
+            raise RuntimeError(
+                f"Chain-management preflight failed on {node_id}: HTTP {response.status_code}; "
+                "check key permissions before running stress tests"
+            )
+
+    def preflight_hospital_auth(self) -> None:
+        path = os.getenv("HRC_API_KEYS_FILE")
+        if not path:
+            raise RuntimeError("Mount the hospital test API-key fixture in the stress runner")
+        keys = validate_hospital_api_keys(Path(path), os.getenv("HRC_API_KEY", "").strip())
+        issuer = self.node_status["node1"].url
+        header = os.getenv("HRC_API_KEY_NAME", "X-API-Key")
+        try:
+            for user, key in keys.items():
+                response = self.session.get(
+                    f"{issuer}/api/ledger/chains", headers={header: key}, timeout=self.timeout,
+                )
+                if response.status_code != 200:
+                    raise RuntimeError(
+                        f"Issuer rejected {user}: HTTP {response.status_code}. "
+                        "If the fixture changed, recreate the API containers or roll out the StatefulSet."
+                    )
+        except requests.RequestException as exc:
+            raise RuntimeError("Issuer is unreachable during hospital credential preflight") from exc
         finally:
             self.session.close()
 
@@ -186,7 +320,7 @@ class RealStressClient:
         return _results
 
     @staticmethod
-    def _parse_chain_list(data: Any) -> list:
+    def _parse_chain_list(data: object) -> list[object]:
         if isinstance(data, list):
             return data
         if isinstance(data, dict):
@@ -195,7 +329,7 @@ class RealStressClient:
         return []
 
     def _do_submit_event(
-        self, status: NodeStatus, chain_name: str, event: dict, timeout: float | None = None,
+        self, status: NodeStatus, chain_name: str, event: dict[str, object], timeout: float | None = None,
     ) -> bool:
         start = time.time()
         response = self.session.post(
@@ -212,8 +346,9 @@ class RealStressClient:
                 self.results.events_submitted += 1
                 return True
             status.error_count += 1
-            status.last_error = f"HTTP {response.status_code}: {response.text[:100]}"
+            status.last_error = f"HTTP {response.status_code}: {response.text[:200]}"
             self.results.failed_requests += 1
+            logger.error("Event submit failed on %s: HTTP %s %s", status.node_id, response.status_code, response.text[:200])
             return False
 
     def wait_for_nodes(self, timeout: float = 30.0, min_healthy: int | None = None) -> bool:
@@ -233,11 +368,11 @@ class RealStressClient:
 
         deadline = time.monotonic() + timeout
         while time.monotonic() < deadline:
-            healthy = 0
+            healthy: int = 0
             for status in self.node_status.values():
                 status.is_healthy = False
             for node_id in self.node_status:
-                remaining = deadline - time.monotonic()
+                remaining: float = deadline - time.monotonic()
                 if remaining <= 0:
                     break
                 if self.check_health(node_id, timeout=min(3.0, self.timeout, remaining)):
@@ -254,7 +389,7 @@ class RealStressClient:
     def submit_event(
         self,
         node_id: str,
-        event: dict[str, Any],
+        event: dict[str, object],
         chain_name: str = DEFAULT_CHAIN_NAME,
         timeout: float | None = None,
     ) -> bool:
@@ -273,14 +408,15 @@ class RealStressClient:
                     pass
             with self.lock:
                 status.error_count += 1
-                status.last_error = str(e)
+                status.last_error = str(e)[:200]
                 self.results.failed_requests += 1
+            logger.error("Event submit exception on %s: %s", node_id, str(e)[:200])
             return False
 
     def submit_secure_event(
         self,
         chain_name: str = DEFAULT_CHAIN_NAME,
-        event_data: dict[str, Any] = None,
+        event_data: dict[str, object] | None = None,
         node_id: str | None = None
     ) -> bool:
         """
@@ -328,7 +464,7 @@ class RealStressClient:
             logger.error(f"Secure event EXCEPTION on {node_id}: {e}")
             return False
 
-    def get_chain_status(self, node_id: str) -> dict[str, Any] | None:
+    def get_chain_status(self, node_id: str) -> JSONValue:
         """Get blockchain status from a node."""
         status = self.node_status.get(node_id)
         if not status:
@@ -341,7 +477,7 @@ class RealStressClient:
                 timeout=self.timeout,
             )
             if response.status_code == 200:
-                return response.json()
+                return cast(JSONValue, response.json())
         except requests.RequestException:
             pass
         return None
@@ -353,21 +489,13 @@ class RealStressClient:
             return False
 
         try:
-            # Match CreateChainRequest schema from hierachain.api.ledger.schemas
-            participants = ["node1", "node2", "node3", "node4"]
-                
-            payload = {
-                "chain_type": "generic",
-                "participants": participants
-            }
             response = self.session.post(
                 f"{status.url}/api/ledger/chains/{chain_name}/create",
-                json=payload,
+                params={"chain_type": "generic"},
                 timeout=self.timeout,
                 headers={"Connection": "close"}
             )
-            # 200/201 = Created, 409 = Already exists (treat as success)
-            if response.status_code in (200, 201, 409):
+            if response.status_code in (200, 201):
                 return True
             
             logger.warning(f"Create chain failed on {node_id}: {response.status_code} {response.text[:200]}")
@@ -410,6 +538,21 @@ class RealStressClient:
         except (requests.RequestException, ValueError, TypeError) as e:
             logger.debug("Chain verification request failed on %s: %s", node_id, e)
             return False
+
+    def wait_for_chain(
+        self,
+        node_id: str,
+        chain_name: str = DEFAULT_CHAIN_NAME,
+        timeout: float = 60.0,
+    ) -> bool:
+        deadline = time.monotonic() + timeout
+        while True:
+            if self.verify_chain_exists(node_id, chain_name):
+                return True
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                return False
+            time.sleep(min(1.0, remaining))
 
     def run_flood_test(
         self,
@@ -468,7 +611,7 @@ class RealStressClient:
         Returns:
             Number of events sent.
         """
-        local_count = 0
+        local_count: int = 0
         while time.time() - start_time < duration:
             node_id = self._select_random_healthy_node()
             if not node_id:

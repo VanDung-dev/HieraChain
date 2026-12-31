@@ -1,6 +1,6 @@
 ---
 title: "Security Module"
-description: "Overview of the multi-layer security system: MSP, Policy Engine, Key Management and ZK Proofs."
+description: "Overview of the multi-layer security system: API authentication, key management, sanitization and ledger integrity."
 icon: material/shield-lock
 ---
 
@@ -8,11 +8,11 @@ icon: material/shield-lock
 
 ## Overview
 
-The security module provides identity helpers, access-control policies, sanitization and signed ledger integrity. HTTP scope checks, organization policies and direct Python calls have different enforcement paths. The optional ZK interfaces currently provide development mocks; production ZK is unimplemented.
+The security module provides API-key authentication, key management, sanitization and signed ledger integrity. HTTP scope checks and direct Python calls have different enforcement paths.
 
-## Six security areas
+## Five security areas
 
-The design groups protections into six areas that work together:
+The design groups protections into five areas that work together:
 
 <div class="grid cards" markdown>
 
@@ -20,14 +20,14 @@ The design groups protections into six areas that work together:
 
     ---
 
-    Identity management (MSP), API key authentication, and attribute-based access control (ABAC).
+    API key authentication and route-level permission checks.
     [:octicons-arrow-right-24: Details](../security/authorization-access-control.md)
 
 *   :material-lock-alert:{ .lg .middle } __Secure logging__
 
     ---
 
-    Structured JSON logs with sanitization and sensitive-field redaction. Audit verification uses the separate `AuditLogger` and a trusted manifest.
+    Structured JSON logs with sanitization and sensitive-field redaction.
     [:octicons-arrow-right-24: Details](../security/lockdown-logging.md)
 
 *   :material-shield-check:{ .lg .middle } __Integrity and guard__
@@ -48,15 +48,8 @@ The design groups protections into six areas that work together:
 
     ---
 
-    Ed25519 key providers, IPFS AES-GCM encryption and internal MSP certificates. MSP does not implement X.509 or mTLS.
+    Ed25519 key providers, node identity loading and IPFS AES-GCM encryption.
     [:octicons-arrow-right-24: Details](../security/encryption-keys.md)
-
-*   :material-brain:{ .lg .middle } __Zero-knowledge proofs__
-
-    ---
-
-    Development mocks for testing ZK proof flows; production proving and verification are unimplemented.
-    [:octicons-arrow-right-24: Details](../security/decentralized-zkp.md)
 
 </div>
 
@@ -64,7 +57,7 @@ The design groups protections into six areas that work together:
 
 The runtime applies these checks in their respective paths:
 
-* Inspect API payload/rate limits, Redis failures, ordering event-pool/RAM limits and storage error logs. The API has no CPU/RAM `ResourceGuardMiddleware`.
+* The API limits request size and rate, and each ordering service limits its pending events. There is no CPU or memory limit; set one at deployment.
 * Signed blocks are checked against operator-approved creator keys; consensus-message checks depend on the selected component.
 * IPFS uploads encrypt by default. SQL ledger storage does not automatically encrypt all stored event details; configure storage encryption and access controls at deployment.
 
@@ -73,13 +66,11 @@ The runtime applies these checks in their respective paths:
 Main settings live in `hierachain/config/settings.py`:
 
 * `AUTH_ENABLED` turns API authentication on or off.
-* `HRC_ENABLE_ZK_PROOFS` enables the ZK verification path; it does not provide a production backend. See [ZK scope](../security/decentralized-zkp.md).
 
 ## Related
 
 *   [Security Architecture](../architecture/security.md)
-*   [P2P Network Security](./network.md)
-*   [Monitoring and Alerts](./monitoring.md)
+*   [Remote proof anchor](../workflows/proof-anchoring.md)
 
 ## Structured log field redaction
 

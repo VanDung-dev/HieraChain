@@ -4,17 +4,17 @@ Provides low-level socket communication with the local Docker daemon to inspect,
 stop, start, pause, and check resource usage of container instances.
 """
 
-import json
-import socket
 import http.client
-import os
-import subprocess
+import json
 import logging
+import os
+import socket
+import subprocess
 
 logger = logging.getLogger(__name__)
 
 class DockerSocketClient:
-    def __init__(self, socket_path="/var/run/docker.sock"):
+    def __init__(self, socket_path: str="/var/run/docker.sock") -> None:
         self.socket_path = socket_path
 
     def request(self, method: str, path: str, body=None) -> tuple[int, str]:
@@ -24,6 +24,7 @@ class DockerSocketClient:
         conn.sock = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
         try:
             conn.sock.connect(self.socket_path)
+            conn.sock.settimeout(18)
             headers = {"Content-Type": "application/json"}
             conn.request(method, path, body=json.dumps(body) if body else None, headers=headers)
             res = conn.getresponse()
@@ -59,6 +60,7 @@ class DockerSocketClient:
             status, data = self.request("POST", f"/v1.41/containers/{container_name}/exec", {
                 "AttachStdout": True,
                 "AttachStderr": True,
+                "Tty": True,
                 "Cmd": cmd,
                 "User": "root"
             })
@@ -66,8 +68,13 @@ class DockerSocketClient:
                 return status, f"Failed to create exec: {data}"
             exec_id = json.loads(data)["Id"]
             
-            status, data = self.request("POST", f"/v1.41/exec/{exec_id}/start", {"Detach": False, "Tty": False})
-            return status, data
+            status, data = self.request("POST", f"/v1.41/exec/{exec_id}/start", {"Detach": False, "Tty": True})
+            if status != 200:
+                return status, data
+            status, execution = self.request("GET", f"/v1.41/exec/{exec_id}/json")
+            if status != 200 or json.loads(execution).get("ExitCode") != 0:
+                return 500, data or "Docker exec exited with an error"
+            return 200, data
         except Exception as e:
             return 500, str(e)
 
@@ -75,7 +82,7 @@ class DockerSocketClient:
 # Global client instance
 _socket_client = None
 
-def get_docker_client():
+def get_docker_client() -> DockerSocketClient:
     global _socket_client
     if _socket_client is None:
         _socket_client = DockerSocketClient()
@@ -152,3 +159,17 @@ def run_docker_exec(container_name: str, cmd: list[str]) -> tuple[str, str]:
             return "", f"Docker socket exec failed: status={status}, data={data}"
     except Exception as e:
         return "", str(e)
+
+
+def run_node_exec(node_id: str, command: list[str]) -> tuple[str, str]:
+    namespace = os.getenv("K8S_NAMESPACE")
+    if not namespace:
+        return run_docker_exec(f"hierachain-{node_id}", command)
+    index = int(node_id.removeprefix("node")) - 1
+    result = subprocess.run(
+        ["kubectl", "exec", "-n", namespace, f"hierachain-node-{index}", "--", *command],
+        capture_output=True, text=True, timeout=20,
+    )
+    if result.returncode:
+        return "", result.stderr.strip() or f"kubectl exec exited {result.returncode}"
+    return result.stdout, ""

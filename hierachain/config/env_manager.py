@@ -12,11 +12,15 @@ Usage:
     init_env_config()
 """
 
+import logging
 import os
 import sys
 from pathlib import Path
+from typing import TypedDict
 
 from dotenv import load_dotenv
+
+logger = logging.getLogger(__name__)
 
 # Constants
 ENV_FILE = Path(".env")
@@ -27,7 +31,7 @@ HRC_PREFIX = "HRC_"
 _WARNING_ENV_VAR = "HRC_WARNING_SHOWN"
 
 # Default Product configuration - loaded from .env.HRC.example file
-# PostgreSQL is the default; startup falls back to SQLite when it is unavailable.
+# PostgreSQL is the default; startup fails when it is unavailable.
 # See hierachain/adapters/database/ for available adapters.
 
 
@@ -104,23 +108,6 @@ def get_current_env_from_os() -> str | None:
     return os.getenv('HRC_ENV') or os.getenv('ENV')
 
 
-def validate_no_conflict(env_file: Path) -> list[str]:
-    """
-    Validate that new config doesn't conflict with existing settings.
-    
-    Returns list of warnings (empty if no conflicts)
-    """
-    warnings = []
-    
-    current_env = get_current_env(env_file)
-    if current_env and current_env != 'product':
-        warnings.append(
-            f"Existing HRC_ENV='{current_env}' will be overridden to 'product'"
-        )
-    
-    return warnings
-
-
 def ensure_product_example(env_example_file: Path | None = ENV_EXAMPLE_FILE) -> bool:
     """
     Ensure .env.HRC.example file exists with Product configuration.
@@ -192,25 +179,18 @@ def get_env_file_path() -> Path:
     return Path(env_file_path)
 
 
-def print_missing_config_warning():
-    """Print warning message about missing configuration."""
-    # Only print warning once (using env var to work across uvicorn processes)
+def print_missing_config_warning() -> None:
+    """Log warning message about missing configuration."""
+    # Only warn once (using env var to work across uvicorn processes)
     if os.getenv(_WARNING_ENV_VAR):
         return
     os.environ[_WARNING_ENV_VAR] = "1"
-    
-    print("=" * 60, file=sys.stderr)
-    print("WARNING: No HieraChain configuration found!", file=sys.stderr)
-    print("=" * 60, file=sys.stderr)
-    print(file=sys.stderr)
-    print("To configure HieraChain for production, please:", file=sys.stderr)
-    print("  1. Copy '.env.HRC.example' to '.env':", file=sys.stderr)
-    print("     cp .env.HRC.example .env", file=sys.stderr)
-    print("  2. Review and customize the configuration in '.env'", file=sys.stderr)
-    print("  3. Restart the application", file=sys.stderr)
-    print(file=sys.stderr)
-    print("Alternatively, set HRC_ENV=dev for development mode.", file=sys.stderr)
-    print("=" * 60, file=sys.stderr)
+
+    logger.warning(
+        "No HieraChain configuration found! To configure HieraChain for production, "
+        "copy '.env.HRC.example' to '.env', review and customize it, then restart "
+        "the application. Alternatively, set HRC_ENV=dev for development mode."
+    )
 
 
 def init_env_config(
@@ -274,8 +254,16 @@ def init_env_config(
     return example_created
 
 
+class EnvStatus(TypedDict):
+    env_file_exists: bool
+    has_hrc_config: bool
+    current_env: str | None
+    auto_config_enabled: bool
+    example_file_exists: bool
+
+
 # Convenience function for CLI usage
-def status(env_file: Path = ENV_FILE) -> dict:
+def status(env_file: Path = ENV_FILE) -> EnvStatus:
     """
     Get status of environment configuration.
     

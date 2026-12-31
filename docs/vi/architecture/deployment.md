@@ -1,6 +1,6 @@
 ---
 title: Kiến trúc Triển khai (Deployment Architecture)
-description: Mô hình triển khai HieraChain, cấu hình mạng ZMQ, tài nguyên Kubernetes và giới hạn vận hành hiện tại.
+description: Mô hình triển khai HieraChain, cấu hình mạng, tài nguyên Kubernetes và giới hạn vận hành hiện tại.
 icon: material/server-network
 ---
 
@@ -8,20 +8,19 @@ icon: material/server-network
 
 ## Giới hạn runtime
 
-Một process API khởi tạo `HierarchyManager` gồm MainChain và các Sub-Chain đã đăng ký. MainChain/Sub-Chain dùng PoA hoặc PoF; engine BFT là thành phần riêng cần tích hợp rõ ràng. Chỉ triển khai bốn replica API không tạo PBFT finality hoặc failover leader. Xem [Phạm vi đồng thuận](../workflows/consensus_mechanisms.md).
+Một process API khởi tạo `HierarchyManager` gồm MainChain và các Sub-Chain đã đăng ký. Production dùng PoA với một writer cho mỗi chain, hoặc PoF khi nhiều node cùng giữ một MainChain ([Lớp liên kết PoF trên PoA](../consensus/pof-linking.md)). Cấu hình chia sẻ dưới quyền bên phát hành bằng `HRC_FEDERATION_CHANNEL`. [Thiết lập PoF](../consensus/pof.md) · [Phạm vi đồng thuận](../workflows/consensus_mechanisms.md)
+
+Với một ledger production, `docker/docker-compose.single-writer.yml` chạy một API writer cùng PostgreSQL và volume journal bền vững. Định tuyến lưu lượng ledger đến writer này. Hai môi trường stress Compose và Kubernetes bốn node dùng ledger riêng cho từng node.
 
 ## Mạng và cấu hình
 
 | Cấu hình | Mặc định runtime | Mục đích |
 |----------|------------------|----------|
-| `HRC_API_PORT` | `2661` | API REST, GraphQL và WebSocket |
-| `HRC_P2P_PORT` | `5555` | Transport ZeroMQ; manifest container ghi đè |
-| `HRC_PEERS` | Rỗng | Seed peer phân tách dấu phẩy; `peer-id@host:port` định danh peer |
-| `HRC_P2P_ENABLED` | `true` | Khởi động lớp mạng trong lifecycle API |
+| `HRC_API_PORT` | `2661` | API REST và WebSocket |
 
 Dùng `python -m hierachain` hoặc `hrc node start`. Cấp identity riêng, trusted block key, API key production và credential SQL trước khi khởi động. Phản hồi health là liveness; readiness dùng `/api/ledger/ready`. Lưu bền database và journal `data/` từng node. Registry SQL dùng chung không loại bỏ yêu cầu quyền sở hữu writer của journal ordering.
 
-Terminate HTTPS và cấu hình giới hạn truy cập công khai ở gateway. Giới hạn P2P trong mạng dự kiến. `ProductionSettings` đặt `P2P_TRUST_POLICY = "strict"` và `P2P_REQUIRE_SIGNATURES = True`, nhưng luồng khởi động P2P hiện tại của API chỉ truyền seed node và transport key vào `NetworkClient`, không nối hai cấu hình này vào runtime đó. Chỉ đặt các giá trị này không kích hoạt strict peer trust hoặc xác minh chữ ký message trong runtime API. IPFS tùy chọn cần daemon và encryption key thật dài 32 byte. Xem [Triển khai an toàn](../how-to/secure-deployment.md) và [Cấu hình](../reference/config.md).
+Kết thúc HTTPS và cấu hình giới hạn truy cập công khai ở gateway. IPFS tùy chọn cần daemon và khóa mã hóa 32 byte. Xem [Triển khai an toàn](../how-to/secure-deployment.md) và [Cấu hình](../reference/config.md).
 
 ## Tài nguyên Kubernetes
 

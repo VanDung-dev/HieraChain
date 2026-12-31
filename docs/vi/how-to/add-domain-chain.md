@@ -8,7 +8,7 @@ icon: material/source-branch-plus
 
 ## Mục đích
 
-Dùng Python `HierarchyManager` để tạo `DomainChain`, hoặc dùng REST để tạo `SubChain` generic, sau đó ghi sự kiện và gửi proof. Luồng Python cung cấp kiểm tra hợp lệ của `DomainChain` và hành vi participant 2PC.
+Tạo Sub-Chain bằng Python `HierarchyManager` hoặc bằng REST, sau đó ghi sự kiện và gửi proof. Cả hai cách đều tạo `DomainChain`, có kiểm tra thao tác, endpoint cho entity và hỗ trợ 2PC.
 
 ## Yêu cầu
 
@@ -44,15 +44,16 @@ ok = manager.create_sub_chain("supply_chain", domain_type="supply_chain")
 assert ok, "Sub-chain name already exists?"
 chain = manager.get_sub_chain("supply_chain")
 assert chain.register_entity("PROD-001", {"batch": "BATCH-001"})
+chain.flush_pending_and_finalize(timeout=10.0)
 
 # 3. Record a domain operation/event
-manager.start_operation(
+assert manager.start_operation(
     sub_chain_name="supply_chain",
     entity_id="PROD-001",
     operation_type="production_start",
     details={"batch": "BATCH-001"}
 )
-manager.complete_operation(
+assert manager.complete_operation(
     sub_chain_name="supply_chain",
     entity_id="PROD-001",
     operation_type="production_start",
@@ -63,22 +64,23 @@ manager.complete_operation(
 chain.flush_pending_and_finalize(timeout=10.0)
 assert manager.submit_proof_to_main_chain("supply_chain")
 
-# 5. System overview
-print(manager.get_system_overview())
+# 5. Consistency between the chains
+print(manager.validate_cross_chain_consistency())
 manager.close()
 ```
 
-Ghi chú: Các phương thức ở trên bám sát `hierachain/hierarchical/hierarchy_manager/base.py`:
+Ghi chú: Các phương thức ở trên bám sát `hierachain/hierarchical/hierarchy_manager/`:
 
-* `create_sub_chain(name, domain_type, metadata=None)`
-* `start_operation(...)`, `complete_operation(...)`
-* `submit_proof_to_main_chain(sub_chain_name)`
+* `create_sub_chain(name, domain_type, metadata=None)` — `chain_ops.py`
+* `start_operation(...)`, `complete_operation(...)` — `transaction_ops.py`
+* `submit_proof_to_main_chain(sub_chain_name)` — `transaction_ops.py`
+* `close()` — `base.py`
 
 ## Cách 2: Dùng REST API Ledger
 
 Giả sử API server đã chạy tại `http://localhost:2661`:
 
-Endpoint REST tạo lớp `SubChain` cơ sở và mặc định `chain_type` là `generic`; endpoint này không tạo `DomainChain`. Dùng cách Python ở trên khi cần kiểm tra hợp lệ của `DomainChain` hoặc hành vi participant 2PC.
+Endpoint REST tạo `DomainChain` với loại domain lấy từ query parameter tùy chọn `chain_type` (mặc định `generic`). Khi bật xác thực, thêm header `X-API-Key` vào mỗi request; tạo chain cần quyền `chains` và `chains:manage`.
 
 ```bash
 # 1. Create sub-chain (POST)

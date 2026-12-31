@@ -3,22 +3,24 @@ Stress test script to verify Rate Limiting (DoS protection).
 Sends a high volume of requests to trigger 429 Too Many Requests.
 """
 
-import asyncio
 import argparse
+import asyncio
 import sys
 import time
-import httpx
 from collections import Counter
+
+import httpx
+
 from .base_probe import BaseProbe, ProbeResult
 
 
 class RateLimitStressProbe(BaseProbe):
-    def __init__(self, base_url, api_key=None, timeout=10.0, total_requests=100, concurrency=10):
+    def __init__(self, base_url, api_key=None, timeout=10.0, total_requests=100, concurrency=10) -> None:
         super().__init__(base_url, api_key, timeout)
         self.total_requests = total_requests
         self.concurrency = concurrency
 
-    async def run(self):
+    async def run(self) -> None:
         print(f"[*] Starting Rate Limit Stress Test against {self.base_url}...", file=sys.stderr)
         print(f"[*] Configuration: {self.total_requests} requests, concurrency={self.concurrency}", file=sys.stderr)
         
@@ -88,7 +90,7 @@ def custom_parse_args():
     
     return parser.parse_args()
 
-async def run_custom_probe():
+async def run_custom_probe() -> None:
     args = custom_parse_args()
     probe = RateLimitStressProbe(
         base_url=args.base_url, 

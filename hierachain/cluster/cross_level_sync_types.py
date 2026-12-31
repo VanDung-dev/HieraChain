@@ -7,12 +7,11 @@ bidirectional sync between MainChain and Sub-chains.
 import time
 from dataclasses import dataclass, field
 from enum import Enum
-from typing import Any
+from typing import NotRequired, TypedDict
 
 
 class CrossLevelSyncStatus(Enum):
     IDLE = "idle"
-    SYNCING_DOWN = "syncing_down"
     SYNCING_UP = "syncing_up"
     VERIFYING = "verifying"
     RESOLVING_CONFLICT = "resolving_conflict"
@@ -21,9 +20,7 @@ class CrossLevelSyncStatus(Enum):
 
 
 class SyncDirection(Enum):
-    MAINCHAIN_TO_SUBCHAIN = "mainchain_to_subchain"
     SUBCHAIN_TO_MAINCHAIN = "subchain_to_mainchain"
-    BIDIRECTIONAL = "bidirectional"
 
 
 class ConflictResolutionStrategy(Enum):
@@ -45,7 +42,7 @@ class SyncConflict:
     resolved: bool = False
     resolution: str = ""
 
-    def to_dict(self) -> dict[str, Any]:
+    def to_dict(self) -> dict[str, str | int | float | bool]:
         return {
             "conflict_id": self.conflict_id,
             "source_chain": self.source_chain,
@@ -70,7 +67,7 @@ class CrossLevelSyncRequest:
     proof_required: bool = True
     timestamp: float = field(default_factory=time.time)
 
-    def to_dict(self) -> dict[str, Any]:
+    def to_dict(self) -> dict[str, str | int | float | bool]:
         return {
             "request_id": self.request_id,
             "source_chain_id": self.source_chain_id,
@@ -81,6 +78,21 @@ class CrossLevelSyncRequest:
             "proof_required": self.proof_required,
             "timestamp": self.timestamp,
         }
+
+
+class ProofAnchorConflict(ValueError):
+    pass
+
+
+class SyncResultSnapshot(TypedDict):
+    success: bool
+    blocks_synced: NotRequired[int]
+    conflicts_found: NotRequired[int]
+    conflicts_resolved: NotRequired[int]
+    error_message: str
+    duration_seconds: NotRequired[float]
+    state_root_before: NotRequired[str]
+    state_root_after: NotRequired[str]
 
 
 @dataclass
@@ -94,7 +106,7 @@ class SyncResult:
     state_root_before: str = ""
     state_root_after: str = ""
 
-    def to_dict(self) -> dict[str, Any]:
+    def to_dict(self) -> SyncResultSnapshot:
         return {
             "success": self.success,
             "blocks_synced": self.blocks_synced,

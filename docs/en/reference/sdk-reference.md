@@ -6,7 +6,7 @@ icon: material/language-python
 
 # Python SDK Reference
 
-The HieraChain Python SDK provides synchronous and asynchronous clients for submitting events and reading data. Source: `hierachain/sdk/client.py`.
+The HieraChain Python SDK provides synchronous and asynchronous clients for submitting events and reading data. The implementations are in `hierachain/sdk/client.py` and `hierachain/sdk/async_client.py`. Response types are defined in `hierachain/sdk/types.py`.
 
 ### 1. Client Initialization
 
@@ -14,7 +14,7 @@ The SDK provides 2 methods depending on needs: **Sync** and **Async**.
 Both accept the `HieraChainClientConfig` object as a profile.
 
 ```python
-from hierachain.sdk.client import HieraChainClientConfig, HieraChainClient
+from hierachain.sdk import HieraChainClient, HieraChainClientConfig
 
 # Client Configuration
 config = HieraChainClientConfig(
@@ -26,21 +26,35 @@ config = HieraChainClientConfig(
 
 ### Main Methods
 
-#### `submit_event(chain_name: str, event_data: dict[str, Any]) -> EventResult`
+#### `submit_event(chain_name: str, event_data: dict[str, T]) -> EventResult`
 
-Submit a new event to a specific sub-chain.
+Submit a new event to a specific Sub-Chain. The dictionary can contain mixed field types that can be encoded as JSON. For production, prepare a [signed request](api-ledger.md#signing-event-requests).
 
-*   **Example**: `client.submit_event("supply_chain", {"entity_id": "P001", "event_type": "check"})`
+The returned `EventResult.event_id` identifies the accepted event. The Ledger submission response supplies no `status` field, so `EventResult.status` defaults to `"unknown"`. Use the [Ledger status endpoint](api-ledger.md#event-status-and-proof-receipts) to confirm that the event has reached `ordered`.
 
-#### `get_block(chain_name: str, index_or_hash: str | int, resolve_cid: bool = False) -> dict`
+*   **Example**: `client.submit_event("supply_chain", signed_event)`
 
-Get detailed information about a block.
+#### `get_block(chain_name: str, index_or_hash: str | int, resolve_cid: bool = False) -> JSONObject`
+
+Get detailed information about a block as a JSON object. `JSONObject` is defined in `hierachain/config/serialization.py`.
 
 *   **resolve_cid**: If `True`, the SDK asks the API to resolve `details_cid`. The API must have IPFS enabled; otherwise the CID remains unresolved.
+
+#### `upload_payload(chain_name: str, details: Mapping[str, object], metadata: Mapping[str, object] | None = None) -> JSONObject`
+
+Ask the API to encrypt `details` and store them on IPFS. The result holds `details_cid`, `details_nonce` and `details_metadata`, ready to include in an event.
 
 #### `get_node_status() -> NodeStatus`
 
 Get system status from API Admin. Returns an object containing `version`, `uptime`, `chains_active`, etc.
+
+#### `get_chain_stats(chain_name: str) -> ChainStats`
+
+Read the block and event counts for a chain. The response can also include `proof_count` and `registered_sub_chains`.
+
+#### `submit_proof(chain_name: str) -> JSONObject`
+
+Submit a Sub-Chain proof and return the JSON receipt containing the verified block hash and indices.
 
 #### `trace_entity(entity_id: str, chain_name: str | None = None, resolve_cid: bool = False) -> EntityTrace`
 
@@ -50,22 +64,29 @@ Entity IDs are percent-encoded as one URL path segment. `health_check()` uses th
 
 ---
 
+### Authorize a federated copy
+
+Both clients expose `authorize_federated_copy(copy, operation, encrypted_artifact, issuer_public_key) -> SignedUseDecision`. Pass a `FederatedCopy` containing the signed publication and grant, the encrypted artifact as `bytes`, and the issuer's trusted Ed25519 public key as a hex string. The operation is `view` or `import`.
+
+The client checks the artifact digest and sends a fresh challenge to the issuer. It verifies the response signature and binds the decision to that challenge, the signed records and the requested operation. Call again before each managed use, including after reconnecting. An offline issuer, revoked grant, withdrawn publication or local verification error leaves the operation unauthorized. The SDK neither fetches the artifact nor caches an authorization.
+
 ### Example: Off-chain Storage (IPFS)
 
-When submitting events with large or sensitive data, HieraChain recommends using IPFS. The SDK supports transparent querying:
+This example asks the API to encrypt and store a JSON payload on its IPFS daemon, then submits an event with the returned `details_cid`, `details_nonce` and `details_metadata` to a development node that accepts unsigned events. For production, [sign the request](api-ledger.md#signing-event-requests) before submitting it. Reads with `resolve_cid=True` ask the API server to fetch and decrypt the referenced payload. The API must have IPFS enabled.
 
 ```python
-# 1. Submit event with CID from IPFS (uploaded beforehand)
-client.submit_event("supply_chain", {
-    "entity_id": "LARGE-DOC-001",
-    "event_type": "document_notarization",
-    "details_cid": "QmXoypizjW3WknFiJnKLwHCnL72vedxjQkDDP1mXWo6uco",
-    "details_nonce": "00112233445566778899aabb"
-})
+metadata = {"content_type": "application/json"}
 
-# 2. Query and auto-decrypt data
-block = client.get_block("supply_chain", 100, resolve_cid=True)
-# The 'details' field in the event will contain data loaded from IPFS
+with HieraChainClient(config) as client:
+    reference = client.upload_payload(
+        "supply_chain", {"document_id": "LARGE-DOC-001", "pages": 24}, metadata,
+    )
+    result = client.submit_event("supply_chain", {
+        "entity_id": "LARGE-DOC-001",
+        "event_type": "document_notarization",
+        **reference,
+    })
+    print(result.event_id)
 ```
 
 ### Error Handling
@@ -81,7 +102,7 @@ from hierachain.sdk.exceptions import (
 )
 
 try:
-    client.submit_event(...)
+    client.submit_event("supply_chain", signed_event)
 except LockdownError:
     # Logic to handle when system is temporarily halted for maintenance/security
     pass
@@ -97,7 +118,7 @@ with HieraChainClient(config) as client:
 
 For a web server or FastAPI application, use the async client:
 ```python
-from hierachain.sdk.client import HieraChainAsyncClient
+from hierachain.sdk import HieraChainAsyncClient
 
 async def read_node_status(config: HieraChainClientConfig) -> None:
     async with HieraChainAsyncClient(config) as async_client:
@@ -110,7 +131,7 @@ async def read_node_status(config: HieraChainClientConfig) -> None:
 The SDK retries network failures and uses a circuit breaker to limit requests when the API is unavailable:
 
 #### a. Auto-retry (Exponential Backoff)
-Read requests (`GET`) retry transport failures and HTTP 5xx with `initial_delay * (backoff_multiplier ^ attempt)`, up to `max_retries = 5` times by default. A non-2xx response returned to the client raises `HieraChainAPIError` with its `status_code`; returned 3xx and 4xx responses are not retried. Sync and async clients follow redirects for unauthenticated `GET`, `HEAD`, and `OPTIONS` requests. They disable redirects for those methods when `X-API-Key` is configured, and for `POST` requests. Submission requests are sent once, including after a timeout or 503, because the server has no idempotency contract.
+Read requests (`GET`) retry transport failures and HTTP 5xx with `initial_delay * (backoff_multiplier ^ attempt)`, up to `max_retries = 5` times by default. A non-2xx response returned to the client raises `HieraChainAPIError` with its `status_code`; returned 3xx and 4xx responses are not retried. Sync and async clients follow redirects for unauthenticated `GET`, `HEAD`, and `OPTIONS` requests. They disable redirects for those methods when `X-API-Key` is configured, and for `POST` requests. The SDK sends `POST` once, including on timeout or HTTP 503. To retry a Sub-Chain event manually, reuse its explicit `event_id`, original `timestamp` and unchanged event content.
 
 #### b. Circuit Breaker
 Fail-fast operation (prioritizes early error reporting):
@@ -123,8 +144,10 @@ If the Node server returns the `X-Lockdown-Mode: true` header or HTTP `503 Servi
 
 ### 3. Data Interaction
 
+The example below assumes a development node that accepts unsigned events.
+
 ```python
-# Submit Event for transaction
+# Submit an event
 result = client.submit_event("supply_chain", {
     "entity_id": "user_sysadmin",
     "event_type": "update_config"

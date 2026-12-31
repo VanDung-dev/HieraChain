@@ -17,27 +17,40 @@ Step-by-step guide to adding a new endpoint to HieraChain's FastAPI router (Ledg
 
 ```python
 class PingRequest(BaseModel):
-  message: str
+    message: str
+
 
 class PingResponse(BaseModel):
-  ok: bool
-  echo: str
+    ok: bool
+    echo: str
 ```
 
 ## Step 2: Add Handler in Router
 
-* Open `hierachain/api/ledger/router.py`.
-* Import the schema (if any) and add a route to `APIRouter(prefix="/api/ledger", ...)`.
-
-Example (descriptive):
+* Create a module next to the existing ones, such as `hierachain/api/ledger/ping.py`, with its own router. If the endpoint belongs to an existing group, add the route to that module instead (`chains.py`, `events.py`, `entities.py`).
 
 ```python
+from fastapi import APIRouter
+
+from hierachain.api.ledger.schemas import PingRequest, PingResponse
+
+router = APIRouter(tags=["HieraChain"])
+
+
 @router.post("/ping", response_model=PingResponse)
-async def ping(req: PingRequest):
-  return PingResponse(ok=True, echo=req.message)
+async def ping(req: PingRequest) -> PingResponse:
+    return PingResponse(ok=True, echo=req.message)
 ```
 
-Tip: use existing DI (e.g. `Depends(get_hierarchy_manager)`) if the endpoint needs chain system access.
+* Register the router in `hierachain/api/ledger/router.py`, which adds the `/api/ledger` prefix:
+
+```python
+from hierachain.api.ledger.ping import router as ping_router
+
+ledger_router.include_router(ping_router)
+```
+
+For ledger access, use `Depends(get_hierarchy_manager)` from `hierachain/api/ledger/depds.py`. With authentication enabled, the server checks that every request has a valid key, but not what the key may do: add `Depends(require_chain_read)` or `Depends(require_chain_write)` from `hierachain/api/ledger/access.py` to routes that read or write a Sub-Chain.
 
 ## Step 3: Run Server and Quick Test
 
@@ -61,14 +74,14 @@ If API key authentication is enabled (production), add the header per `settings.
 
 ## Step 4: Documentation Linking
 
-* Update `zensical.toml` to add this guide to the Guides section (if not already).
-* Cross-link from API module/Reference page.
+* Describe the endpoint in `docs/en/reference/api-ledger.md` and `docs/vi/reference/api-ledger.md`.
+* Add a new page to the navigation in both `zensical.toml` and `zensical.vi.toml`.
 
 ## Extension Notes
 
 * Use clear path names, parameters, and response models.
 * Handle errors with `HTTPException` (400/404/500) and transparent messages.
-* Write tests (pytest) if the endpoint has important logic.
+* Write tests with `pytest` for the new behavior.
 
 ## Related
 

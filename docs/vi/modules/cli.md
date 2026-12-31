@@ -37,7 +37,7 @@ Dùng để khởi tạo và theo dõi cấu trúc phân cấp của các chuỗ
     *   Hierarchy manager hiện tại gắn sub-chain vào `main`; yêu cầu parent lồng tên khác sẽ bị từ chối rõ ràng.
 
 *   **`hrc chain list`**: Liệt kê toàn bộ các chuỗi hiện có và số lượng block của chúng.
-*   **`hrc chain submit-proof`**: Hiện trả exit code khác 0. Dùng endpoint REST gửi proof có xác thực và SQL storage bền vững.
+*   **`hrc chain submit-proof <chain_name>`**: Neo block mới nhất của sub-chain lên MainChain. Lệnh cần storage SQLite hoặc PostgreSQL bền vững và trả exit code khác 0 khi proof không được chấp nhận. Với MainChain dùng PoF, lệnh có thể báo proof đang chờ tới lượt của node này.
 
 ### Nhóm lệnh `event` (Quản lý Sự kiện)
 
@@ -47,6 +47,7 @@ Dùng để ghi và truy vấn các hoạt động kinh doanh.
 
     *   *Tham số*: `<chain_name>`, `[start_operation|complete_operation|quality_check|status_change]`
     *   *Option*: `--entity-id` (Bắt buộc), `--details` (Chuỗi JSON mô tả chi tiết sự kiện).
+    *   `quality_check` cần `result` và `status_change` cần `status` trong `--details`; lệnh không tự điền kết quả.
 
 *   **`hrc event show`**: Hiển thị lịch sử sự kiện trong một chuỗi.
 
@@ -59,9 +60,16 @@ Dùng để tạo và kiểm tra các cặp khóa Ed25519 cho Validator.
 *   **`hrc key generate`**: Tạo cặp khóa trong file mới với mode `0600` trên hệ POSIX. Không ghi đè file đã có và không in khóa bí mật.
 
     *   *Option*: `--output` (Mặc định: `validator_key.json`), `--format` (`json` hoặc `hex`). File hex ghi khóa bí mật ở dòng đầu và khóa công khai ở dòng thứ hai.
+    *   `--node-id` (kèm `--msp-id` nếu cần) ghi node identity đầy đủ cho `HRC_VALIDATOR_IDENTITY` và in mục tương ứng cho `HRC_BLOCK_TRUSTED_KEYS_FILE`.
 
 *   **`hrc key show`**: Hiển thị thông tin khóa từ file (che dấu khóa bí mật).
 *   **`hrc key verify`**: Kiểm tra tính hợp lệ của cặp khóa (khớp giữa khóa công khai và bí mật).
+*   **`hrc key create-api-key`**: Tạo API key và thêm vào file key của server. Key chỉ được in một lần ra standard output; server đang chạy nạp key từ request kế tiếp.
+
+    *   *Option*: `--user-id` (Bắt buộc), `--permission`/`-p` (Bắt buộc, lặp lại được), `--expires-in-days`, `--file` (Mặc định: `HRC_API_KEYS_FILE`).
+    *   Quyền: `events`, `chains`, `chains:manage`, `proofs`, `admin`, `organizations:manage`, `channels:manage`, `federation:access`, `federation:manage`, `all`.
+
+*   **`hrc key revoke-api-key`**: Thu hồi mọi key của `--user-id`, hoặc một key nhập qua prompt ẩn. Các server đang chạy dùng chung revocation store từ chối key ngay.
 
 ### Nhóm lệnh `node` (Quản lý Node)
 
@@ -72,6 +80,13 @@ Dùng để vận hành node API.
     *   *Option*: `--host`, `--port`, `--reload` (Dành cho phát triển). Option toàn cục `--config` chọn cấu hình node được nạp trước khi khởi chạy.
 
 *   **`hrc node init`**: Khởi tạo thư mục dữ liệu và cấu hình mặc định cho node mới.
+*   **`hrc node backup`**: Sao chép thư mục dữ liệu của node đã dừng, identity, khóa tin cậy, file API key và `.env` vào một thư mục trống, kèm manifest SHA-256. Bản sao không được mã hóa.
+
+    *   *Option*: `--data-dir` (Mặc định: `data`), `--out` (Bắt buộc).
+
+*   **`hrc node restore`**: Kiểm tra bản sao lưu rồi chép vào thư mục dữ liệu trống. File nằm ngoài thư mục dữ liệu được đặt trong `external/`. Xem [Độ bền dữ liệu và phục hồi sau sự cố](../how-to/disaster-recovery.md).
+
+    *   *Option*: `--backup` (Bắt buộc), `--data-dir` (Mặc định: `data`), `--verify/--no-verify`.
 
 ### Nhóm lệnh `verify` (Kiểm định)
 
@@ -82,7 +97,7 @@ Công cụ dành cho kiểm toán viên để kiểm tra tính toàn vẹn của
 
 Cả hai lệnh nhận `--db` (đường dẫn/URL SQLite hoặc URL PostgreSQL; nếu bỏ qua thì dùng cơ sở dữ liệu đã cấu hình). `verify signatures` còn nhận `--limit` để chỉ kiểm tra N block gần nhất trong từng chain. Sự kiện đã ký cần khóa công khai trong `details.public_key` hoặc `details.sender_public_key` để xác minh.
 
-Các lệnh này kiểm tra block đã lưu. Lệnh tạo chain và event dùng registry bền vững của `HierarchyManager` và khôi phục các sub-chain đã đăng ký từ SQLite hoặc PostgreSQL đã cấu hình ở mỗi lần chạy. Việc sắp thứ tự event dùng journal bền vững riêng của từng sub-chain.
+Các lệnh này kiểm tra block đã lưu. Lệnh tạo chain và event dùng registry bền vững của `HierarchyManager` và khôi phục các sub-chain đã đăng ký từ SQLite hoặc PostgreSQL đã cấu hình ở mỗi lần chạy. Việc sắp thứ tự event dùng journal bền vững riêng của từng sub-chain. Mỗi thời điểm chỉ một tiến trình giữ journal, nên hãy dừng API server dùng cùng thư mục dữ liệu trước, hoặc dùng REST API của server đó.
 
 ---
 
@@ -104,11 +119,11 @@ hrc --config ./my_data/config.yaml chain create supply_chain --name logistics_01
 # Start production of entity ITEM-99
 hrc --config ./my_data/config.yaml event add logistics_01 start_operation --entity-id ITEM-99 --details '{"line": "A1"}'
 
+# Anchor the chain on the MainChain
+hrc --config ./my_data/config.yaml chain submit-proof logistics_01
+
 # Start the API with the same node configuration
 hrc --config ./my_data/config.yaml node start
-
-# Submit proofs through the authenticated REST API backed by durable SQL storage
-curl -X POST -H "X-API-Key: $HRC_API_KEY" http://localhost:2661/api/ledger/chains/logistics_01/submit-proof
 ```
 
 ### 3. Kiểm định an toàn dữ liệu

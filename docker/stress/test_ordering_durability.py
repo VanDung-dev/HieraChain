@@ -1,5 +1,5 @@
 """
-Ordering + TransactionJournal Durability Stress Test.
+Ordering and event journal durability stress test.
 
 Measures pipeline durability: journal → queue → batch → certify → block → store.
 
@@ -8,7 +8,7 @@ Environment:
   - K8s: can delete pod via kubectl
 
 Scenarios:
-  1. Throughput with fsync=true vs false (overhead comparison)
+  1. Throughput with durable journaling enabled
   2. Kill container mid-way, restart, verify journal replay
   3. Batch size impact on throughput
 """
@@ -24,7 +24,6 @@ import time
 import uuid
 
 import pytest
-import requests
 
 from docker.stress.real_stress_client import (
     REAL_REQUESTS,
@@ -70,18 +69,6 @@ pytestmark = pytest.mark.skipif(
 DURABLE_CHAIN = os.getenv("DURABLE_CHAIN_NAME", "durability_stress_test")
 
 
-def _first_healthy_request(
-    client: RealStressClient, method: str, path: str, **kwargs
-) -> requests.Response | None:
-    for nid, st in client.node_status.items():
-        if st.is_healthy:
-            try:
-                return client.session.request(method, f"{st.url}{path}", **kwargs)
-            except Exception:
-                continue
-    return None
-
-
 def get_event_count(
     client: RealStressClient,
     node_id: str,
@@ -89,8 +76,7 @@ def get_event_count(
 ) -> int:
     """Get total event count of chain.
 
-    Retries on non-200 to handle load-balanced K8s gateways
-    where a request may land on a pod without the chain.
+    Retries while the selected hospital is recovering.
     """
     status = client.node_status.get(node_id)
     if not status:
@@ -113,26 +99,18 @@ def get_event_count(
 
 
 def create_durable_chain(client: RealStressClient) -> bool:
-    """Create chain for durability test."""
-    participants = list(client.node_status.keys())
-    resp = _first_healthy_request(
-        client, "POST", f"/api/ledger/chains/{DURABLE_CHAIN}/create",
-        params={"chain_type": "generic"},
-        json={"participants": participants},
-        timeout=10,
-    )
-    return resp is not None and resp.status_code in (200, 201, 409)
+    return client.create_chains_on_nodes(DURABLE_CHAIN)
 
 
 class TestOrderingThroughput:
     """Measure ordering pipeline throughput."""
 
     @pytest.fixture(autouse=True)
-    def setup(self):
+    def setup(self) -> None:
         self.client = RealStressClient()
         if not self.client.wait_for_nodes(timeout=30):
             pytest.skip("No nodes available")
-        create_durable_chain(self.client)
+        assert create_durable_chain(self.client)
 
     def _run_throughput_test(self, duration: int, label: str) -> dict:
         """Run throughput test and return metrics."""
@@ -143,8 +121,8 @@ class TestOrderingThroughput:
         before_events = get_event_count(self.client, node_id)
 
         end_time = time.time() + duration
-        sent = 0
-        failed = 0
+        sent: int = 0
+        failed: int = 0
         latencies = []
 
         while time.time() < end_time:
@@ -180,7 +158,7 @@ class TestOrderingThroughput:
 
         return results
 
-    def test_fsync_enabled_throughput(self):
+    def test_fsync_enabled_throughput(self) -> None:
         """Measure throughput with fsync=true (default)."""
         results = self._run_throughput_test(duration=20, label="fsync=true")
         assert results["sent"] > 0
@@ -203,8 +181,8 @@ class TestOrderingThroughput:
     def _poll_event_count(self, node_id: str, before: int, burst: int) -> int:
         wait = 120  # Increased to 120s to ensure robustness in virtualized K8s environments
         deadline = time.time() + wait
-        anchor = before
-        peak = before
+        anchor: int = before
+        peak: int = before
         while time.time() < deadline:
             time.sleep(3)
             after = get_event_count(self.client, node_id)
@@ -219,7 +197,7 @@ class TestOrderingThroughput:
     def _run_burst(self, node_id: str, burst: int) -> dict:
         before = get_event_count(self.client, node_id)
         start = time.time()
-        committed_submissions = 0
+        committed_submissions: int = 0
         for _ in range(burst * 10):
             if self.client.submit_event(node_id, generate_event(), chain_name=DURABLE_CHAIN):
                 committed_submissions += 1
@@ -232,7 +210,7 @@ class TestOrderingThroughput:
             "elapsed": round(time.time() - start, 3),
         }
 
-    def test_batch_size_effect(self):
+    def test_batch_size_effect(self) -> None:
         """Send events with different burst rates to observe batch behavior."""
         node_id = next(
             (nid for nid, s in self.client.node_status.items() if s.is_healthy),
@@ -269,11 +247,11 @@ class TestJournalDurability:
     """Test TransactionJournal recovery after crash."""
 
     @pytest.fixture(autouse=True)
-    def setup(self):
+    def setup(self) -> None:
         self.client = RealStressClient()
         if not self.client.wait_for_nodes(timeout=30):
             pytest.skip("No nodes available")
-        create_durable_chain(self.client)
+        assert create_durable_chain(self.client)
 
     def _kill_node(self, node_id: str) -> None:
         container_name = f"hierachain-{node_id}"
@@ -327,7 +305,7 @@ class TestJournalDurability:
         except Exception as e:
             logger.warning("Could not fetch chains: %s", e)
 
-    def test_kill_recovery_no_data_loss(self):
+    def test_kill_recovery_no_data_loss(self) -> None:
         """SIGKILL a node with a journaled event and verify replay exactly once."""
         if os.environ.get("K8S_NAMESPACE"):
             pytest.skip("This recovery proof checks the Docker Compose PostgreSQL volume")
@@ -338,6 +316,9 @@ class TestJournalDurability:
         node_id = healthy[0]
         chain_name = f"recovery_crash_{uuid.uuid4().hex[:12]}"
         assert self.client.create_chain(node_id, chain_name), f"Could not create {chain_name}"
+        assert self.client.wait_for_chain(node_id, chain_name, timeout=30), (
+            f"Chain {chain_name} was not visible after creation"
+        )
 
         status = self.client.node_status[node_id]
         import psycopg
@@ -368,8 +349,10 @@ class TestJournalDurability:
             )
             assert self.client.wait_for_nodes(timeout=60), "Cluster did not recover after SIGKILL"
             self._log_chains_after_recovery(node_id)
-            assert self.client.verify_chain_exists(node_id, chain_name), (
-                f"Recovered node did not expose chain {chain_name}"
+            status = self.client.node_status.get(node_id)
+            assert self.client.wait_for_chain(node_id, chain_name, timeout=60), (
+                f"Recovered node did not expose chain {chain_name}: "
+                f"{status.last_error if status else 'unknown node'}"
             )
 
             deadline = time.time() + 60
@@ -388,13 +371,13 @@ class TestOrderingBackpressure:
     """Test backpressure when event pool is full."""
 
     @pytest.fixture(autouse=True)
-    def setup(self):
+    def setup(self) -> None:
         self.client = RealStressClient()
         if not self.client.wait_for_nodes(timeout=30):
             pytest.skip("No nodes available")
-        create_durable_chain(self.client)
+        assert create_durable_chain(self.client)
 
-    def test_high_concurrency_flood(self):
+    def test_high_concurrency_flood(self) -> None:
         """Flood with many concurrent workers to test backpressure."""
         healthy = [nid for nid, s in self.client.node_status.items() if s.is_healthy]
         if not healthy:

@@ -8,7 +8,7 @@ icon: material/numeric
 
 ## 1. Overview
 
-The versioning module defines the release version for HieraChain. It formats a structured version tuple into a standard string following PEP 440 specifications, keeping Core, API, SDK, and CLI components synchronized on release metadata.
+The versioning module defines the release version for HieraChain. It formats a structured version tuple into a standard string and keeps Core, API, SDK, and CLI components synchronized on release metadata.
 
 ## 2. Version tuple structure
 
@@ -31,7 +31,7 @@ The tuple elements represent:
 The module provides formatting helpers to convert the tuple into a standard version string:
 
 * `final` releases omit the suffix, producing clean semantic strings such as `0.2.0`.
-* Pre-release levels append standard PEP 440 suffixes, such as `-alpha1` or `-beta2`.
+* Pre-release levels append a suffix, such as `-alpha1` or `-beta2`.
 * `dev` levels use `.devN` when serial is positive, or `.dev` when serial is zero.
 
 ## 4. Usage in code

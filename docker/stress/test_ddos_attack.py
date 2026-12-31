@@ -7,9 +7,11 @@ This test simulates a Distributed Denial of Service (DDoS) attack by:
 3. Verifying if the system triggers protection mechanisms (e.g., rate limiting).
 """
 
-import pytest
 import logging
 import time
+
+import pytest
+
 from docker.stress.real_stress_client import (
     RealStressClient,
     run_real_stress_test,
@@ -28,7 +30,7 @@ class TestDDoSAttack:
     """DDoS Attack simulation scenarios."""
 
     @pytest.mark.stress
-    def test_ddos_flood_attack(self):
+    def test_ddos_flood_attack(self) -> None:
         """
         Simulate a high-volume flood attack.
         Target: 100 events/sec across 10 workers for 20 seconds.
@@ -56,7 +58,7 @@ class TestDDoSAttack:
         print(f"  System Resilience:   {success_rate*100:.1f}%")
 
     @pytest.mark.stress
-    def test_multi_node_targeted_attack(self):
+    def test_multi_node_targeted_attack(self) -> None:
         """
         Simulate a targeted attack on specific nodes.
         """

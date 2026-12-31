@@ -3,8 +3,9 @@ Concrete domain-specific event implementations for HieraChain Ledger.
 """
 
 import time
-from typing import Any
+from collections.abc import Mapping
 
+from hierachain.domains.events.base_event import mutable_event_details
 from hierachain.domains.events.domain_event import DomainEvent
 
 
@@ -23,9 +24,9 @@ class ResourceAllocationEvent(DomainEvent):
         resource_id: str,
         allocation_type: str = "assigned",
         domain_type: str = "generic",
-        details: dict[str, Any] | None = None,
+        details: Mapping[str, object] | None = None,
         timestamp: float | None = None
-    ):
+    ) -> None:
         """
         Initialize a resource allocation event.
         
@@ -38,15 +39,15 @@ class ResourceAllocationEvent(DomainEvent):
             details: Additional event details
             timestamp: Event timestamp (defaults to current time)
         """
-        self.resource_type = resource_type
-        self.resource_id = resource_id
-        self.allocation_type = allocation_type
+        self.resource_type: str = resource_type
+        self.resource_id: str = resource_id
+        self.allocation_type: str = allocation_type
         
         # Create event type
         event_type = f"resource_{allocation_type}"
         
         # Add resource info to details
-        resource_details = details or {}
+        resource_details = mutable_event_details(details)
         resource_details.update({
             "resource_type": resource_type,
             "resource_id": resource_id,
@@ -102,9 +103,9 @@ class QualityCheckEvent(DomainEvent):
         check_result: str,
         inspector_id: str | None = None,
         domain_type: str = "generic",
-        details: dict[str, Any] | None = None,
+        details: Mapping[str, object] | None = None,
         timestamp: float | None = None
-    ):
+    ) -> None:
         """
         Initialize a quality check event.
         
@@ -117,15 +118,15 @@ class QualityCheckEvent(DomainEvent):
             details: Additional event details
             timestamp: Event timestamp (defaults to current time)
         """
-        self.check_type = check_type
-        self.check_result = check_result
-        self.inspector_id = inspector_id
+        self.check_type: str = check_type
+        self.check_result: str = check_result
+        self.inspector_id: str | None = inspector_id
         
         # Create event type
         event_type = "quality_check"
         
         # Add quality check info to details
-        quality_details = details or {}
+        quality_details = mutable_event_details(details)
         quality_details.update({
             "check_type": check_type,
             "check_result": check_result,
@@ -173,9 +174,9 @@ class StatusUpdateEvent(DomainEvent):
         old_status: str,
         new_status: str,
         reason: str | None = None, domain_type: str = "generic",
-        details: dict[str, Any] | None = None,
+        details: Mapping[str, object] | None = None,
         timestamp: float | None = None
-    ):
+    ) -> None:
         """
         Initialize a status update event.
         
@@ -188,15 +189,15 @@ class StatusUpdateEvent(DomainEvent):
             details: Additional event details
             timestamp: Event timestamp (defaults to current time)
         """
-        self.old_status = old_status
-        self.new_status = new_status
-        self.reason = reason
+        self.old_status: str = old_status
+        self.new_status: str = new_status
+        self.reason: str | None = reason
         
         # Create event type
         event_type = "status_update"
         
         # Add status info to details
-        status_details = details or {}
+        status_details = mutable_event_details(details)
         status_details.update({
             "old_status": old_status,
             "new_status": new_status,
@@ -246,9 +247,9 @@ class ApprovalEvent(DomainEvent):
         approval_status: str,
         approver_id: str,
         domain_type: str = "generic",
-        details: dict[str, Any] | None = None,
+        details: Mapping[str, object] | None = None,
         timestamp: float | None = None
-    ):
+    ) -> None:
         """
         Initialize an approval event.
         
@@ -261,15 +262,15 @@ class ApprovalEvent(DomainEvent):
             details: Additional event details
             timestamp: Event timestamp (defaults to current time)
         """
-        self.approval_type = approval_type
-        self.approval_status = approval_status
-        self.approver_id = approver_id
+        self.approval_type: str = approval_type
+        self.approval_status: str = approval_status
+        self.approver_id: str = approver_id
         
         # Create event type
         event_type = "approval"
         
         # Add approval info to details
-        approval_details = details or {}
+        approval_details = mutable_event_details(details)
         approval_details.update({
             "approval_type": approval_type,
             "approval_status": approval_status,
@@ -322,9 +323,9 @@ class ComplianceEvent(DomainEvent):
         compliance_status: str,
         regulation_reference: str | None = None,
         domain_type: str = "generic",
-        details: dict[str, Any] | None = None,
+        details: Mapping[str, object] | None = None,
         timestamp: float | None = None
-    ):
+    ) -> None:
         """
         Initialize a compliance event.
         
@@ -338,15 +339,15 @@ class ComplianceEvent(DomainEvent):
             details: Additional event details
             timestamp: Event timestamp (defaults to current time)
         """
-        self.compliance_type = compliance_type
-        self.compliance_status = compliance_status
-        self.regulation_reference = regulation_reference
+        self.compliance_type: str = compliance_type
+        self.compliance_status: str = compliance_status
+        self.regulation_reference: str | None = regulation_reference
         
         # Create event type
         event_type = "compliance_check"
         
         # Add compliance info to details
-        compliance_details = details or {}
+        compliance_details = mutable_event_details(details)
         compliance_details.update({
             "compliance_type": compliance_type,
             "compliance_status": compliance_status,

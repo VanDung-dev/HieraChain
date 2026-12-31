@@ -7,7 +7,11 @@ bidirectional communication with HieraChain clients.
 
 import json
 import logging
+import time
 import uuid
+from collections import deque
+from collections.abc import Mapping
+from typing import cast
 
 from fastapi import (
     APIRouter,
@@ -18,15 +22,21 @@ from fastapi import (
     WebSocketDisconnect,
 )
 from starlette.requests import HTTPConnection
+from starlette.websockets import WebSocketState
 
 from hierachain.api.ledger.access import authenticated_user_id
 from hierachain.api.ledger.depds import get_hierarchy_manager
-from hierachain.api.websocket.manager import WebSocketMessageType, ws_manager
+from hierachain.api.websocket.manager import WebSocketMessageType, WebSocketStats, ws_manager
+from hierachain.config.serialization import JSONObject, JSONValue, dumps_json, loads_json, require_json_object
 from hierachain.config.settings import get_settings
 from hierachain.security.verify.api_key_verifier import ResourcePermissionChecker
-from hierachain.serialization import dumps_json, loads_json
 
 logger = logging.getLogger(__name__)
+
+_WS_MESSAGE_LIMIT = 60
+_WS_MESSAGE_WINDOW_SECONDS = 10.0
+_WS_MESSAGE_MAX_BYTES = 65536
+_WS_MESSAGE_TIMES: dict[str, deque[float]] = {}
 
 # Create router
 router = APIRouter()
@@ -34,7 +44,7 @@ router = APIRouter()
 @router.websocket("/ws")
 async def websocket_endpoint(
     websocket: WebSocket, chain_name: str = Query("all")
-):
+) -> None:
     """
     Main WebSocket endpoint for real-time communication.
     
@@ -67,7 +77,7 @@ async def websocket_endpoint(
         return
 
     try:
-        allowed = _can_stream_chain(chain_name, auth_context)
+        allowed: bool = _can_stream_chain(chain_name, auth_context)
     except Exception:
         logger.exception("Could not authorize WebSocket chain subscription")
         allowed = False
@@ -85,6 +95,7 @@ async def websocket_endpoint(
             websocket=websocket,
             chain_name=chain_name,
             authorize_chain=lambda name: _can_stream_chain(name, auth_context),
+            authorize_resource=lambda name, is_channel: _can_deliver(name, is_channel, auth_context),
         )
         
         # Send welcome message
@@ -102,7 +113,7 @@ async def websocket_endpoint(
         await ws_manager.disconnect(connection_id)
 
 
-async def _authenticate_connection(connection: HTTPConnection) -> tuple[dict | None, bool]:
+async def _authenticate_connection(connection: HTTPConnection) -> tuple[dict[str, object] | None, bool]:
     """Authenticate a stream or status request with the app's configured verifier."""
     verifier = getattr(connection.app.state, "auth_verifier", None)
     auth_required = get_settings().AUTH_ENABLED
@@ -123,7 +134,7 @@ async def _authenticate_connection(connection: HTTPConnection) -> tuple[dict | N
     return auth_context, True
 
 
-def _has_stream_permissions(auth_context: dict | None) -> bool:
+def _has_stream_permissions(auth_context: dict[str, object] | None) -> bool:
     """The current stream sends both blocks and events to each chain subscriber."""
     if auth_context is None:
         return True
@@ -144,30 +155,39 @@ async def _send_welcome_message(websocket: WebSocket, connection_id: str, chain_
 
 
 async def _message_loop(
-    websocket: WebSocket, connection_id: str, auth_context: dict | None = None
-):
+    websocket: WebSocket, connection_id: str, auth_context: dict[str, object] | None = None
+) -> None:
     """Main message loop - handles receiving and processing messages."""
-    while True:
-        try:
-            await _process_single_message(websocket, connection_id, auth_context)
-        except WebSocketDisconnect:
-            break
-        except Exception as e:
-            logger.error("Error handling message: %s", e)
-            await ws_manager.send_to_connection(
-                connection_id, {
-                    "type": WebSocketMessageType.ERROR,
-                    "message": "An internal error occurred"
-                }
-            )
+    try:
+        while websocket.application_state is websocket.client_state is WebSocketState.CONNECTED:
+            try:
+                await _process_single_message(websocket, connection_id, auth_context)
+            except WebSocketDisconnect:
+                break
+            except Exception as e:
+                logger.error("Error handling message: %s", e)
+                await _send_json_error(connection_id, "An internal error occurred")
+    finally:
+        _WS_MESSAGE_TIMES.pop(connection_id, None)
 
 
 async def _process_single_message(
-    websocket: WebSocket, connection_id: str, auth_context: dict | None = None
-):
+    websocket: WebSocket, connection_id: str, auth_context: dict[str, object] | None = None
+) -> None:
     """Process a single incoming message."""
     # Receive message from client
     data = await websocket.receive_text()
+    if len(data) > _WS_MESSAGE_MAX_BYTES:
+        await _send_json_error(connection_id, "Message too large")
+        return
+    now = time.monotonic()
+    times = _WS_MESSAGE_TIMES.setdefault(connection_id, deque())
+    while times and times[0] <= now - _WS_MESSAGE_WINDOW_SECONDS:
+        times.popleft()
+    times.append(now)
+    if len(times) > _WS_MESSAGE_LIMIT:
+        await _send_json_error(connection_id, "Rate limit exceeded")
+        raise WebSocketDisconnect(code=4429)
     
     # Parse JSON
     message = _parse_message(data)
@@ -176,10 +196,10 @@ async def _process_single_message(
         return
     
     # Handle message
-    await handle_websocket_message(connection_id, message, websocket, auth_context)
+    await handle_websocket_message(connection_id, require_json_object(message), websocket, auth_context)
 
 
-def _parse_message(data: str) -> dict | None:
+def _parse_message(data: str) -> JSONValue:
     """Parse incoming JSON message."""
     try:
         return loads_json(data)
@@ -187,7 +207,7 @@ def _parse_message(data: str) -> dict | None:
         return None
 
 
-async def _send_json_error(connection_id: str, message: str):
+async def _send_json_error(connection_id: str, message: str) -> None:
     """Send error message to connection."""
     await ws_manager.send_to_connection(connection_id, {
         "type": WebSocketMessageType.ERROR,
@@ -197,10 +217,10 @@ async def _send_json_error(connection_id: str, message: str):
 
 async def handle_websocket_message(
     connection_id: str,
-    message: dict,
+    message: JSONObject,
     _websocket: WebSocket,
-    auth_context: dict | None = None,
-):
+    auth_context: dict[str, object] | None = None,
+) -> None:
     """
     Handle incoming WebSocket messages from clients.
     
@@ -248,8 +268,8 @@ async def handle_websocket_message(
 
 
 async def handle_subscribe(
-    connection_id: str, message: dict, auth_context: dict | None = None
-):
+    connection_id: str, message: JSONObject, auth_context: dict[str, object] | None = None
+) -> None:
     """Handle subscription request"""
     if not _has_stream_permissions(auth_context):
         await ws_manager.send_to_connection(connection_id, {
@@ -260,11 +280,15 @@ async def handle_subscribe(
 
     chain_name = message.get("chain_name", "all")
     event_types = message.get("event_types", [])
+    if not isinstance(chain_name, str):
+        raise TypeError("chain_name must be a string")
+    if isinstance(event_types, list) and not all(isinstance(value, str) for value in event_types):
+        raise TypeError("event_types must contain strings")
     
     success = await ws_manager.subscribe(
         connection_id=connection_id,
         chain_name=chain_name,
-        event_types=event_types if isinstance(event_types, list) else []
+        event_types=cast(list[str], event_types) if isinstance(event_types, list) else [],
     )
     
     if success:
@@ -280,7 +304,7 @@ async def handle_subscribe(
         })
 
 
-async def handle_unsubscribe(connection_id: str):
+async def handle_unsubscribe(connection_id: str) -> None:
     """Handle unsubscription request"""
     success = await ws_manager.unsubscribe(connection_id)
     
@@ -296,8 +320,8 @@ async def handle_unsubscribe(connection_id: str):
         })
 
 
-@router.get("/ws/status")
-async def websocket_status(request: Request) -> dict:
+@router.get("/ws/status", response_model=None)
+async def websocket_status(request: Request) -> dict[str, str | WebSocketStats]:
     """Get WebSocket server status and statistics"""
     auth_context, authenticated = await _authenticate_connection(request)
     if not authenticated:
@@ -311,7 +335,7 @@ async def websocket_status(request: Request) -> dict:
     }
 
 
-def _scoped_stats(auth_context: dict | None) -> dict:
+def _scoped_stats(auth_context: dict[str, object] | None) -> WebSocketStats:
     stats = ws_manager.get_stats()
     stats["chains"] = {
         name: count for name, count in stats["chains"].items()
@@ -320,7 +344,26 @@ def _scoped_stats(auth_context: dict | None) -> dict:
     return stats
 
 
-def _can_stream_chain(chain_name: str, auth_context: dict | None) -> bool:
-    return chain_name == "all" or get_hierarchy_manager().can_access_chain(
-        chain_name, authenticated_user_id(auth_context), "read",
-    )
+def _can_stream_chain(chain_name: str, auth_context: Mapping[str, object] | None) -> bool:
+    if chain_name == "all":
+        return True
+    manager = get_hierarchy_manager()
+    user_id = authenticated_user_id(auth_context)
+    channel_access = manager.can_access_channel(chain_name, user_id)
+    if channel_access:
+        return True
+    if (
+        channel_access is False
+        and manager.get_sub_chain(chain_name) is None
+        and chain_name != manager.main_chain.name
+    ):
+        return False
+    return manager.can_access_chain(chain_name, user_id, "read")
+
+
+def _can_deliver(name: str, is_channel: bool, auth_context: Mapping[str, object] | None) -> bool:
+    manager = get_hierarchy_manager()
+    user_id = authenticated_user_id(auth_context)
+    if is_channel:
+        return manager.can_access_channel(name, user_id) is True
+    return manager.can_access_chain(name, user_id, "read")

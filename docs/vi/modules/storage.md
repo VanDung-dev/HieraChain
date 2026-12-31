@@ -22,30 +22,30 @@ HieraChain chia storage thành các lớp để cân bằng giữa độ bền v
 
     ---
 
-    __File__: `hierachain/state/world_state.py` (`WorldState.get_entity_state()`)
+    __File__: `hierachain/hierarchical/world_state.py` (`WorldState.get_entity_state()`)
 
     * Lưu trạng thái hiện tại của entity suy ra từ block đã finalize.
-    * Cập nhật khi block được commit và có hỗ trợ cache. Codebase không định nghĩa sẵn các loại event `creation/update/status_change`.
+    * Cập nhật khi áp dụng các block đã chốt. Áp dụng lại block có cùng chỉ số và hash giữ nguyên trạng thái chiếu. Merkle root của trạng thái chiếu dùng để chẩn đoán.
     * `get_entity_state()` và `get_all_states()` trả snapshot sâu có thể sửa. Sửa dictionary trả về hoặc `last_details` lồng bên trong không cập nhật state nội bộ hay Merkle root; cần event đã finalize để đổi state.
 
 *   :material-database-sync:{ .lg .middle } __Persistence Layer (Adapters)__
 
     ---
 
-    __File__: `hierachain/adapters/database/sqlite_adapter.py`, `postgres_adapter.py`, `redis_adapter.py`, `sqlite_schema.py`/`postgres_schema.py`
+    __File__: `hierachain/adapters/database/sqlite_adapter.py`, `postgres_adapter.py`, `redis_ledger.py`, `sqlite_schema.py`/`postgres_schema.py`
 
-    * **SQLite/Postgres** qua `SQLBase` + `init_database_schema()` (các bảng `chains`, `blocks`, `events`, `proofs`, `chain_state`; index composite).
+    * **SQLite/Postgres** qua `SQLBase` + `init_database_schema()` (bảng SQL thuần và index composite).
     * **Redis**: `RedisLedgerAdapter` trong `hierachain/adapters/database/redis_ledger.py` lưu block hierarchy đã ký trong list append-only. `HierarchyManager` và orderer Sub-Chain chọn adapter này với `HRC_STORAGE_BACKEND=redis` sau khi kiểm tra persistence. `RedisStorageAdapter` vẫn phục vụ indexing phụ trợ và các helper registry.
-    * **Memory**: `HRC_STORAGE_BACKEND=memory` cho test. Không có File Adapter tích hợp sẵn. Log Parquet công bố snapshot active bền dữ liệu tối đa 1.024 bản ghi; segment đã đóng giữ bất biến trong `<path>.segments` và đọc bằng `read_parquet_log()` (bao gồm log legacy chỉ có một tệp); transaction journal dùng Arrow IPC append-only (`error_mitigation/journal.py`), không dùng để lưu chain.
+    * **Memory**: `HRC_STORAGE_BACKEND=memory` cho test. Log Parquet công bố snapshot active bền dữ liệu tối đa 1.024 bản ghi; segment đã đóng giữ bất biến trong `<path>.segments` và đọc bằng `read_parquet_log()` (bao gồm log legacy chỉ có một tệp); event journal dùng Arrow IPC append-only (`hierachain/journal/journal.py`), không dùng để lưu chain.
 
 *   :material-cloud-sync:{ .lg .middle } __Off-chain Storage (IPFS)__
 
     ---
 
-    __File__: `api/storage/ipfs_client.py`
+    __File__: `hierachain/api/storage/ipfs_client.py`
 
     * Lưu payload lớn như tài liệu và chi tiết event.
-    * Chỉ lưu CID trên chain để tiết kiệm chỗ.
+    * Lưu CID, nonce mã hóa và metadata xác thực tùy chọn trong event trên chuỗi để server có thể tải và giải mã chi tiết ngoài chuỗi.
     * Mã hóa bằng AES-256-GCM trước khi upload.
 
 </div>
@@ -66,7 +66,7 @@ graph TD
 
 ## Mô hình dữ liệu cốt lõi
 
-Không có `models.py` hay `BlockModel`/`EventModel` kiểu SQLAlchemy. Bảng được tạo bằng SQL thuần trong `sqlite_schema.py`/`postgres_schema.py:init_database_schema()` với `chains`, `blocks`, `events`, `proofs`, `chain_state`. `Block` và `Blockchain` là class Python thuần trong `hierachain/core/`.
+`init_database_schema()` trong `sqlite_schema.py` và `postgres_schema.py` tạo bảng bằng SQL thuần: `chains`, `blocks`, `events`, `proofs`, `chain_state`, `channel_ledger_heads` và `channel_ledger_records`. `Block` và `Blockchain` là class Python thuần trong `hierachain/core/`.
 
 ---
 
@@ -97,11 +97,11 @@ Dùng volume bền vững cho `/data`; cấu hình Redis và key ledger phải d
 
 Block giữ nguyên thứ tự event, Merkle root, hash, creator ID và chữ ký trong một phần tử JSON bất biến của list. Append dùng WATCH/MULTI để từ chối khoảng trống, bản ghi xung đột tại cùng index và parent hash sai; retry bản ghi giống hệt được chấp nhận. Recovery dùng lại kiểm tra chữ ký từ khóa tin cậy, Merkle và liên kết chain. Truy vấn ledger quét block chuẩn; chưa có index truy vấn suy ra hay retention tự động. Định dạng này tách biệt với adapter phụ trợ và không di chuyển ledger SQL hiện có. Lệnh CLI chain/event vẫn yêu cầu SQLite/PostgreSQL.
 
-File hồi quy opt-in `tests/integration/test_redis_ledger.py` dùng `HRC_REDIS_LEDGER_TEST_URL` trỏ tới instance tạm riêng. Case crash còn yêu cầu `HRC_REDIS_LEDGER_TEST_CONTAINER=hrc-ledger-test-*`, port được publish cố định và Docker volume bền vững; nó chỉ gửi SIGKILL tới container test có tên đó rồi xác minh block đã ACK và registry sau khởi động lại.
+File hồi quy opt-in `tests/integration/durability/test_redis_ledger.py` dùng `HRC_REDIS_LEDGER_TEST_URL` trỏ tới instance tạm riêng. Case crash còn yêu cầu `HRC_REDIS_LEDGER_TEST_CONTAINER=hrc-ledger-test-*`, port được publish cố định và Docker volume bền vững; nó chỉ gửi SIGKILL tới container test có tên đó rồi xác minh block đã ACK và registry sau khởi động lại.
 
 ### Tính toàn vẹn và idempotency
 
-`SQLiteAdapter` và `PostgresAdapter` (qua `SQLBase`) xử lý `save_block` có kiểm tra trùng `hash`/`block_hash` và xác thực liên kết `previous_hash` (`consensus/ordering/storage.py:_verify_chain_links`). `SqlStorageBackend` không tồn tại trong code hiện tại.
+`SQLiteAdapter` và `PostgresAdapter` tuần tự hóa thao tác thêm block bằng giao dịch SQL. Sau block đầu tiên, block mới phải khớp index kế tiếp và hash của block cuối. Gửi lại cùng block thành công mà không ghi lại block hoặc event đã lưu. Storage từ chối block xung đột hoặc tạo khoảng trống. Ordering recovery xác thực toàn bộ lịch sử block có chữ ký khi khởi động.
 
 ### Index và truy vấn
 
@@ -112,8 +112,7 @@ File hồi quy opt-in `tests/integration/test_redis_ledger.py` dùng `HRC_REDIS_
 ## Liên quan
 
 *   [Core Module (Block & Blockchain)](./core.md)
-*   [ERP Integration](./integration.md)
-*   [Performance Monitoring](./monitoring.md)
+*   [Adapters](./adapters.md)
 
 Log Parquet công bố snapshot hoàn chỉnh của segment active, fsync tệp và thư mục rồi mới trả về. Mỗi segment tối đa 1.024 bản ghi; snapshot active được thay thế nguyên tử, segment đã đóng giữ bất biến. Mỗi append ghi lại tối đa một segment, làm tăng chi phí ghi. Bên đọc dùng `read_parquet_log()` cho log hiện tại và legacy.
 

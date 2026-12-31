@@ -6,25 +6,25 @@ for the HieraChain Ledger where specific authorities (Main Chain,
 Sub-Chains) have designated roles and permissions for block creation.
 """
 
-import hashlib
 import logging
 import math
-import os
-import sys
 import time
-from typing import Any
+from collections.abc import Mapping
 
-import pyarrow as pa
-
-from hierachain.consensus.base_consensus import BaseConsensus, _verify_block_zk_proof
+from hierachain.config.settings import Settings, settings
+from hierachain.consensus.base_consensus import (
+    BaseConsensus,
+    ConsensusConfig,
+    _unfinalized_merkle_root,
+)
 from hierachain.core.block import (
     Block,
     calculate_merkle_from_list,
     convert_events_to_arrow,
     table_to_list_of_dicts,
 )
+from hierachain.core.cryptographic import KeyPair
 from hierachain.core.utils import generate_hash
-from hierachain.security.security_utils import KeyPair
 
 logger = logging.getLogger(__name__)
 
@@ -39,9 +39,15 @@ class ProofOfAuthority(BaseConsensus):
     - Block creation is controlled by authorized entities
     - No energy-intensive mining (suitable for business applications)
     """
-    __slots__ = ('authorities', 'authority_metadata', 'block_interval')
+    __slots__ = (
+        'authorities', 'authority_metadata', '_authority_private_keys',
+        '_membership_epochs', '_last_seen_height', 'block_interval',
+    )
 
-    def __init__(self, name: str = "ProofOfAuthority", block_interval: float | None = None) -> None:
+    def __init__(
+        self, name: str = "ProofOfAuthority", block_interval: float | None = None,
+        settings_obj: "Settings" = settings,
+    ) -> None:
         """
         Initialize Proof of Authority consensus.
         Args:
@@ -49,13 +55,16 @@ class ProofOfAuthority(BaseConsensus):
             block_interval: Optional spacing setting (None = 0.0, no additional delay).
                 Positive values retain the validation threshold of half this value.
         """
-        super().__init__(name)
+        super().__init__(name, settings_obj)
         self.authorities: set[str] = set()
-        self.authority_metadata: dict[str, dict[str, Any]] = {}
+        self.authority_metadata: dict[str, dict[str, object]] = {}
+        self._authority_private_keys: dict[str, str] = {}
+        self._membership_epochs: list[tuple[int, tuple[str, ...]]] = []
+        self._last_seen_height: int = -1
         self.block_interval: float = block_interval if block_interval is not None else 0.0
         if not math.isfinite(self.block_interval) or self.block_interval < 0:
             raise ValueError("PoA block_interval must be finite and nonnegative")
-        self.config = {
+        self.config: ConsensusConfig = {
             "block_interval": self.block_interval,
             "require_authority_signature": True,
             "max_authorities": 100
@@ -67,7 +76,7 @@ class ProofOfAuthority(BaseConsensus):
     def add_authority(
         self,
         authority_id: str,
-        metadata: dict[str, Any] | None = None
+        metadata: Mapping[str, object] | None = None
     ) -> bool:
         """
         Add a new authority to the consensus mechanism.
@@ -83,14 +92,24 @@ class ProofOfAuthority(BaseConsensus):
 
         self.authorities.add(authority_id)
         meta = dict(metadata) if metadata is not None else {}
+        supplied_private_key: object = meta.pop("private_key", None)
         if "public_key" not in meta:
             try:
                 kp = KeyPair()
                 meta["public_key"] = kp.public_key
-                meta["private_key"] = kp.private_key
+                supplied_private_key = kp.private_key
             except Exception as e:
                 logger.error("Failed to auto-generate key pair in add_authority: %s", e)
+        if isinstance(supplied_private_key, str) and supplied_private_key:
+            self._authority_private_keys[authority_id] = supplied_private_key
         self.authority_metadata[authority_id] = meta
+        self._record_membership()
+        return True
+
+    def restore_authority(self, authority_id: str, metadata: Mapping[str, object]) -> bool:
+        if authority_id not in self.authorities:
+            return self.add_authority(authority_id, metadata)
+        self.authority_metadata.setdefault(authority_id, dict(metadata))
         return True
 
     def remove_authority(self, authority_id: str) -> bool:
@@ -106,8 +125,29 @@ class ProofOfAuthority(BaseConsensus):
         if authority_id in self.authorities:
             self.authorities.remove(authority_id)
             self.authority_metadata.pop(authority_id, None)
+            self._authority_private_keys.pop(authority_id, None)
+            self._record_membership()
             return True
         return False
+
+    def _note_height(self, block_index: int) -> None:
+        if isinstance(block_index, int) and block_index > self._last_seen_height:
+            self._last_seen_height = block_index
+
+    def _record_membership(self) -> None:
+        effective_height = self._last_seen_height + 1
+        snapshot = tuple(sorted(self.authorities))
+        if self._membership_epochs and self._membership_epochs[-1] == (effective_height, snapshot):
+            return
+        self._membership_epochs.append((effective_height, snapshot))
+
+    def _membership_for_height(self, block_index: int) -> tuple[str, ...]:
+        members: tuple[str, ...] = tuple(sorted(self.authorities))
+        for effective_height, snapshot in self._membership_epochs:
+            if effective_height > block_index:
+                break
+            members = snapshot
+        return members
 
     def is_authority(self, authority_id: str) -> bool:
         """
@@ -149,6 +189,7 @@ class ProofOfAuthority(BaseConsensus):
         if not block.validate_structure():
             logger.debug("Block %d failed structure validation", block.index)
             return False
+        self._note_height(block.index)
 
         timing_ok = self._check_block_timing(block, previous_block)
         if not timing_ok:
@@ -171,11 +212,6 @@ class ProofOfAuthority(BaseConsensus):
                 logger.debug("Block %d authority signature validation failed", block.index)
                 return False
 
-        zk_ok = _verify_block_zk_proof(block)
-        if not zk_ok:
-            logger.debug("Block %d ZK proof verification failed", block.index)
-            return False
-
         return True
 
     def finalize_block(
@@ -192,7 +228,7 @@ class ProofOfAuthority(BaseConsensus):
         """
         if authority_id and self.is_authority(authority_id):
             if not private_key:
-                private_key = self.authority_metadata.get(authority_id, {}).get("private_key")
+                private_key = self._authority_private_keys.get(authority_id)
             timestamp = time.time()
             authority_signature = _create_authority_signature(
                 block, authority_id, private_key, timestamp
@@ -211,7 +247,7 @@ class ProofOfAuthority(BaseConsensus):
             }
             # Append consensus event to Arrow table directly, avoiding dict → Arrow round-trip
             consensus_arrow = convert_events_to_arrow([consensus_event])
-            merged_events = pa.concat_tables([block.events, consensus_arrow])
+            merged_events = block.concat_event_table(consensus_arrow)
             events_list = table_to_list_of_dicts(merged_events)
             block = Block(
                 index=block.index,
@@ -223,19 +259,18 @@ class ProofOfAuthority(BaseConsensus):
             )
         return block
 
-    def _get_signature_metadata(self, block: Block) -> tuple[str, str, str, dict] | None:
+    def _get_signature_metadata(self, block: Block) -> tuple[str, str, str, dict[str, object]] | None:
         """Extract authority_id, signature, public_key, and details from block."""
         events = block.to_event_list()
-        consensus_event = next(
-            (e for e in events if e.get("event") == "consensus_finalization"),
-            None
-        )
-        if not consensus_event:
+        if not events or events[-1].get("event") != "consensus_finalization":
             return None
+        consensus_event = events[-1]
 
         details = consensus_event.get("details", {})
+        if not isinstance(details, dict):
+            return None
         authority_id = details.get("authority_id")
-        if not authority_id or not self.is_authority(authority_id):
+        if not isinstance(authority_id, str) or not authority_id or not self.is_authority(authority_id):
             return None
 
         signature = details.get("authority_signature")
@@ -258,11 +293,6 @@ class ProofOfAuthority(BaseConsensus):
 
         authority_id, signature, public_key, details = metadata
 
-        # Allow placeholder mock signatures in tests
-        is_testing = "pytest" in sys.modules or "PYTEST_CURRENT_TEST" in os.environ
-        if is_testing and signature.startswith("valid_"):
-            return True
-
         public_key = self.authority_metadata.get(authority_id, {}).get("public_key")
         if not isinstance(public_key, str):
             logger.warning(
@@ -272,40 +302,43 @@ class ProofOfAuthority(BaseConsensus):
             return False
 
         # Reconstruct the unfinalized block's hash by removing the consensus_finalization event
-        events = block.to_event_list()
-        unfinalized_events = [e for e in events if e.get("event") != "consensus_finalization"]
         unfinalized_hash = generate_hash({
             "index": block.index,
             "timestamp": block.timestamp,
             "previous_hash": block.previous_hash,
             "nonce": block.nonce,
-            "merkle_root": calculate_merkle_from_list(unfinalized_events),
+            "merkle_root": _unfinalized_merkle_root(block),
             "creator_id": block.creator_id
         })
 
-        from hierachain.security.security_utils import verify_signature
+        from hierachain.core.cryptographic import verify_signature
         sig_str = f"{unfinalized_hash}{authority_id}{details.get('timestamp')}"
-        return verify_signature(public_key, sig_str.encode(), signature)
+        if not verify_signature(public_key, sig_str.encode(), signature):
+            return False
+
+        block_signature = getattr(block, "signature", None)
+        if isinstance(block_signature, str) and block_signature:
+            from hierachain.core.block_verifier import BlockVerifier
+            signable = BlockVerifier._get_signable_content(block)
+            if not verify_signature(public_key, signable, block_signature):
+                logger.warning(
+                    "Block %d header signature does not match authority key", block.index
+                )
+                return False
+        return True
 
     def get_next_authority(self, current_block_index: int) -> str | None:
         """Get the next authority that should create a block (round-robin)."""
         if not self.authorities:
             return None
+        self._note_height(current_block_index)
+        next_height = current_block_index + 1
+        members = self._membership_for_height(next_height)
+        if not members:
+            return None
+        return members[next_height % len(members)]
 
-        authorities_list = sorted(list(self.authorities))
-        next_index = (current_block_index + 1) % len(authorities_list)
-        return authorities_list[next_index]
-
-    def get_authority_stats(self) -> dict[str, Any]:
-        """Get statistics about authorities."""
-        return {
-            "total_authorities": len(self.authorities),
-            "authorities": list(self.authorities),
-            "authority_metadata": self.authority_metadata,
-            "max_authorities": self.config["max_authorities"]
-        }
-
-    def validate_event_for_consensus(self, event: dict[str, Any]) -> bool:
+    def validate_event_for_consensus(self, event: Mapping[str, object]) -> bool:
         """
         Validate an event according to PoA consensus rules.
 
@@ -357,13 +390,6 @@ def _create_authority_signature(
         except Exception as e:
             logger.error("Failed to sign block with private key: %s", e)
 
-    # Fallback to random signature for tests running without proper keys setup
-    # In test mode, prefix with 'valid_' so verification recognizes mock signatures
-    is_testing = "pytest" in sys.modules or "PYTEST_CURRENT_TEST" in os.environ
-    if is_testing:
-        return "valid_" + hashlib.sha256(sig_str.encode()).hexdigest()
-
-    # No private key and not in test mode — cannot sign
     logger.error(
         "Cannot sign block %d for authority %s: no private key",
         block.index, authority_id
@@ -371,7 +397,7 @@ def _create_authority_signature(
     return ""
 
 
-def _validate_entity_id(entity_id: Any) -> bool:
+def _validate_entity_id(entity_id: object) -> bool:
     """Validate optional entity_id structure."""
     if entity_id is None:
         return True

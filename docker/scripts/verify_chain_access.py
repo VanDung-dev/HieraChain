@@ -13,24 +13,20 @@ from generate_node_identities import generate_node_identity
 REGRESSIONS = [
     "tests/unit/api/test_chain_access.py",
     "tests/unit/hierarchical/test_chain_access.py",
-    "tests/unit/hierarchical/test_hierarchy_manager_feature_scope.py",
     "tests/unit/hierarchical/test_hierarchy_manager_recovery.py",
-    "tests/unit/api/test_graphql.py",
-    "tests/unit/api/test_graphql_event_queries.py",
+    "tests/unit/core/test_event_query.py",
     "tests/unit/api/test_api_transport_scopes.py",
     "tests/unit/api/test_websocket.py",
     "tests/unit/api/test_api_regressions.py",
     "tests/unit/api/test_ledger_events.py",
-    "tests/unit/api/test_ledger_proofs.py",
     "tests/unit/api/test_admin_secure_event.py",
     "tests/unit/api/test_server.py",
     "tests/unit/api/test_hierarchy_lifespan.py",
-    "tests/unit/api/test_graphql_security.py",
     "tests/unit/api/test_channel_event_submission.py",
-    "tests/integration/api_business/test_api_business.py",
-    "tests/integration/api_ledger/test_endpoints.py",
-    "tests/integration/api_admin/test_internal_admin.py",
-    "tests/integration/test_registry_multiworker.py",
+    "tests/integration/api/business/test_api_business.py",
+    "tests/integration/api/ledger/test_endpoints.py",
+    "tests/integration/api/admin/test_internal_admin.py",
+    "tests/integration/backends/test_registry_multiworker.py",
 ]
 
 
@@ -58,7 +54,7 @@ def main() -> None:
         ("api-keys.json", records), ("identity.json", identity),
         ("trusted.json", {identity["node_id"]: identity["signing_public_key"]}),
     ):
-        path = config / name
+        path: Path = config / name
         path.write_text(json.dumps(value))
         path.chmod(0o600)
     files = subprocess.run(
@@ -86,7 +82,7 @@ def main() -> None:
         "HRC_CHAIN_REPORTS": str(reports),
         "HRC_CHAIN_PASSWORD": secrets.token_hex(24),
     }
-    docker = ["rtk", "docker"]
+    docker: list[str] = ["rtk", "docker"]
     if args.context:
         docker += ["--context", args.context]
     compose = docker + ["compose", "-p", project, "-f", str(source / "docker/docker-compose.chain-access.yml")]

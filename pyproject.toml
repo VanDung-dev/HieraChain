@@ -27,14 +27,10 @@ classifiers = [
 requires-python = ">=3.11"
 dependencies = [
     "aiohttp>=3.14.5",
-    "boto3>=1.43.28",
-    "boto3-stubs>=1.43.28",
     "click>=8.4.1",
     "cryptography>=50.0.0",
     "fastapi>=0.136.3",
-    "graphene>=3.4.3",
     "httpx>=0.28.1",
-    "hvac>=2.4.0",
     "prometheus-client>=0.25.0",
     "psutil>=7.2.2",
     "psycopg[binary]>=3.3.0",
@@ -43,7 +39,6 @@ dependencies = [
     "pydantic>=2.13.4",
     "pynacl>=1.6.2",
     "python-dotenv>=1.2.2",
-    "pyzmq>=27.1.0",
     "redis>=8.0.0",
     "sqlalchemy>=2.0.50",
     "starlette>=1.3.1",
@@ -77,6 +72,7 @@ dev = [
     "pip-audit>=2.10.1",
     "ruff>=0.16.8",
     "ty>=0.0.83",
+    "pytest-cov>=6.0",
 ]
 
 [project.scripts]
@@ -102,7 +98,7 @@ constraint-dependencies = [
 packages = { find = { include = ["hierachain*"] } }
 
 [tool.ruff]
-line-length = 88
+line-length = 120
 target-version = "py311"
 
 [tool.ruff.lint]
@@ -134,7 +130,7 @@ markers = [
 filterwarnings = ["ignore::pytest.PytestAssertRewriteWarning"]
 
 [tool.black]
-line-length = 88
+line-length = 120
 target-version = ['py311', 'py312', 'py313', 'py314']
 include = '\.pyi?$'
 extend-exclude = '''
@@ -150,92 +146,3 @@ extend-exclude = '''
   | dist
 )/
 '''
-
-[tool.mypy]
-python_version = "3.11"
-check_untyped_defs = true
-ignore_missing_imports = true
-warn_unused_ignores = true
-warn_redundant_casts = true
-warn_unused_configs = true
-no_implicit_optional = false
-
-[[tool.mypy.overrides]]
-module = "sqlalchemy.*"
-ignore_missing_imports = true
-
-[[tool.mypy.overrides]]
-module = "sqlalchemy.orm.*"
-ignore_missing_imports = true
-
-[[tool.mypy.overrides]]
-module = "hierachain.storage.models.*"
-ignore_errors = true
-
-[[tool.mypy.overrides]]
-module = "hierachain.cli.*"
-ignore_errors = true
-
-[[tool.mypy.overrides]]
-module = "hierachain.domains.*"
-ignore_errors = true
-
-[[tool.mypy.overrides]]
-module = "hierachain.api.graphql.*"
-ignore_errors = true
-
-[[tool.mypy.overrides]]
-module = "hierachain.error_mitigation.*"
-ignore_errors = true
-
-[[tool.mypy.overrides]]
-module = "hierachain.hierarchical.*"
-ignore_errors = true
-
-[[tool.mypy.overrides]]
-module = "hierachain.cluster.*"
-ignore_errors = true
-
-[[tool.mypy.overrides]]
-module = "hierachain.api.websocket.*"
-ignore_errors = true
-
-[[tool.mypy.overrides]]
-module = "hierachain.api.server.*"
-ignore_errors = true
-
-[[tool.mypy.overrides]]
-module = "hierachain.storage.*"
-ignore_errors = true
-
-[[tool.mypy.overrides]]
-module = "hierachain.security.*"
-ignore_errors = true
-
-[[tool.mypy.overrides]]
-module = "hierachain.risk_management.*"
-ignore_errors = true
-
-[[tool.mypy.overrides]]
-module = "hierachain.monitoring.*"
-ignore_errors = true
-
-[[tool.mypy.overrides]]
-module = "hierachain.integration.*"
-ignore_errors = true
-
-[[tool.mypy.overrides]]
-module = "hierachain.network.*"
-ignore_errors = true
-
-[[tool.mypy.overrides]]
-module = "hierachain.core.*"
-ignore_errors = true
-
-[[tool.mypy.overrides]]
-module = "hierachain.api.blockchain_explorer.*"
-ignore_errors = true
-
-[[tool.mypy.overrides]]
-module = "hierachain.adapters.*"
-ignore_errors = true

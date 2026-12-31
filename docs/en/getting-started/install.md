@@ -20,7 +20,7 @@ source .venv/bin/activate
 hrc --help
 ```
 
-`uv sync` installs the base package. The optional `dev` extra supplies test/analysis tools; `doc` supplies Zensical. On Windows, use `.venv\Scripts\Activate.ps1` to activate the environment.
+`uv sync` installs the base package. The optional `dev` extra supplies test/analysis tools; `doc` supplies Zensical. The API server needs `uvloop`, which has no native Windows build; use Linux, macOS or WSL to run it.
 
 ## Source installation with pip
 
@@ -50,9 +50,9 @@ python -m pytest tests/unit/core/test_block.py -v
 
 See [Testing](../dev/testing.md) for required PostgreSQL/Redis contracts and isolated Docker workloads.
 
-## Demos
+## Next steps
 
-See [Demo Guide](../how-to/use-demos.md). Demo code is illustrative; private-data persistence, contract execution, production ZK and real vendor ERP transports are not enabled by installing dependencies.
+The [Quickstart](quickstart.md) runs a complete local example. Configure a durable backend and `HRC_PRIVATE_COLLECTION_KEY` before using persistent private collections. Applications supply any ERP adapters they need.
 
 ## Documentation
 

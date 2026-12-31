@@ -5,20 +5,19 @@ List chains, get chain stats, and create sub-chains.
 
 import os
 import re
-from typing import Any
 
 from fastapi import APIRouter, Depends, HTTPException, status
 from fastapi.responses import JSONResponse
 
 from hierachain.api.ledger.access import authenticated_user_id, require_chain_read
+from hierachain.api.ledger.chain_access import require_chain_creation
 from hierachain.api.ledger.depds import get_hierarchy_manager
 from hierachain.api.ledger.schemas import ChainInfoResponse, ChainStatsResponse
+from hierachain.config.secure_logging import SecureLogger
 from hierachain.core.blockchain import Blockchain
 from hierachain.hierarchical.hierarchy_manager import HierarchyManager
-from hierachain.hierarchical.main_chain import MainChain
 from hierachain.hierarchical.sub_chain import SubChain
 from hierachain.security.sanitization import sanitize_string
-from hierachain.security.secure_logging import SecureLogger
 from hierachain.security.verify.api_key_verifier import require_chain_access
 
 router = APIRouter(tags=["HieraChain"])
@@ -50,13 +49,15 @@ def validate_chain_exists(
 )
 async def list_chains(
     manager: HierarchyManager = Depends(get_hierarchy_manager),
-    auth_context: dict[str, Any] = Depends(require_chain_access),
-):
+    auth_context: dict[str, object] = Depends(require_chain_access),
+) -> list[ChainInfoResponse]:
     try:
         chains = []
 
         main_chain = manager.get_main_chain()
-        if main_chain:
+        if main_chain and manager.can_access_chain(
+            main_chain.name, authenticated_user_id(auth_context), "read"
+        ):
             chains.append(ChainInfoResponse(
                 name="main_chain",
                 type="main",
@@ -89,7 +90,7 @@ async def list_chains(
         ) from e
 
 
-def _calculate_basic_chain_stats(chain) -> tuple[int, int]:
+def _calculate_basic_chain_stats(chain: Blockchain) -> tuple[int, int]:
     chain_blocks = getattr(chain, 'chain', [])
     total_blocks = len(chain_blocks)
     total_events = sum(len(getattr(block, 'events', [])) for block in chain_blocks)
@@ -117,7 +118,7 @@ def _get_extended_chain_stats(
 async def get_chain_stats(
     chain_name: str,
     manager: HierarchyManager = Depends(get_hierarchy_manager)
-):
+) -> ChainStatsResponse:
     try:
         chain = get_chain_by_name(manager, chain_name)
         if not chain:
@@ -148,31 +149,19 @@ async def get_chain_stats(
         ) from e
 
 
-def _ensure_main_chain(manager: HierarchyManager) -> None:
-    """Ensures the main chain is initialized in the manager."""
-    main_chain = manager.get_main_chain()
-    if not main_chain:
-        main_chain = MainChain()
-        manager.set_main_chain(main_chain)
-
-
 def _register_new_sub_chain(
     manager: HierarchyManager, safe_chain_name: str, safe_chain_type: str
 ) -> JSONResponse | None:
-    """Attempts to add a new sub-chain to the manager. Returns conflict response if it exists."""
-    sub_chain = SubChain(
-        name=safe_chain_name,
-        domain_type=safe_chain_type,
-        node_identity=manager.node_identity,
-    )
+    """Register a new domain sub-chain. Returns conflict response if it exists."""
+    registered: bool
     try:
-        manager.add_sub_chain(safe_chain_name, sub_chain)
-        return None
+        registered = manager.register_chain(safe_chain_name, "domain", safe_chain_type)
     except ValueError as ve:
-        sub_chain.shutdown()
         api_logger.info(
             "Sub-chain already exists", chain_name=safe_chain_name, error=str(ve)
         )
+        registered = False
+    if not registered:
         return JSONResponse(
             status_code=status.HTTP_409_CONFLICT,
             content={
@@ -181,19 +170,17 @@ def _register_new_sub_chain(
                 "chain_name": safe_chain_name,
             },
         )
-    except Exception:
-        sub_chain.shutdown()
-        raise
+    return None
 
 
 @router.post(
-    "/chains/{chain_name}/create", dependencies=[Depends(require_chain_read)]
+    "/chains/{chain_name}/create", dependencies=[Depends(require_chain_creation)]
 )
 async def create_sub_chain(
     chain_name: str,
     chain_type: str = "generic",
     manager: HierarchyManager = Depends(get_hierarchy_manager)
-):
+) -> JSONResponse:
     if not re.match(r'^[a-zA-Z0-9_\-]+$', chain_name):
         raise HTTPException(
             status_code=400,
@@ -206,8 +193,6 @@ async def create_sub_chain(
     safe_chain_name = os.path.basename(chain_name)
 
     try:
-        _ensure_main_chain(manager)
-
         if manager.get_sub_chain(safe_chain_name):
             api_logger.audit(
                 action="create",

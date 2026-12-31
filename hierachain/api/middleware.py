@@ -5,20 +5,30 @@ Provides rate limiting, security headers, payload size limiting,
 and request logging.
 """
 
+from __future__ import annotations
+
 import asyncio
 import logging
 import threading
 import time
 import uuid
-from typing import Any
+from _thread import LockType
+from typing import TYPE_CHECKING
 
 from fastapi import FastAPI, Request
-from fastapi.responses import JSONResponse
+from fastapi.responses import JSONResponse, Response
+from starlette.middleware.base import RequestResponseEndpoint
+from starlette.types import Message
 
 from hierachain.adapters.database.redis_rate_limiter import (
     RateLimiterBackendError,
     RedisRateLimiter,
 )
+from hierachain.core.cryptographic import trusted_client_ip
+from hierachain.security.verify.api_key_verifier import record_rate_rejection
+
+if TYPE_CHECKING:
+    from hierachain.config.settings import Settings
 
 logger = logging.getLogger(__name__)
 
@@ -42,9 +52,9 @@ def _is_docs_path(path: str) -> bool:
     return path in ("/docs", "/redoc", "/openapi.json")
 
 
-def add_security_headers(fast_app: FastAPI, is_dev: bool):
+def add_security_headers(fast_app: FastAPI, is_dev: bool) -> None:
     @fast_app.middleware("http")
-    async def security_headers_middleware(request: Request, call_next):
+    async def security_headers_middleware(request: Request, call_next: RequestResponseEndpoint) -> Response:
         response = await call_next(request)
 
         response.headers["X-Content-Type-Options"] = "nosniff"
@@ -67,9 +77,9 @@ def add_security_headers(fast_app: FastAPI, is_dev: bool):
         return response
 
 
-def add_payload_limit(fast_app: FastAPI):
+def add_payload_limit(fast_app: FastAPI) -> None:
     @fast_app.middleware("http")
-    async def limit_upload_size(request: Request, call_next):
+    async def limit_upload_size(request: Request, call_next: RequestResponseEndpoint) -> Response:
         max_size = 1 * 1024 * 1024
 
         if request.method in ("POST", "PUT", "PATCH"):
@@ -90,7 +100,7 @@ def add_payload_limit(fast_app: FastAPI):
                     pass
             else:
                 chunks = []
-                bytes_read = 0
+                bytes_read: int = 0
                 async for chunk in request.stream():
                     bytes_read += len(chunk)
                     if bytes_read > max_size:
@@ -104,7 +114,7 @@ def add_payload_limit(fast_app: FastAPI):
                         )
                     chunks.append(chunk)
                 full_body = b"".join(chunks)
-                async def receive():
+                async def receive() -> Message:
                     return {"type": "http.request", "body": full_body, "more_body": False}
                 request._receive = receive
 
@@ -112,11 +122,11 @@ def add_payload_limit(fast_app: FastAPI):
 
 
 class RateLimiter:
-    def __init__(self, requests_per_minute: int):
-        self.store: dict = {}
-        self.limit = requests_per_minute
-        self._lock = threading.Lock()
-        self._last_cleanup = int(time.time())
+    def __init__(self, requests_per_minute: int) -> None:
+        self.store: dict[str, tuple[int, int]] = {}
+        self.limit: int = requests_per_minute
+        self._lock: LockType = threading.Lock()
+        self._last_cleanup: int = int(time.time())
 
     def _cleanup_expired(self, now: int) -> None:
         """Periodic batch cleanup of expired IP records to keep memory bounded."""
@@ -151,7 +161,7 @@ class RateLimiter:
             return max(0, self.limit - count)
 
 
-def add_rate_limit(fast_app: FastAPI, settings: Any, exempt_paths: set[str]) -> None:
+def add_rate_limit(fast_app: FastAPI, settings: Settings, exempt_paths: set[str]) -> None:
     if not settings.RATE_LIMIT_ENABLED:
         return
 
@@ -171,16 +181,16 @@ def add_rate_limit(fast_app: FastAPI, settings: Any, exempt_paths: set[str]) -> 
         logger.info("Rate limiter: in-memory backend (%d rpm)", rpm)
 
     @fast_app.middleware("http")
-    async def rate_limit_middleware(request: Request, call_next):
+    async def rate_limit_middleware(request: Request, call_next: RequestResponseEndpoint) -> Response:
         if request.url.path in exempt_paths:
             return await call_next(request)
 
         client = request.client
-        client_ip = client.host if client is not None else "unknown"
-        trusted_proxies = {ip.strip() for ip in getattr(settings, "TRUSTED_PROXIES", "127.0.0.1").split(",")}
-        forwarded = request.headers.get("x-forwarded-for")
-        if forwarded and client_ip in trusted_proxies:
-            client_ip = forwarded.split(",")[0].strip()
+        client_ip = trusted_client_ip(
+            client.host if client is not None else None,
+            request.headers.get("x-forwarded-for"),
+            getattr(settings, "TRUSTED_PROXIES", "127.0.0.1"),
+        )
 
         if isinstance(limiter, RedisRateLimiter):
             try:
@@ -199,6 +209,7 @@ def add_rate_limit(fast_app: FastAPI, settings: Any, exempt_paths: set[str]) -> 
             remaining = limiter.remaining(client_ip)
 
         if not allowed:
+            record_rate_rejection()
             return JSONResponse(
                 status_code=429,
                 headers={
@@ -221,7 +232,7 @@ def add_rate_limit(fast_app: FastAPI, settings: Any, exempt_paths: set[str]) -> 
 
 def add_request_logging(fast_app: FastAPI) -> None:
     @fast_app.middleware("http")
-    async def request_logging_middleware(request: Request, call_next):
+    async def request_logging_middleware(request: Request, call_next: RequestResponseEndpoint) -> Response:
         request_id = uuid.uuid4().hex
         start = time.perf_counter()
 

@@ -1,6 +1,6 @@
 ---
 title: "Consensus mechanisms"
-description: "Comparison and technical specifications of PoA, PoF, and BFT consensus mechanisms in HieraChain."
+description: "PoA block production and PoF linking verification in HieraChain."
 icon: material/sync
 ---
 
@@ -8,46 +8,43 @@ icon: material/sync
 
 ## Runtime selection
 
-MainChain selects `HRC_MAINCHAIN_CONSENSUS`, falling back to `HRC_CONSENSUS_TYPE`; the default is `proof_of_authority`. Sub-Chains default to PoA and accept a Python `config` with `consensus_type="proof_of_federation"`. BFT is a separate implementation under `hierachain/consensus/bft/`; setting `BFT_ENABLED` does not wire it into these chain paths. Use the documented PoA/PoF selectors; another value is not a BFT activation switch.
+MainChain selects `HRC_MAINCHAIN_CONSENSUS`, falling back to `HRC_CONSENSUS_TYPE`. MainChain defaults to PoA. Selecting `proof_of_federation` lets several nodes agree on one MainChain ([PoF Linking Layer over PoA](../consensus/pof-linking.md)). Sub-Chains always use PoA. The [PoF sharing workflow](../consensus/pof.md) operates over PoA Sub-Chains.
 
 ## Implementation comparison
 
-| Aspect | PoA | PoF | BFT component |
-|--------|-----|-----|---------------|
-| Hierarchical runtime | Default MainChain/Sub-Chain | Explicit federation selection | Separate integration required |
-| Finalization signer | Registered authority | Registered validator; validation enforces scheduled leader when rotation is enabled | PBFT voting protocol |
-| Default interval | 0.0 seconds | 5.0 seconds | Protocol timeout configuration |
-| Timestamp spacing check | At least half of a positive interval | At least 80% of interval (4 seconds by default) | Separate protocol |
-| Membership | At least one authority | `min_validators=3` for block creation | `n >= 3f + 1` |
-| ZK | Shared optional verification | Shared optional verification | Shared environment flag; see BFT input limitations |
+| Aspect | PoA | PoF Linking Layer over PoA |
+|--------|-----|-----|
+| Used by | MainChain (default) and every Sub-Chain | MainChain, when selected |
+| Unavailable leader | A single writer; an operator replaces it | The next member takes over after its 10-second slot |
+| Finalization signer | Registered authority | The member whose slot it is; a quorum votes before the block is final |
+| Default interval | 0.0 seconds | 5.0 seconds |
+| Timestamp spacing check | At least half of a positive interval | At least 80% of interval (4 seconds by default) |
+| Membership | At least one authority | At least three members; four or more to survive one outage |
 
 ## Ordering and durability
 
-`SubChain.add_event()` journals and queues the event. Ordering batches events, finalizes consensus, signs the block header and saves the block before publishing it to the commit queue. The Sub-Chain consumer validates and applies the committed block without rewriting it. A submission acknowledgement is earlier than finality. Default Sub-Chain ordering uses 50 events and a 1-second batch timeout; this wait is independent of PoA block spacing.
+`SubChain.add_event()` journals and queues the event. Ordering batches events, finalizes consensus, signs the block header and saves the block before publishing it to the commit queue. The Sub-Chain consumer validates and applies the committed block without rewriting it. A submission acknowledgement is earlier than finality. Default Sub-Chain ordering uses 50 events and a 1-second batch timeout; this wait is independent of PoA block spacing. A positive PoA `block_interval` adds a separate wait before block creation takes the commit lock, so produced blocks satisfy the validator's half-interval threshold.
 
-## PoF boundary
+The watchdog retries the same signed block before replaying the journal if storage did not confirm the write. The block is published once storage accepts an identical retry. After a shutdown, `OrderingService.start()` reopens storage and the journals, then verifies the full persisted chain before accepting new events. SQL ledger adapters reject age-based cleanup to preserve signed block history and its proofs.
 
-`get_current_leader(index)` uses the sorted validator list and `index % count`. `validate_block()` checks structure, timestamp spacing, leader identity, the leader's signature over the reconstructed pre-finalization payload, and the shared optional ZK check. Despite its name, `_verify_block_quorum()` checks a single leader signature. `verify_quorum_signatures()` separately verifies distinct validator signatures with a default threshold of `floor(2n/3)+1`; ordinary block finalization/validation does not collect or enforce that quorum. No automatic leader failover is implemented by this class.
+Stopping Ordering interrupts the block-spacing wait and leaves the accepted event in the journal for replay. With durable storage attached, MainChain verifies the saved block before publishing it or removing its pending events. A retry after an unconfirmed write uses the same signed block.
 
-Register real validator public keys. If a caller omits `public_key` in `add_validator()`, the class generates a key unrelated to that remote validator; this is unsuitable for network provisioning.
+## PoF linking verification
 
-## ZK boundary
+`get_current_leader(index, view)` uses the sorted validator list and `(index + view) % count`, where the view counts the 10-second slots passed since the previous block. `validate_block()` checks structure, previous-hash linkage, height continuity, timestamp spacing, a timestamp at most 300 seconds ahead of the local clock (`max_clock_drift_seconds`), the minimum validator count, leader identity, and the leader's signature over the reconstructed pre-finalization payload. Quorum verification counts distinct valid endorsements with a threshold of `floor(2n/3)+1` over the membership effective at the block height, and the first endorsement must come from the leader of that slot. One invalid endorsement no longer invalidates an otherwise valid quorum, and forged endorsements are dropped during collection. A sealed block then needs two rounds of quorum votes before it is final. Finalizing without a valid leader/key/quorum pathway raises an error instead of producing an unsigned block. Endorsement signatures use a versioned message format, while legacy-format signatures require `HRC_POF_ALLOW_LEGACY_SIGNATURES=true` for historical blocks.
 
-`HRC_ENABLE_ZK_PROOFS=false` disables the shared ZK check. If enabled, missing-proof handling also depends on `HRC_ZK_REQUIRED_MAINCHAIN`. PoF does not independently require ZK by default. Mock proofs are forgeable development fixtures; `production` proving/verifying is unimplemented. Signed blocks and Merkle anchors remain separate integrity mechanisms.
+Register a valid Ed25519 public key for every validator. The key is mandatory and must be unique per federation; membership changes apply from an explicit height and do not rewrite earlier heights. See [PoF Linking Layer over PoA](../consensus/pof-linking.md) for selector and validator configuration.
 
 ## Configuration
 
 ```dotenv
 HRC_MAINCHAIN_CONSENSUS=proof_of_authority
 HRC_BLOCK_INTERVAL=0.0
-HRC_ENABLE_ZK_PROOFS=false
-HRC_ZK_REQUIRED_MAINCHAIN=false
 ```
 
-PoF's `block_interval` is a separate consensus configuration value; `HRC_BLOCK_INTERVAL` controls PoA. Current chain constructors do not apply `CONSENSUS_FEDERATION_CONFIG`. BFT uses the shared ZK flag, but its helper and request wrapper have different operation locations; see [BFT](../consensus/bft_consensus.md) before relying on that check.
+The PoF linking implementation defaults to a 5-second `block_interval` on its instance. `HRC_BLOCK_INTERVAL` controls PoA spacing.
 
 ## Related
 
-* [PoA](../consensus/poa.md) · [PoF](../consensus/pof.md)
-* [BFT workflow](bft-consensus.md)
+* [PoA](../consensus/poa.md) · [PoF sharing](../consensus/pof.md) · [PoF Linking Layer over PoA](../consensus/pof-linking.md)
 * [Event submission](event-submission.md) · [Proof anchoring](proof-anchoring.md)

@@ -2,10 +2,9 @@
 API module for HieraChain Ledger
 """
 
-from typing import Any
+from typing import TYPE_CHECKING
 
 from hierachain.api import admin, business, ledger
-from hierachain.api.blockchain_explorer import BlockchainExplorer
 from hierachain.api.websocket.manager import (
     WebSocketConnection,
     WebSocketManager,
@@ -13,8 +12,11 @@ from hierachain.api.websocket.manager import (
     WebSocketSubscription,
 )
 
+if TYPE_CHECKING:
+    from hierachain.api.server import app, create_app
 
-def __getattr__(name: str) -> Any:
+
+def __getattr__(name: str) -> object:
     """Load server exports only when requested, keeping client imports independent."""
     if name in {"app", "create_app"}:
         from hierachain.api import server
@@ -23,7 +25,6 @@ def __getattr__(name: str) -> Any:
     raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
 
 __all__ = [
-    'BlockchainExplorer',
     'WebSocketConnection',
     'WebSocketManager',
     'WebSocketMessageType',

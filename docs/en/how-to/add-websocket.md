@@ -8,7 +8,7 @@ icon: material/connection
 
 ## Purpose
 
-Connect to HieraChain over WebSocket to register subscriptions and receive messages sent through its broadcast helpers. The ledger commit/event paths do not invoke those helpers automatically; the application must supply that integration. See [WebSocket workflow](../workflows/websocket-streaming.md).
+Connect to HieraChain over WebSocket to receive events from authorized subscriptions. Sub-Chain submissions call `broadcast_event()` and channel submissions call `broadcast_channel_event()`. The server does not announce block commits. See [WebSocket workflow](../workflows/websocket-streaming.md).
 
 ## WebSocket connection
 
@@ -20,13 +20,13 @@ Connect to `/ws`; optionally pass `chain_name` as a query parameter to select a 
 ws://localhost:2661/ws?chain_name=supply_chain
 ```
 
-Without a `chain_name` query parameter, the connection uses the `all` subscription. It receives messages sent explicitly with `broadcast_to_all()`; per-chain block and event helpers require a named chain subscription:
+Without a `chain_name` query parameter, the connection uses the `all` subscription. It receives the events of every chain the caller may read. Channel events reach only connections subscribed to that channel ID:
 
 ```
 ws://localhost:2661/ws
 ```
 
-When API-key authentication is enabled, include the configured API-key header (default `X-API-Key`) in the WebSocket handshake. The key needs both `chains` and `events` permissions because the stream delivers both blocks and events. The browser example below applies to dev/test setups with authentication disabled; browser-native `WebSocket` does not support setting custom handshake headers.
+When API-key authentication is enabled, include the configured API-key header (default `X-API-Key`) in the WebSocket handshake. The key needs both `chains` and `events` permissions for the connection and for every subscription. The browser example below applies to dev/test setups with authentication disabled; browser-native `WebSocket` does not support setting custom handshake headers.
 
 The HTTP `GET /ws/status` endpoint requires `chains` permission when authenticated, because its statistics include chain names and subscriber counts.
 
@@ -37,13 +37,13 @@ All messages are JSON.
 Client → Server:
 
 ```json
-// Subscribe to all events/blocks from a chain
+// Subscribe to all events from a chain
 {"type": "subscribe", "chain_name": "supply_chain"}
 
 // Subscribe to specific event type
 {"type": "subscribe", "chain_name": "supply_chain", "event_types": ["production_complete"]}
 
-// Unsubscribe
+// Return to the default 'all' subscription
 {"type": "unsubscribe"}
 
 // Keep-alive ping
@@ -53,8 +53,11 @@ Client → Server:
 Server → Client:
 
 ```json
-// Block added notification (example payload)
-{"type": "block_added", "chain_name": "supply_chain", "data": {"hash": "...", "index": 10}, "optimized": true, "timestamp": "2026-10-09T12:00:00"}
+// First message after the connection opens
+{"type": "connected", "connection_id": "...", "message": "Connected to HieraChain WebSocket", "chain_name": "supply_chain"}
+
+// Subscription confirmed
+{"type": "subscribed", "chain_name": "supply_chain", "event_types": ["production_complete"]}
 
 // Event notification
 {"type": "event", "chain_name": "supply_chain", "data": {"entity_id": "...", "event": "production_complete"}, "optimized": true, "timestamp": "2026-10-09T12:00:00"}
@@ -63,8 +66,10 @@ Server → Client:
 {"type": "pong", "timestamp": 1234567890}
 
 // Error
-{"type": "error", "message": "Invalid subscription"}
+{"type": "error", "message": "Failed to subscribe"}
 ```
+
+The server also sends JSON `ping` messages every 30 seconds; no reply is needed. A client may send at most 60 messages in 10 seconds and 65,536 characters per message. Going over the rate ends the connection.
 
 ## Example: JavaScript Client
 
@@ -76,13 +81,7 @@ const ws = new WebSocket('ws://localhost:2661/ws?chain_name=supply_chain');
 ws.onopen = () => {
   console.log('✅ Connected to HieraChain WebSocket');
 
-  // Subscribe to 'supply_chain'
-  ws.send(JSON.stringify({
-    type: 'subscribe',
-    chain_name: 'supply_chain'
-  }));
-
-  // Or subscribe by event type
+  // Narrow the subscription to one event type; a new subscription replaces the previous one
   ws.send(JSON.stringify({
     type: 'subscribe',
     chain_name: 'supply_chain',
@@ -95,9 +94,6 @@ ws.onmessage = (event) => {
   const data = JSON.parse(event.data);
 
   switch (data.type) {
-    case 'block_added':
-      console.log('🆕 New block:', data.data.hash);
-      break;
     case 'event':
       console.log('📝 New event:', data.data.event);
       break;
@@ -150,9 +146,7 @@ async def listen():
         async for message in ws:
             data = json.loads(message)
 
-            if data["type"] == "block_added":
-                print(f"🆕 New block: {data['data']['hash']}")
-            elif data["type"] == "event":
+            if data["type"] == "event":
                 print(f"📝 New event: {data['data']['event']}")
             elif data["type"] == "pong":
                 print("💚 Pong")
@@ -164,7 +158,7 @@ asyncio.run(listen())
 
 ```rust
 use tokio_tungstenite::{connect_async, tungstenite::Message};
-use futures_util::{StreamExt};
+use futures_util::{SinkExt, StreamExt};
 
 #[tokio::main]
 async fn main() -> Result<(), Box<dyn std::error::Error>> {
@@ -178,7 +172,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         "event_types": ["production_complete"],
         "chain_name": "supply_chain"
     });
-    write.send(Message::Text(msg.to_string())).await?;
+    write.send(Message::Text(msg.to_string().into())).await?;
 
     // Listen
     while let Some(msg) = read.next().await {
@@ -222,7 +216,7 @@ Response:
 | Error | Cause | Solution |
 |------|-------------|------------|
 | Connection refused | Server not running | Run `python -m hierachain` |
-| No ledger messages received | Missing subscription or broadcast integration | Confirm subscription and ensure the application calls the broadcast helpers |
+| No ledger messages received | Subscription names another chain, the event type does not match, or the key has no read access | Check the `subscribed` reply, the `event_types` filter and the chain's organization access |
 | Sudden disconnect | Server restart | Auto-reconnect in client |
 
 ## Related

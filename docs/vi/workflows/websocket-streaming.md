@@ -1,6 +1,6 @@
 ---
 title: "Luồng dữ liệu WebSocket"
-description: "Giao thức đẩy thông tin và đăng ký thời gian thực khi có khối mới được cam kết hoặc sự kiện mới phát sinh trên sổ cái."
+description: "Giao thức đăng ký và đẩy event thời gian thực khi ledger tiếp nhận event mới."
 icon: material/connection
 ---
 
@@ -8,7 +8,7 @@ icon: material/connection
 
 ## Tổng quan
 
-WebSocket API tiếp nhận đăng ký theo dõi chuỗi/sự kiện và cung cấp các hàm hỗ trợ broadcast. Các luồng commit và sự kiện ledger hiện tại không gọi `broadcast_new_block()` hay `broadcast_event()`. Ứng dụng phải nối nguồn sự kiện với các hàm này để bên đăng ký nhận được thông báo ledger. Tác vụ ping asyncio loại bỏ kết nối khi gửi thất bại hoặc vượt thời gian chờ; nó không chờ pong từ client.
+WebSocket API tiếp nhận đăng ký theo dõi chain và channel. Khi nhận event mới, Sub-Chain gọi `broadcast_event()` và channel gọi `broadcast_channel_event()`. Subscription có `event_types` khác rỗng chỉ nhận thông điệp có loại event nhận diện được và khớp; subscription rỗng nhận mọi event của chain. Kết nối đăng ký `all` nhận event của mọi chain mà nó có quyền đọc, nhưng không nhận event của channel. Lần gửi trùng dùng lại ID event và không phát thêm thông báo. Mỗi lần phát event của channel, WebSocket kiểm tra chính sách đọc hiện tại của thành viên đã xác thực, kể cả khi Sub-Chain có cùng tên. Server không thông báo khi block được commit; ứng dụng chạy trong cùng tiến trình có thể tự gửi message bằng `broadcast_to_chain()`. Tác vụ ping asyncio loại bỏ kết nối khi gửi thất bại hoặc vượt thời gian chờ.
 
 `WebSocketManager` là singleton (`ws_manager`) được các route dùng chung trong một tiến trình API. Mỗi worker có sổ đăng ký kết nối riêng.
 
@@ -20,14 +20,14 @@ sequenceDiagram
     participant Client as 🖥️ Browser / SDK Client
     participant WS as 🔌 WebSocket Endpoint
     participant WSM as 📡 WebSocketManager
-    participant SC as Application broadcast integration
+    participant SC as Event submission route
 
     Client->>WS: WebSocket Upgrade (GET /ws?chain_name=supply_chain)
     WS->>WSM: connect(connection_id, websocket, chain_name)
     WSM->>WSM: Check max_connections (default 1000)
     WSM->>WSM: Registry.add(connection_id, conn)
     WSM->>WSM: SubscriptionManager.subscribe_to_chain(connection_id, chain_name)
-    WS-->>Client: Connection established ✅
+    WS-->>Client: { "type": "connected", "connection_id": "..." }
 
     opt Client subscribes to specific event types
         Client->>WS: { "type": "subscribe", "chain_name": "supply_chain", "event_types": ["quality_check", ...] }
@@ -35,12 +35,13 @@ sequenceDiagram
         WSM->>WSM: SubscriptionManager.subscribe_to_event_type(...)
     end
 
-    Note over SC: Application calls the broadcast helper explicitly
+    Note over SC: The ledger journaled a new event
 
-    SC->>WSM: broadcast_new_block(chain_name, block_data)
-    WSM->>WSM: get_chain_subscribers(chain_name)
+    SC->>WSM: broadcast_event(chain_name, event_data)
+    WSM->>WSM: Collect chain and 'all' subscribers
     loop Each subscriber
-        WSM->>Client: send_text(JSON { type: "block_added", chain_name: chain_name, data: block_data })
+        WSM->>WSM: Check event type and current read access
+        WSM->>Client: send_text(JSON { type: "event", chain_name: chain_name, data: event_data })
     end
 ```
 
@@ -70,37 +71,23 @@ sequenceDiagram
 ## Định dạng thông điệp
 
 ```json
-// Block added notification (example payload)
-{
-    "type": "block_added",
-    "chain_name": "supply_chain",
-    "data": {
-        "index": 42,
-        "hash": "a3f8b2c1...",
-        "previous_hash": "9d1e4f...",
-        "timestamp": 1714000000.0,
-        "event_count": 5
-    },
-    "optimized": true,
-    "timestamp": "2026-10-09T12:00:00"
-}
-
-// Event notification sent by broadcast_event_type() after event-type filtering (example payload)
+// Event notification (example payload)
 {
     "type": "event",
     "chain_name": "supply_chain",
     "data": {
         "entity_id": "product-SKU-001",
         "event": "quality_check",
-        "details": { "result": "passed" }
+        "event_type": "quality_check",
+        "event_id": "...",
+        "details": { "check_result": "passed" }
     },
     "optimized": true,
-    "timestamp": "2026-10-09T12:00:00",
-    "event_type": "quality_check"
+    "timestamp": "2026-10-09T12:00:00"
 }
 ```
 
-`broadcast_new_block()` bọc `block_data` do ứng dụng cung cấp. Hàm này không xác nhận block đã được commit bền vững; hãy gọi sau khi ứng dụng xác lập trạng thái block muốn thông báo.
+Message này nghĩa là ledger đã tiếp nhận event và ghi journal. Hãy đọc `GET /api/ledger/chains/{chain_name}/events/status` để xác nhận event đã nằm trong block. Với event có payload off-chain, `data` chứa các trường CID thay cho payload.
 
 ## Các bước chi tiết
 
@@ -110,15 +97,18 @@ sequenceDiagram
 | 2. Kiểm tra giới hạn | Từ chối nếu `active_connections >= max_connections` (mặc định 1000). |
 | 3. Đăng ký | `ConnectionRegistry.add()` lưu kết nối theo `connection_id`. |
 | 4. Đăng ký chuỗi | `SubscriptionManager.subscribe_to_chain()` liên kết kết nối với chuỗi. |
-| 5. Bộ lọc tùy chọn | Chỉ `broadcast_event_type()` áp dụng subscription theo loại event; `broadcast_event()` gửi tới mọi subscriber của chain. |
-| 6. Broadcast | Lời gọi `broadcast_new_block()` từ ứng dụng gửi đến các bên đăng ký |
+| 5. Bộ lọc tùy chọn | Subscription có `event_types` khác rỗng chỉ nhận thông điệp có loại event nhận diện được và khớp; subscription rỗng nhận mọi event của chain. Subscription mới thay thế subscription trước đó. |
+| 6. Broadcast | Khi nhận event mới, API gọi `broadcast_event()` cho Sub-Chain hoặc `broadcast_channel_event()` cho channel. |
 | 7. Vòng lặp ping | Tác vụ asyncio gửi ping JSON mỗi 30 giây; gửi thất bại hoặc hết thời gian chờ gửi 10 giây sẽ ngắt kết nối |
 
 ## Xử lý lỗi
 
 | Tình huống | Hành vi |
 |:----------|:---------|
-| Vượt giới hạn kết nối | `WebSocketManager.connect()` phát sinh `Exception` chung; endpoint bắt và ghi log, sau đó chạy cleanup. Endpoint không gửi rõ mã đóng `1008`. |
+| Vượt giới hạn kết nối | `WebSocketManager.connect()` phát sinh exception; endpoint ghi log và đóng kết nối với mã `1008`. |
+| Thiếu xác thực hoặc quyền đọc | Kết nối bị từ chối với mã `1008` trước khi được chấp nhận. |
+| Hơn 60 message trong 10 giây | Server gửi `Rate limit exceeded` rồi kết thúc vòng lặp message, qua đó xóa subscription. |
+| Message dài hơn 65.536 ký tự | Server trả `Message too large` và bỏ qua message. |
 | Client ngắt đột ngột | `ConnectionRegistry.remove()` được gọi ở lần gửi lỗi tiếp theo |
 | Gửi lỗi do kết nối hỏng | Bắt exception, gọi `disconnect()`, xóa khỏi Registry |
 | Broadcast khi không có subscriber | Bỏ qua (No-op), không lỗi |
@@ -131,13 +121,12 @@ sequenceDiagram
 | Tạo kết nối | `WebSocketManager.connect()` | `api/websocket/manager.py` |
 | Ngắt kết nối | `WebSocketManager.disconnect()` | `api/websocket/manager.py` |
 | Đăng ký | `WebSocketManager.subscribe()` | `api/websocket/manager.py` |
-| Phát khối mới | `WebSocketManager.broadcast_new_block()` | `api/websocket/manager.py` |
-| Phát sự kiện mới | `WebSocketManager.broadcast_event()` | `api/websocket/manager.py` |
+| Gửi message riêng | `WebSocketManager.broadcast_to_chain()` | `api/websocket/manager.py` |
+| Phát sự kiện mới | `WebSocketManager.broadcast_event()`, `WebSocketManager.broadcast_channel_event()` | `api/websocket/manager.py` |
 | Vòng lặp ping | `PingLoopRunner` | `api/websocket/handlers.py` |
-| Xây dựng thông điệp | `build_block_added()` / `build_event_message()` | `api/websocket/builders.py` |
+| Xây dựng thông điệp | `build_event_message()` | `api/websocket/builders.py` |
 | Kho kết nối | `ConnectionRegistry` | `api/websocket/registry.py` |
 
 ## Liên quan
 
-- [Gửi sự kiện](./event-submission.md): pipeline ledger mà ứng dụng có thể nối với các hàm hỗ trợ broadcast
-- [Phân tích rủi ro và cảnh báo](./risk-alerts.md): quy trình thông báo email/webhook riêng
+- [Gửi sự kiện](./event-submission.md): pipeline ledger phía sau mỗi message event

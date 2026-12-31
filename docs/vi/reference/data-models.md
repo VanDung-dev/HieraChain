@@ -30,7 +30,7 @@ Cột `data` chứa byte JSON chuẩn hóa của sự kiện do bước chuyển
 
 ## Input REST và SDK
 
-`EventRequest` trong `hierachain/api/ledger/schemas.py` dùng `event_type`; server tạo event nội bộ với `event` và timestamp server. `entity_id` và `event_type` bắt buộc. Field tùy chọn gồm `details`, `details_cid`, `details_nonce`, `details_metadata`, `sender` và `signature`.
+`EventRequest` trong `hierachain/api/ledger/schemas.py` dùng `event_type`; server tạo event nội bộ với `event` và `timestamp` do client cung cấp hoặc thời gian server. `entity_id` và `event_type` bắt buộc. Field tùy chọn gồm `event_id`, `timestamp`, `details`, `details_cid`, `details_nonce`, `details_metadata`, `sender` và `signature`. Truyền `event_id` biến request thành khóa idempotency; gửi lại đúng payload cùng `timestamp` gốc để khớp kiểm tra nội dung stable-ID.
 
 ```python
 from hierachain.api.ledger.schemas import EventRequest
@@ -45,11 +45,26 @@ print(request.model_dump(exclude_none=True))
 
 Details giới hạn khoảng 1 MiB JSON serialize và độ sâu lồng 10. Nonce được cung cấp phải có 24 ký tự hex (12 byte). Dùng nonce và metadata xác thực trả về khi upload IPFS mã hóa; CID/nonce minh họa không phải fixture giải mã được. Field mật mã được validate khi cung cấp.
 
-Endpoint proof dùng tên chain trong URL và trả `ProofSubmissionResponse`. Không có class `ProofSubmissionRequest` trong module schema ledger.
+Endpoint proof dùng tên chain trong URL và trả `ProofSubmissionResponse`.
+
+Chọn `details` nội tuyến hoặc `details_cid` trỏ đến dữ liệu ngoài chuỗi. Request có cả hai nhận HTTP 422. Với event có chữ ký, ký các trường REST theo dạng canonical trước khi gửi. Khi bật xác thực API, danh tính từ API key đã xác minh cung cấp `submitted_by`, còn `sender` định danh khóa ký.
+
+## Hợp đồng dữ liệu Python
+
+| Hợp đồng | Mã nguồn | Mục đích |
+| --- | --- | --- |
+| `JSONValue`, `JSONObject` | `hierachain/config/serialization.py` | Mô tả giá trị đơn, danh sách và đối tượng JSON tại nơi mã hóa hoặc giải mã. |
+| `BlockSnapshot` | `hierachain/core/block.py` | Mô tả header, hash, chữ ký và snapshot event của block được xuất ra. |
+| `EventPageRow` | `hierachain/core/event_query.py` | Mô tả payload event và vị trí con trỏ trong một trang event đã chốt. |
+| `StoredBlock`, `StoredChain` | `hierachain/adapters/database/sql_types.py` | Mô tả dữ liệu adapter SQLite và PostgreSQL trả về sau khi giải mã. |
+| `EntityState` | `hierachain/hierarchical/world_state.py` | Mô tả event, chi tiết, timestamp mới nhất và số event của một entity. |
+| `HierarchyRegistrySnapshot` | `hierachain/hierarchical/hierarchy_manager/contracts.py` | Mô tả tổ chức, channel và các trường tùy chọn cho quyền truy cập, revision và migration. |
+
+Các kiểu snapshot và bản ghi dùng `TypedDict` để mô tả dictionary thông thường khi kiểm tra kiểu tĩnh. Trường payload có kiểu `object` cần được thu hẹp hoặc xác thực kiểu trước khi dùng thao tác dành riêng cho một kiểu. Việc xác thực ở API, khâu giải mã, lưu trữ và proof vẫn diễn ra khi chương trình chạy.
 
 ## Biểu diễn block
 
-`Block` là class Python có bảng Arrow `events`. `to_dict()` trả `index`, `events`, `timestamp`, `previous_hash`, `nonce`, `merkle_root`, `hash`, `creator_id` và `signature`. Không có `BLOCK_HEADER_SCHEMA` riêng hoặc bảng event cho loại operation khác.
+`Block` là lớp Python có bảng Arrow `events`. `to_dict()` trả `BlockSnapshot` gồm `index`, `events`, `timestamp`, `previous_hash`, `nonce`, `merkle_root`, `hash`, `creator_id` và `signature`.
 
 Ví dụ dựng block này chỉ minh họa chuyển đổi payload:
 
