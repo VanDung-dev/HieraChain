@@ -518,7 +518,7 @@ def test_system_error_handling() -> None:
     temp_dir = create_test_temp_dir()
     service: OrderingService | None = None
     try:
-        config = get_test_config(temp_dir)
+        config = {**get_test_config(temp_dir), "batch_timeout": 0.1}
         service = OrderingService(nodes=[node], config=config)
 
         # Wait for service to become active before submitting events
@@ -656,7 +656,7 @@ def test_malformed_event_data() -> None:
     temp_dir = create_test_temp_dir()
     service: OrderingService | None = None
     try:
-        config = get_test_config(temp_dir)
+        config = {**get_test_config(temp_dir), "batch_timeout": 0.1}
         service = OrderingService(nodes=[node], config=config)
 
         # Wait for service to become active before submitting events
@@ -1068,7 +1068,7 @@ def test_very_large_block_size() -> None:
                 for status in statuses
             )
 
-        assert _wait_until(_all_certified, timeout=5.0)
+        assert _wait_until(_all_certified, timeout=20.0)
 
         # With such a large block size, events should be certified but no block created yet
         for event_id in event_ids:

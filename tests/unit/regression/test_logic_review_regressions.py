@@ -27,28 +27,22 @@ from hierachain.core.block import Block
 from hierachain.core.blockchain import Blockchain
 from hierachain.hierarchical.main_chain.base import MainChain
 from hierachain.hierarchical.sub_chain.base import SubChain
-from hierachain.hierarchical.sub_chain.ordering import _check_divergence_and_rehydrate
-from hierachain.hierarchical.sub_chain.proof import _update_local_state_after_proof
+from hierachain.hierarchical.sub_chain.rehydration import needs_rehydration
+from tests.support.bare_chains import bare_main_chain, bare_sub_chain
 from tests.support.clock import ManualClock
 
 
-def _block(index: int, block_hash: str) -> SimpleNamespace:
-    return SimpleNamespace(index=index, hash=block_hash)
+def _block(index: int, block_hash: str) -> Block:
+    return cast(Block, SimpleNamespace(index=index, hash=block_hash))
 
 
 def test_local_ahead_of_db_only_rehydrates_when_db_tip_disagrees() -> None:
     db_tip = _block(4, "db-hash")
     local_tip = _block(6, "local-hash")
-    sub_chain = SimpleNamespace(
-        name="orders",
-        chain=[_block(3, "old"), db_tip, _block(5, "next"), local_tip],
-    )
-
-    typed_chain = cast(SubChain, sub_chain)
-    assert _check_divergence_and_rehydrate(typed_chain, cast(Block, local_tip), cast(Block, db_tip)) is False
-
-    sub_chain.chain = [_block(4, "different"), local_tip]
-    assert _check_divergence_and_rehydrate(typed_chain, cast(Block, local_tip), cast(Block, db_tip)) is True
+    agreeing = [_block(3, "old"), db_tip, _block(5, "next"), local_tip]
+    assert not needs_rehydration("orders", agreeing, db_tip)
+    assert needs_rehydration("orders", [_block(4, "different"), local_tip], db_tip)
+    assert needs_rehydration("orders", [_block(3, "old")], db_tip)
 
 
 def test_api_retry_can_preserve_client_event_id_and_timestamp() -> None:
@@ -79,26 +73,21 @@ def test_generated_event_ids_are_deterministic_per_payload() -> None:
 
 def test_proof_submitted_event_keeps_identity_when_admission_time_changes(monkeypatch: pytest.MonkeyPatch) -> None:
     from hierachain.consensus.ordering.idempotency import event_content_fingerprint
-    from hierachain.hierarchical.sub_chain import proof
+    from hierachain.hierarchical.sub_chain import anchoring
 
     captured: list[dict[str, object]] = []
-    sub_chain = SimpleNamespace(
-        name="orders",
-        last_proof_submission=0.0,
-        last_proof_block_index=-1,
+    sub_chain = bare_sub_chain(
         add_event=lambda event, **_kwargs: captured.append(event),
         ordering_service=SimpleNamespace(get_event_status=lambda *_args, **_kwargs: None),
-        _pending_proof_acknowledgements={},
-        _next_proof_acknowledgement_attempt=0.0,
     )
     block = SimpleNamespace(index=3, hash="a" * 64, timestamp=123.0)
-    main_chain = SimpleNamespace(name="MainChain", latest_proofs={})
+    main_chain = bare_main_chain("MainChain")
     clock = [400.0]
-    monkeypatch.setattr(proof, "time", SimpleNamespace(time=lambda: clock[0]))
+    monkeypatch.setattr(anchoring, "time", SimpleNamespace(time=lambda: clock[0]))
 
-    _update_local_state_after_proof(cast(SubChain, sub_chain), cast(MainChain, main_chain), cast(Block, block), None)
+    sub_chain.acknowledge_durable_proof(main_chain, cast(Block, block))
     clock[0] = 800.0
-    _update_local_state_after_proof(cast(SubChain, sub_chain), cast(MainChain, main_chain), cast(Block, block), None)
+    sub_chain.acknowledge_durable_proof(main_chain, cast(Block, block))
 
     assert [event["event_id"] for event in captured] == [captured[0]["event_id"]] * 2
     assert captured[0]["event_id"] == f"proof-submitted:orders:3:{block.hash}"
@@ -139,14 +128,17 @@ def test_watchdog_still_counts_failures_that_return_to_active(
     assert len(attempts) == 3
 
 
-def test_add_event_holds_chain_lock_while_publishing() -> None:
+def test_add_event_holds_chain_lock_while_recording() -> None:
     lock_states: list[bool] = []
 
     def receive_event_result(
         *, event_data: dict[str, object], channel_id: str, submitter_org: str, **_kwargs: object
     ) -> EventAdmission:
-        lock_states.append(getattr(fake.lock, "_is_owned", lambda: False)())
         return EventAdmission("event-1", True)
+
+    def is_event_in_flight(_event_id: str) -> bool:
+        lock_states.append(getattr(fake.lock, "_is_owned", lambda: False)())
+        return True
 
     fake = object.__new__(SubChain)
     fake.name = "orders"
@@ -154,7 +146,7 @@ def test_add_event_holds_chain_lock_while_publishing() -> None:
     fake.pending_events = []
     fake.ordering_service = cast(OrderingService, SimpleNamespace(
         receive_event_result=receive_event_result,
-        is_event_in_flight=lambda _: True,
+        is_event_in_flight=is_event_in_flight,
     ))
 
     event_id = SubChain.add_event(fake, {"entity_id": "item", "event": "created"})

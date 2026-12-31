@@ -556,6 +556,7 @@ def test_ambiguous_event_append_is_reconciled_once_without_duplicate_journal_row
     service.config = {"chain_name": "test-chain"}
     setattr(service, "metrics", SimpleNamespace(record_received=lambda: None))
     service.pending_events = {}
+    service.admitting_events = {}
     service.event_pool = Queue()
     setattr(service, "journal", journal)
     fake_storage = SimpleNamespace(
@@ -1012,7 +1013,13 @@ def test_restore_uses_domain_chains_only_for_unresolved_participants(monkeypatch
             self.registered_sub_chains: set[str] = set()
             self.pending_events: list[dict[str, object]] = []
 
+        def bind_proof_storage(self, _storage: object) -> None:
+            return None
+
         def _restore_pending_from_journal(self) -> None:
+            return None
+
+        def join_federation(self, _connect: object) -> None:
             return None
 
     class _Chain:

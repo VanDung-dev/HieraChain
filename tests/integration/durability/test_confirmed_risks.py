@@ -389,7 +389,7 @@ def test_auth_controls(harness: Harness, secure: bool) -> None:
 @pytest.mark.parametrize("nonce_mode", ["omitted", "null", "valid"])
 def test_cid_nonce_http_and_persistence(harness: Harness, nonce_mode: str) -> None:
     aes = AESEncryption()
-    encrypted, nonce = aes.encrypt_json({"label": "private"})
+    encrypted, nonce = aes.encrypt(b'{"label":"private"}')
     body: dict[str, object] = dict(
         entity_id="offchain",
         event_type="created",
@@ -409,9 +409,7 @@ def test_cid_nonce_http_and_persistence(harness: Harness, nonce_mode: str) -> No
     rows = harness.persisted()
     assert len(rows) == 1
     assert rows[0]["details_nonce"] == nonce.hex()
-    assert aes.decrypt_json(encrypted, bytes.fromhex(cast(str, rows[0]["details_nonce"]))) == {
-        "label": "private"
-    }
+    assert aes.decrypt(encrypted, bytes.fromhex(cast(str, rows[0]["details_nonce"]))) == b'{"label":"private"}'
 
 
 @pytest.mark.parametrize("timeout,repeat", [(0.1, 1), (6.2, 1), (6.2, 2)])

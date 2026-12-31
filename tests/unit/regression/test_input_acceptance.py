@@ -97,7 +97,7 @@ def test_main_chain_registration_never_exposes_raw_metadata() -> None:
     chain = MainChain("p2-main")
     metadata = {"summary": [{"safe": 1, "raw_data": "secret"}]}
     assert chain.register_sub_chain("p2-sub", metadata)
-    assert chain.get_sub_chain_summary("p2-sub")["metadata"] == {"summary": [{"safe": 1}]}
+    assert chain.sub_chain_registration("p2-sub") == {"summary": [{"safe": 1}]}
     details = chain.pending_events[-1]["details"]
     assert isinstance(details, dict) and details["metadata"] == {"summary": [{"safe": 1}]}
 

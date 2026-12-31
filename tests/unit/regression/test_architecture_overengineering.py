@@ -13,11 +13,8 @@ from hierachain.consensus.ordering.types import EventAdmission, OrderingStatus
 from hierachain.core.block import Block
 from hierachain.hierarchical.hierarchy_manager.base import HierarchyManager
 from hierachain.hierarchical.sub_chain.base import SubChain
-from hierachain.hierarchical.sub_chain.block import (
-    _consumer_loop,
-    _process_and_finalize_single_block,
-)
 from hierachain.security.key_manager import KeyManager
+from tests.support.bare_chains import bare_sub_chain
 
 
 class _OrderingStub:
@@ -106,7 +103,7 @@ def test_rejected_committed_block_does_not_change_state_or_rewrite_storage() -> 
         _sign_block=Mock(),
         is_valid_new_block=Mock(return_value=True),
         ordering_service=SimpleNamespace(
-            should_stop=Mock(),
+            signal_stop=Mock(),
             storage_handler=SimpleNamespace(
                 save_block=Mock(side_effect=OSError("storage unavailable"))
             )
@@ -116,13 +113,13 @@ def test_rejected_committed_block_does_not_change_state_or_rewrite_storage() -> 
         auto_submit_proof_if_needed=Mock(),
     )
 
-    assert not _process_and_finalize_single_block(cast(SubChain, sub_chain), cast(Block, block))
+    assert not SubChain._process_and_finalize_single_block(cast(SubChain, sub_chain), cast(Block, block))
     sub_chain.ordering_service.storage_handler.save_block.assert_not_called()
     sub_chain.consensus.finalize_block.assert_not_called()
     sub_chain._sign_block.assert_not_called()
     sub_chain.world_state.apply_block.assert_not_called()
     sub_chain.auto_submit_proof_if_needed.assert_not_called()
-    sub_chain.ordering_service.should_stop.set.assert_called_once()
+    sub_chain.ordering_service.signal_stop.assert_called_once()
     assert block.index == -1
     assert block.previous_hash is None
     assert block.hash is None
@@ -140,31 +137,30 @@ def test_key_manager_does_not_start_cache_cleanup_workers(monkeypatch: pytest.Mo
 
     monkeypatch.setattr("hierachain.core.cache.threading.Thread", _Thread)
 
-    KeyManager(storage_backend={}, config={"verify_signatures": True})
+    KeyManager(storage_backend={})
 
     assert not started
 
 
 def test_auto_proof_submission_requires_explicit_opt_in() -> None:
-    sub_chain = SimpleNamespace(
+    submit = Mock(return_value=True)
+    sub_chain = bare_sub_chain(
         auto_proof_submission=False,
+        main_chain_connection=SimpleNamespace(
+            latest_proof_receipt=lambda _name: None, has_queued_proof=lambda _name: False,
+        ),
+        submit_proof_to_main=submit,
         should_submit_proof=Mock(return_value=True),
-        lock=RLock(),
-        name="orders",
         last_proof_block_index=0,
-        _next_auto_proof_attempt=0.0,
-        _pending_proof_acknowledgements={},
         chain=[object(), SimpleNamespace(to_event_list=lambda: [{"event": "created"}])],
     )
-    sub_chain.main_chain_connection = object()
-    sub_chain.submit_proof_to_main = Mock(return_value=True)
 
-    assert not SubChain.auto_submit_proof_if_needed(cast(SubChain, sub_chain))
-    sub_chain.submit_proof_to_main.assert_not_called()
+    assert not sub_chain.auto_submit_proof_if_needed()
+    submit.assert_not_called()
 
     sub_chain.auto_proof_submission = True
-    assert SubChain.auto_submit_proof_if_needed(cast(SubChain, sub_chain))
-    sub_chain.submit_proof_to_main.assert_called_once_with(
+    assert sub_chain.auto_submit_proof_if_needed()
+    submit.assert_called_once_with(
         sub_chain.main_chain_connection
     )
 
@@ -183,7 +179,7 @@ def test_idle_consumer_checks_due_proof_without_a_new_block() -> None:
         sub_chain.running = False
 
     sub_chain._shutdown_event.wait.side_effect = stop_consumer
-    _consumer_loop(cast(SubChain, sub_chain))
+    SubChain._run_consumer_loop(cast(SubChain, sub_chain))
 
     sub_chain.auto_submit_proof_if_needed.assert_called_once_with()
 
@@ -196,26 +192,25 @@ def test_idle_proof_skips_its_own_acknowledgement_and_backs_off_failed_submissio
         },
         {"event": "consensus_finalization"},
     ])
-    sub_chain = SimpleNamespace(
+    submit = Mock(return_value=False)
+    sub_chain = bare_sub_chain(
         auto_proof_submission=True,
         should_submit_proof=Mock(return_value=True),
-        main_chain_connection=object(),
-        submit_proof_to_main=Mock(return_value=False),
-        lock=RLock(),
-        name="orders",
+        main_chain_connection=SimpleNamespace(
+            latest_proof_receipt=lambda _name: None, has_queued_proof=lambda _name: False,
+        ),
+        submit_proof_to_main=submit,
         last_proof_block_index=1,
-        _next_auto_proof_attempt=0.0,
-        _pending_proof_acknowledgements={},
         chain=[object(), SimpleNamespace(hash="hash-1"), acknowledgement],
     )
 
-    assert not SubChain.auto_submit_proof_if_needed(cast(SubChain, sub_chain))
-    sub_chain.submit_proof_to_main.assert_not_called()
+    assert not sub_chain.auto_submit_proof_if_needed()
+    submit.assert_not_called()
 
-    sub_chain.chain.append(SimpleNamespace(to_event_list=lambda: [{"event": "created"}]))
-    assert not SubChain.auto_submit_proof_if_needed(cast(SubChain, sub_chain))
-    assert not SubChain.auto_submit_proof_if_needed(cast(SubChain, sub_chain))
-    sub_chain.submit_proof_to_main.assert_called_once_with(sub_chain.main_chain_connection)
+    sub_chain.chain.append(cast(Block, SimpleNamespace(to_event_list=lambda: [{"event": "created"}])))
+    assert not sub_chain.auto_submit_proof_if_needed()
+    assert not sub_chain.auto_submit_proof_if_needed()
+    submit.assert_called_once_with(sub_chain.main_chain_connection)
 
 
 def test_hierarchy_manager_never_imports_domains_at_runtime() -> None:
@@ -251,18 +246,13 @@ def test_hierarchy_manager_never_imports_domains_at_runtime() -> None:
     assert offenders == []
 
 
-def test_system_operations_report_and_configure_subchains() -> None:
+def test_auto_proof_submission_reaches_registered_subchains() -> None:
     manager = object.__new__(HierarchyManager)
     first = SimpleNamespace(
         auto_proof_submission=False,
         proof_submission_interval=60.0,
-        domain_type="generic",
-        entity_registry={"asset-1": {}},
-        get_domain_statistics=lambda: {"total_operations": 1, "total_events": 2, "total_blocks": 3},
     )
     setattr(manager, "sub_chains", {"first": first})
-    setattr(manager, "main_chain", SimpleNamespace(chain=[object()], proof_count=2))
-    setattr(manager, "system_started_at", 0.0)
 
     HierarchyManager.configure_auto_proof_submission(manager, True, 15.0)
 
@@ -270,14 +260,3 @@ def test_system_operations_report_and_configure_subchains() -> None:
     assert manager.proof_submission_interval == 15
     assert first.auto_proof_submission is True
     assert first.proof_submission_interval == 15.0
-    overview = manager.get_system_overview()
-    assert overview["total_chains"] == 1
-    assert overview["total_system_blocks"] == 4
-    assert overview["total_system_transactions"] == 3
-    assert overview["domain_distribution"] == {"generic": 1}
-    assert manager.get_cross_chain_statistics() == {
-        "total_unique_entities": 1,
-        "cross_chain_operations": 0,
-        "total_proofs_submitted": 2,
-        "domain_distribution": {"generic": 1},
-    }

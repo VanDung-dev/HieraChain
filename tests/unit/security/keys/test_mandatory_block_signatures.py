@@ -26,7 +26,6 @@ from hierachain.core.identity_loader import (
 from hierachain.hierarchical.channel.ledger import ChannelLedger
 from hierachain.hierarchical.main_chain.base import MainChain
 from hierachain.hierarchical.sub_chain.base import SubChain
-from hierachain.hierarchical.sub_chain.block import _process_and_finalize_single_block
 
 _FIXED_TIMESTAMP = 1_700_000_000.0
 
@@ -208,7 +207,7 @@ def test_sub_chain_reloads_signed_genesis(monkeypatch: pytest.MonkeyPatch, tmp_p
         sub_chain.ordering_service.processor.block_manager.commit_block(candidate)
         committed = sub_chain.ordering_service.get_next_block()
         assert committed is not None
-        assert _process_and_finalize_single_block(sub_chain, committed)
+        assert SubChain._process_and_finalize_single_block(sub_chain, committed)
         assert sub_chain.is_chain_valid()
     finally:
         sub_chain.shutdown()

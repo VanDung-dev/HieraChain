@@ -23,7 +23,7 @@ from hierachain.security.key_store import HashedKeyStorage
 
 def _run_server_lifespan() -> None:
     async def run() -> None:
-        with patch.object(server, "_load_production_key_manager", return_value=KeyManager()):
+        with patch.object(server, "_load_key_manager", return_value=KeyManager()):
             app = create_app()
         async with server.lifespan(app):
             pass
@@ -40,24 +40,6 @@ def test_graphql_route_is_removed(monkeypatch: pytest.MonkeyPatch) -> None:
         assert client.get("/api/ledger/health").status_code == 200
 
 
-@pytest.mark.parametrize(("setting", "value", "message"), [
-    ("ENABLE_ZK_PROOFS", True, "Production ZK proving and verification are unavailable"),
-    ("ZK_PROOF_REQUIRED_FOR_MAINCHAIN", True, "Production ZK proving and verification are unavailable"),
-])
-def test_unsupported_production_modes_fail_before_api_key_loading(
-    monkeypatch: pytest.MonkeyPatch, setting: str, value: bool | str, message: str,
-) -> None:
-    monkeypatch.setenv("HRC_ENV", "production")
-    monkeypatch.setenv("HRC_AUTH_ENABLED", "true")
-    instance = get_settings()
-    monkeypatch.setattr(instance, "MAINCHAIN_CONSENSUS", "proof_of_authority")
-    monkeypatch.setattr(instance, "ENABLE_ZK_PROOFS", False)
-    monkeypatch.setattr(instance, "ZK_PROOF_REQUIRED_FOR_MAINCHAIN", False)
-    monkeypatch.setattr(instance, setting, value)
-    with pytest.raises(RuntimeError, match=message):
-        create_app()
-
-
 def test_pof_internal_endorsement_route_registered_in_production(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -65,13 +47,11 @@ def test_pof_internal_endorsement_route_registered_in_production(
     monkeypatch.setenv("HRC_AUTH_ENABLED", "true")
     instance = get_settings()
     monkeypatch.setattr(instance, "MAINCHAIN_CONSENSUS", "proof_of_authority")
-    monkeypatch.setattr(instance, "ENABLE_ZK_PROOFS", False)
-    monkeypatch.setattr(instance, "ZK_PROOF_REQUIRED_FOR_MAINCHAIN", False)
-    with patch.object(server, "_load_production_key_manager", return_value=KeyManager()):
+    with patch.object(server, "_load_key_manager", return_value=KeyManager()):
         app = create_app()
-    assert any(route.path == "/internal/pof/endorse" for route in app.routes)
-    assert any(route.path == "/internal/pof/append" for route in app.routes)
-    assert "/internal/pof/append" in server.EXEMPT_PATHS
+    paths = {f"/internal/pof/{name}" for name in ("status", "endorse", "vote", "append")}
+    assert paths <= {getattr(route, "path", None) for route in app.routes}
+    assert paths <= server.EXEMPT_PATHS
 
 
 def test_run_server_passes_configured_ssl_files(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -175,7 +155,7 @@ def test_global_exception_handler_production(monkeypatch: pytest.MonkeyPatch) ->
     monkeypatch.setenv("HRC_AUTH_ENABLED", "true")
     monkeypatch.setenv("HRC_STORAGE_BACKEND", "sqlite")
     monkeypatch.setattr(get_settings(), "LOG_LEVEL", "DEBUG")
-    monkeypatch.setattr(server, "_load_production_key_manager", lambda: KeyManager())
+    monkeypatch.setattr(server, "_load_key_manager", lambda: KeyManager())
     app = create_app()
     api_key = app.state.auth_verifier.key_manager.create_key("test_user", ["all"])
 
@@ -245,7 +225,7 @@ def test_cors_middleware_prod_allow_origins(monkeypatch: pytest.MonkeyPatch) -> 
     instance = get_settings()
     monkeypatch.setattr(instance, "CORS_ALLOW_ALL", False)
     monkeypatch.setattr(instance, "CORS_ORIGINS", allowed)
-    monkeypatch.setattr(server, "_load_production_key_manager", lambda: KeyManager())
+    monkeypatch.setattr(server, "_load_key_manager", lambda: KeyManager())
     app = create_app()
     client = TestClient(app)
 
@@ -280,7 +260,7 @@ def test_cors_prod_restricted_methods(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(instance, "CORS_ALLOW_ALL", False)
     monkeypatch.setattr(instance, "CORS_ORIGINS", ['https://dashboard.hierachain.com'])
     monkeypatch.setattr(instance, "CORS_ALLOW_METHODS", allowed_methods)
-    monkeypatch.setattr(server, "_load_production_key_manager", lambda: KeyManager())
+    monkeypatch.setattr(server, "_load_key_manager", lambda: KeyManager())
     app = create_app()
     client = TestClient(app)
 
@@ -301,7 +281,7 @@ def test_cors_prod_wildcard_rejected_at_startup(monkeypatch: pytest.MonkeyPatch)
     monkeypatch.setenv("HRC_AUTH_ENABLED", "true")
     monkeypatch.setenv("HRC_STORAGE_BACKEND", "sqlite")
     monkeypatch.setattr(get_settings(), "CORS_ALLOW_ALL", True)
-    monkeypatch.setattr(server, "_load_production_key_manager", lambda: KeyManager())
+    monkeypatch.setattr(server, "_load_key_manager", lambda: KeyManager())
 
     with pytest.raises(RuntimeError, match="HRC_CORS_ALLOW_ALL=false"):
         create_app()
@@ -319,7 +299,7 @@ def test_cors_prod_empty_origins_warning(caplog: pytest.LogCaptureFixture, monke
     instance = get_settings()
     monkeypatch.setattr(instance, "CORS_ALLOW_ALL", False)
     monkeypatch.setattr(instance, "CORS_ORIGINS", [])
-    monkeypatch.setattr(server, "_load_production_key_manager", lambda: KeyManager())
+    monkeypatch.setattr(server, "_load_key_manager", lambda: KeyManager())
     app = create_app()
     with caplog.at_level(logging.WARNING, logger="hierachain.api.server"):
         with TestClient(app):
@@ -485,7 +465,7 @@ def test_production_memory_storage_is_rejected_at_startup(
     monkeypatch.setenv("HRC_STORAGE_BACKEND", "memory")
     instance = get_settings()
     monkeypatch.setattr(instance, "CORS_ALLOW_ALL", False)
-    monkeypatch.setattr(server, "_load_production_key_manager", lambda: KeyManager())
+    monkeypatch.setattr(server, "_load_key_manager", lambda: KeyManager())
 
     with pytest.raises(RuntimeError, match="durable storage, not memory"):
         create_app()
@@ -503,7 +483,7 @@ def test_production_env_file_must_be_owner_only(
     monkeypatch.setenv("HRC_ENV_FILE", str(env_file))
     instance = get_settings()
     monkeypatch.setattr(instance, "CORS_ALLOW_ALL", False)
-    monkeypatch.setattr(server, "_load_production_key_manager", lambda: KeyManager())
+    monkeypatch.setattr(server, "_load_key_manager", lambda: KeyManager())
 
     with pytest.raises(RuntimeError, match="owner-only"):
         create_app()

@@ -83,6 +83,7 @@ def _use_directory(directory: Path, monkeypatch: pytest.MonkeyPatch) -> None:
 def network(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[Network]:
     monkeypatch.setenv("HRC_STORAGE_BACKEND", "sqlite")
     monkeypatch.setattr(settings, "CROSS_LEVEL_SYNC_ENABLED", False)
+    monkeypatch.setattr(settings, "AUTO_PROOF_SUBMISSION", False)
     _use_directory(tmp_path / "witness", monkeypatch)
     monkeypatch.setattr(reconciliation, "_FIRST_RUN_DELAY_SECONDS", 3600.0)
     witness = HierarchyManager("WitnessChain")
@@ -287,6 +288,7 @@ def test_configured_witness_is_used_by_the_background_run(
     monkeypatch.setenv("HRC_STORAGE_BACKEND", "sqlite")
     _use_directory(tmp_path / "device", monkeypatch)
     monkeypatch.setattr(settings, "REMOTE_MAINCHAIN_URL", "http://witness.invalid")
+    monkeypatch.setenv("HRC_PROOF_SUBMISSION_INTERVAL", "1")
     monkeypatch.setattr(reconciliation, "_FIRST_RUN_DELAY_SECONDS", 0.0)
     asked = threading.Event()
 

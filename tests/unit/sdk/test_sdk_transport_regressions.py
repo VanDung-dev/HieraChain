@@ -61,6 +61,33 @@ def test_async_health_check_uses_supported_ledger_route(monkeypatch: pytest.Monk
     assert requested == [("GET", "/api/ledger/health")]
 
 
+@pytest.mark.parametrize(("metadata", "expected"), [
+    (None, {"details": {"batch": "B-7"}}),
+    ({"site": "north"}, {"details": {"batch": "B-7"}, "metadata": {"site": "north"}}),
+])
+def test_upload_payload_posts_to_the_chain(
+    metadata: dict[str, object] | None, expected: dict[str, object], monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    sync_client = HieraChainClient(HieraChainClientConfig())
+    async_client = HieraChainAsyncClient(HieraChainClientConfig())
+    requested: list[tuple[str, str, object]] = []
+    reply = {"details_cid": "cid", "details_nonce": "nonce"}
+
+    def request(method: str, endpoint: str, data: object) -> dict[str, str]:
+        requested.append((method, endpoint, data))
+        return reply
+
+    async def async_request(method: str, endpoint: str, data: object) -> dict[str, str]:
+        return request(method, endpoint, data)
+
+    monkeypatch.setattr(sync_client, "_request", request)
+    monkeypatch.setattr(async_client, "_request", async_request)
+
+    assert sync_client.upload_payload("orders", {"batch": "B-7"}, metadata) == reply
+    assert asyncio.run(async_client.upload_payload("orders", {"batch": "B-7"}, metadata)) == reply
+    assert requested == [("POST", "/api/ledger/chains/orders/payloads", expected)] * 2
+
+
 def test_sync_trace_escapes_entity_as_one_path_segment(monkeypatch: pytest.MonkeyPatch) -> None:
     client = HieraChainClient(HieraChainClientConfig())
     requested: list[str] = []

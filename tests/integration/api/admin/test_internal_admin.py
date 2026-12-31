@@ -109,6 +109,4 @@ def test_node_status(isolated_api_hierarchy: None) -> None:
     assert "version" in data
     assert "uptime" in data
     assert "chains_active" in data
-    # Documented mock: status reports license_active=True unconditionally
-    # (hierachain/api/admin/endpoints.py). Pin it so changing that is conscious.
-    assert data["license_active"] is True
+    assert "license_active" not in data

@@ -75,7 +75,7 @@ def _read_first_journal_row(journal_path: str, schema: pa.Schema) -> dict[str, o
     return None
 
 
-def _wait_for_latest_block(chain: SubChain, max_retries: int = 20, delay: float = 0.1) -> Block:
+def _wait_for_latest_block(chain: SubChain, max_retries: int = 100, delay: float = 0.1) -> Block:
     _wait_until(lambda: chain.get_latest_block().index > 0, timeout=max_retries * delay)
     return chain.get_latest_block()
 

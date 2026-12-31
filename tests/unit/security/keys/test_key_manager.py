@@ -5,7 +5,6 @@ This module contains unit tests for the KeyManager class functionality,
 including key validation, revocation checks, permissions, and key creation.
 """
 
-import sys
 from collections.abc import MutableMapping
 from pathlib import Path
 from unittest.mock import Mock
@@ -13,7 +12,7 @@ from unittest.mock import Mock
 import pytest
 
 from hierachain.adapters.database.auth_state import SQLiteRevocationStore, _key_digest
-from hierachain.security import KeyManager, initialize_default_keys
+from hierachain.security import KeyManager
 from hierachain.security.key_manager import HashedKeyStorage
 
 _FIXED_TIMESTAMP = 1_700_000_000.0
@@ -325,30 +324,6 @@ def test_revoke_key() -> None:
         assert _key_digest(test_key) not in km.key_cache
 
 
-def test_initialize_default_keys() -> None:
-    """Test initialize_default_keys function"""
-    result = initialize_default_keys()
-
-    assert "demo_key" in result
-    assert "admin_key" in result
-    assert "key_manager" in result
-    assert isinstance(result["key_manager"], KeyManager)
-    assert len(result["demo_key"]) > 16
-    assert len(result["admin_key"]) > 16
-
-
-def test_initialize_default_keys_rejects_legacy_production_alias(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    monkeypatch.delenv("HRC_ENV", raising=False)
-    monkeypatch.setenv("ENV", "production")
-    monkeypatch.delenv("PYTEST_CURRENT_TEST", raising=False)
-    monkeypatch.delitem(sys.modules, "pytest", raising=False)
-
-    with pytest.raises(RuntimeError, match="Default keys cannot be created in production"):
-        initialize_default_keys()
-
-
 def test_is_valid_with_edge_cases() -> None:
     """Test is_valid method with edge cases"""
     km = KeyManager()
@@ -413,13 +388,23 @@ def test_revoke_key_nonexistent() -> None:
     assert km.is_revoked("nonexistent_key") is True
 
 
+def test_create_key_fails_when_the_backend_cannot_store_it() -> None:
+    class _FailingBackend:
+        def __init__(self) -> None:
+            self.items: dict[str, object] = {}
 
+        def get(self, key: str, /) -> object:
+            return self.items.get(key)
 
+        def set(self, key: str, value: str, /) -> object:
+            raise ConnectionError("backend unavailable")
 
+        def __setitem__(self, key: str, value: object) -> None:
+            self.items[key] = value
 
+    backend = _FailingBackend()
+    manager = KeyManager(storage_backend=backend)
 
-
-
-
-
-
+    with pytest.raises(ConnectionError, match="backend unavailable"):
+        manager.create_key("user-1", ["events"])
+    assert backend.items == {}

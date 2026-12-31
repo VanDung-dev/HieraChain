@@ -137,9 +137,20 @@ def test_environment_master_key_alias_remains_accepted() -> None:
         assert "master_key" not in Settings().get_auth_config()
 
 
-def test_production_rejects_pof_block_production(monkeypatch: pytest.MonkeyPatch) -> None:
+@pytest.mark.parametrize("name", ["HRC_ENABLE_ZK_PROOFS", "HRC_ZK_REQUIRED_MAINCHAIN"])
+def test_removed_zero_knowledge_settings_fail_loudly_only_when_enabled(name: str) -> None:
+    with patch.dict(os.environ, {name: "false"}, clear=True):
+        Settings()
+    with patch.dict(os.environ, {name: "true"}, clear=True):
+        with pytest.raises(ValueError, match="no zero-knowledge proof system"):
+            Settings()
+
+
+def test_production_allows_pof_with_durable_storage_only(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("HRC_ENV", "production")
     monkeypatch.setenv("HRC_STORAGE_BACKEND", "sqlite")
-    with pytest.raises(RuntimeError, match="proof_of_federation block production is experimental"):
-        validate_ledger_runtime(ProductionSettings(), "proof_of_federation")
+    validate_ledger_runtime(ProductionSettings(), "proof_of_federation")
     validate_ledger_runtime(ProductionSettings(), "proof_of_authority")
+    monkeypatch.setenv("HRC_STORAGE_BACKEND", "memory")
+    with pytest.raises(RuntimeError, match="requires durable storage"):
+        validate_ledger_runtime(ProductionSettings(), "proof_of_federation")

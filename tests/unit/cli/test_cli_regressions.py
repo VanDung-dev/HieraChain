@@ -13,6 +13,8 @@ from click.testing import CliRunner
 from hierachain.cli import hrc
 from hierachain.cli import store as cli_store
 from hierachain.config.settings import get_settings, settings
+from hierachain.domains.chains.domain_chain import DomainChain
+from hierachain.hierarchical.hierarchy_manager import HierarchyManager
 
 
 class _FakeStorage:
@@ -28,7 +30,7 @@ class _FakeChain:
         self.shutdown: Mock = Mock()
 
     def add_event(self, event: dict[str, object]) -> str:
-        self.chain.append(SimpleNamespace(events=[event.copy()]))
+        self.chain.append(SimpleNamespace(to_event_list=lambda: [event.copy()]))
         return "synthetic-event-id"
 
 
@@ -147,6 +149,47 @@ def test_cli_restores_chain_from_sqlite_between_invocations(
     assert created.exit_code == 0, created.output
     assert restored_listing.exit_code == 0, restored_listing.output
     assert "cli_orders (supply_chain)" in restored_listing.output
+
+    added = runner.invoke(hrc, ["event", "add", "cli_orders", "start_operation", "--entity-id", "ITEM-1"])
+    assert added.exit_code == 0, added.output
+    submitted = runner.invoke(hrc, ["chain", "submit-proof", "cli_orders"])
+    assert submitted.exit_code == 0, submitted.output
+    manager = HierarchyManager()
+    try:
+        assert manager.main_chain.latest_proof_receipt("cli_orders") is not None
+    finally:
+        manager.close()
+    shown = runner.invoke(hrc, ["event", "show", "cli_orders", "--entity-id", "ITEM-1"])
+    assert "operation_start" in shown.output
+    assert runner.invoke(hrc, ["chain", "submit-proof", "unknown"]).exit_code != 0
+
+
+def test_event_show_reads_committed_blocks(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.chdir(tmp_path)
+    chain = DomainChain("orders", "supply_chain")
+    try:
+        chain.add_event({"entity_id": "ITEM-1", "event": "created"})
+        chain.add_event({"entity_id": "ITEM-2", "event": "created"})
+        assert chain.flush_pending_and_finalize(timeout=10) is not None
+        monkeypatch.setattr("hierachain.cli.event.get_sub_chain", lambda _ctx, _name: chain)
+        shown = CliRunner().invoke(hrc, ["event", "show", "orders", "--entity-id", "ITEM-1"])
+    finally:
+        chain.shutdown()
+
+    assert shown.exit_code == 0, shown.output
+    assert "Entity: ITEM-1" in shown.output
+    assert "ITEM-2" not in shown.output
+
+
+@pytest.mark.parametrize(("event_type", "missing"), [("quality_check", "result"), ("status_change", "status")])
+def test_event_add_does_not_invent_an_outcome(
+    fake_hierarchy: list[_FakeHierarchyManager], event_type: str, missing: str,
+) -> None:
+    chain = _FakeHierarchyManager.chains["orders"] = _FakeChain("orders", "supply_chain")
+    result = CliRunner().invoke(hrc, ["event", "add", "orders", event_type, "--entity-id", "ITEM-1"])
+    assert result.exit_code != 0
+    assert f"must contain '{missing}'" in result.output
+    assert chain.chain == []
 
 
 def test_chain_creation_failure_returns_nonzero_without_success_message(

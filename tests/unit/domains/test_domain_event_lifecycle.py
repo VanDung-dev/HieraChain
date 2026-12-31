@@ -16,7 +16,7 @@ from hierachain.core.block import Block
 from hierachain.domains.chains.domain_chain import DomainChain
 from hierachain.domains.chains.metrics import OperationMetricsTracker
 from hierachain.domains.chains.tx_manager import TransactionManager
-from hierachain.domains.events.event_creators import create_resource_allocation
+from hierachain.domains.events.custom_events import ResourceAllocationEvent
 
 
 def _chain() -> DomainChain:
@@ -112,7 +112,7 @@ def test_transfer_requires_registered_target_and_does_not_append() -> None:
     append = cast(Mock, chain.add_event)
     append.reset_mock()
 
-    missing_target = create_resource_allocation(
+    missing_target = ResourceAllocationEvent(
         "source", "equipment", "resource-1", "transferred"
     )
     assert not missing_target.is_valid()

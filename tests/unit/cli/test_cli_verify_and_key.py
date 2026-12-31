@@ -15,6 +15,7 @@ from hierachain.config.serialization import dumps_json, loads_json
 from hierachain.config.settings import settings
 from hierachain.core.block import Block
 from hierachain.core.block_verifier import BlockVerifier
+from hierachain.core.identity_loader import load_node_identity, load_trusted_block_keys, require_block_identity
 from hierachain.security.verify.signature_verifier import SignatureVerifier
 
 
@@ -35,6 +36,21 @@ def test_key_file_is_private_and_not_overwritten(tmp_path: Path) -> None:
     ).output
     assert runner.invoke(key_group, ["generate", "--output", str(path)]).exit_code != 0
     assert loads_json(path.read_bytes()) == data
+
+
+def test_generated_node_identity_is_loadable(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    path = tmp_path / "identity.json"
+    trusted = tmp_path / "trusted.json"
+    runner = CliRunner()
+    created = runner.invoke(key_group, ["generate", "-o", str(path), "--node-id", "node-1", "--msp-id", "plant"])
+    assert created.exit_code == 0, created.output
+    trusted.write_text(created.output.split("HRC_BLOCK_TRUSTED_KEYS_FILE: ")[1])
+    monkeypatch.setattr(settings, "VALIDATOR_IDENTITY_PATH", str(path))
+    identity = load_node_identity()
+    assert identity is not None
+    assert (identity.node_id, identity.msp_id) == ("node-1", "plant")
+    assert require_block_identity(identity, load_trusted_block_keys(str(trusted)))[0] is identity
+    assert runner.invoke(key_group, ["verify", "--input", str(path)]).exit_code == 0
 
 
 def test_verify_cli_rejects_empty_store(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:

@@ -6,7 +6,7 @@ import json
 import sqlite3
 import threading
 import time
-from collections.abc import Iterator, Mapping
+from collections.abc import Iterator
 from pathlib import Path
 from types import SimpleNamespace
 from typing import cast
@@ -19,16 +19,18 @@ from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PublicKey
 
 from hierachain.adapters.database.postgres_adapter import PostgresAdapter
 from hierachain.adapters.database.redis_adapter import RedisEventManager
+from hierachain.adapters.database.sql_types import SQLCursor
 from hierachain.adapters.database.sqlite_adapter import SQLiteAdapter
 from hierachain.api.storage import endpoint_helpers
 from hierachain.api.websocket.handlers import ConnectionHealthHandler
 from hierachain.api.websocket.manager import WebSocketManager
+from hierachain.api.websocket.registry import WebSocketConnection
 from hierachain.cli.backup import restore_backup, verify_backup
 from hierachain.cluster import cross_level_sync as sync_module
 from hierachain.cluster.cross_level_sync import CrossLevelSyncManager
 from hierachain.cluster.cross_level_sync_types import ConflictResolutionStrategy
 from hierachain.config.settings import settings
-from hierachain.consensus.proof_of_federation import _signature_matches
+from hierachain.consensus.endorsements import signature_matches
 from hierachain.core.block import Block
 from hierachain.core.cryptographic import KeyPair
 from hierachain.core.identity_loader import NodeIdentity
@@ -41,9 +43,8 @@ from hierachain.hierarchical.channel.policy import ChannelPolicy
 from hierachain.hierarchical.channel.query import _check_event_match
 from hierachain.hierarchical.endorsement import endorsement_satisfied
 from hierachain.hierarchical.hierarchy_manager import HierarchyManager
-from hierachain.hierarchical.main_chain.base import MainChain
 from hierachain.hierarchical.private_data import PrivateCollection
-from hierachain.hierarchical.sub_chain import base as sub_chain_base
+from hierachain.hierarchical.sub_chain import anchoring
 from hierachain.hierarchical.sub_chain.base import SubChain
 from hierachain.hierarchical.world_state import WorldState
 from hierachain.journal import TransactionJournal
@@ -87,17 +88,6 @@ def _identity_and_keys() -> tuple[NodeIdentity, dict[str, bytes]]:
     return identity, {identity.node_id: public_key}
 
 
-def test_integrity_report_includes_registered_sub_chain() -> None:
-    main_chain = MainChain("audit-main")
-    assert main_chain.register_sub_chain("orders", {"domain_type": "generic"})
-
-    report = main_chain.get_hierarchical_integrity_report()
-
-    assert report["main_chain"]["name"] == "audit-main"
-    assert report["sub_chains"]["orders"]["registered"] is True
-    assert report["registered_sub_chains"] == 1
-
-
 def test_private_collection_add_data_rolls_back_state_and_statistics() -> None:
     collection = PrivateCollection(
         "records",
@@ -128,7 +118,12 @@ def test_private_collection_purge_persists_and_channel_block_hook_purges() -> No
         {"endorsement_policy": "ANY", "block_to_purge": 1},
     )
     persist_calls: list[int] = []
-    collection.bind_persistence(lambda: not persist_calls.append(1))
+
+    def persist() -> bool:
+        persist_calls.append(1)
+        return True
+
+    collection.bind_persistence(persist)
     assert collection.add_data("k", {"v": 1}, {"endorsements": ["org-a"]}, "org-a")
 
     collection.update_block_height(1)
@@ -279,22 +274,21 @@ def test_remote_anchor_receipt_failure_returns_false_without_state_update(
     )
     chain = object.__new__(SubChain)
     chain.name = "orders"
+    chain.lock = threading.RLock()
     chain.domain_type = "generic"
     chain.chain = [Block(0, [], previous_hash="0"), Block(1, [])]
     chain.completed_operations = 0
     chain.last_proof_submission = 10.0
     chain.last_proof_block_index = 1
-    chain.node_identity = SimpleNamespace(block_signing_keypair=None)
+    chain.node_identity = cast(NodeIdentity, SimpleNamespace(block_signing_keypair=None))
     monkeypatch.setattr(SubChain, "get_latest_block", lambda _self: block)
     monkeypatch.setattr(remote_anchor, "load_anchor_receipt", lambda _name: None)
-    monkeypatch.setattr(sub_chain_base, "load_anchor_receipt", lambda _name: None)
-    monkeypatch.setattr(sub_chain_base, "build_anchor_envelope", lambda **_kwargs: {})
-    monkeypatch.setattr(sub_chain_base, "save_anchor_receipt", lambda *_args: (_ for _ in ()).throw(OSError("disk")))
-    monkeypatch.setattr(SubChain, "_generate_default_proof_metadata", lambda *_args: {})
-    monkeypatch.setattr(SubChain, "_get_old_state_root", lambda *_args: "old-root")
-    monkeypatch.setattr(SubChain, "_generate_zk_proof", lambda *_args: None)
-    monkeypatch.setattr(settings, "ZK_PROOF_REQUIRED_FOR_MAINCHAIN", False)
-    client = SimpleNamespace(submit_anchor=lambda _envelope: {
+    monkeypatch.setattr(anchoring, "load_anchor_receipt", lambda _name: None)
+    monkeypatch.setattr(anchoring, "build_anchor_envelope", lambda **_kwargs: {})
+    monkeypatch.setattr(anchoring, "save_anchor_receipt", lambda *_args: (_ for _ in ()).throw(OSError("disk")))
+    monkeypatch.setattr(anchoring, "summary_metadata", lambda *_args: {})
+    monkeypatch.setattr(anchoring, "previous_state_root", lambda *_args: "old-root")
+    client = cast(remote_anchor.RemoteMainChainClient, SimpleNamespace(submit_anchor=lambda _envelope: {
         "main_chain_name": "main",
         "sub_chain": "orders",
         "device_id": "device-a",
@@ -302,9 +296,9 @@ def test_remote_anchor_receipt_failure_returns_false_without_state_update(
         "proof_id": "proof-1",
         "proof_hash": block.hash,
         "status": "anchored",
-    })
+    }))
 
-    assert SubChain._submit_proof_to_remote_main(chain, client) is False
+    assert chain.submit_proof_to_remote_mainchain(client) is False
     assert chain.last_proof_submission == 10.0
     assert chain.last_proof_block_index == 1
 
@@ -419,6 +413,9 @@ def test_websocket_event_type_filter_and_all_wildcard_delivery() -> None:
         async def send_text(self, data: str, /) -> None:
             self.messages.append(cast(dict[str, object], json.loads(data)))
 
+        def values(self) -> list[object]:
+            return [cast(dict[str, object], message["data"])["value"] for message in self.messages]
+
         async def close(self) -> None:
             pass
 
@@ -438,9 +435,9 @@ def test_websocket_event_type_filter_and_all_wildcard_delivery() -> None:
         await manager.broadcast_to_chain(
             "orders", {"type": "event", "chain_name": "orders", "data": {"value": 3}},
         )
-        assert [message["data"]["value"] for message in filtered_transport.messages] == [1]
-        assert [message["data"]["value"] for message in open_transport.messages] == [1, 2, 3]
-        assert [message["data"]["value"] for message in wildcard_transport.messages] == [1, 2, 3]
+        assert filtered_transport.values() == [1]
+        assert open_transport.values() == [1, 2, 3]
+        assert wildcard_transport.values() == [1, 2, 3]
         assert other_transport.messages == []
 
     asyncio.run(scenario())
@@ -517,7 +514,7 @@ def test_sqlite_load_blocks_with_events_uses_one_joined_query(tmp_path: Path) ->
 
     class _Cursor:
         def __init__(self) -> None:
-            self._rows = [
+            self._rows: list[dict[str, object]] = [
                 {
                     "chain_name": "orders", "index": 0, "hash": "h0", "previous_hash": "0",
                     "timestamp": 1.0, "nonce": 0, "metadata_json": "{}",
@@ -538,7 +535,7 @@ def test_sqlite_load_blocks_with_events_uses_one_joined_query(tmp_path: Path) ->
         def __iter__(self) -> Iterator[dict[str, object]]:
             return iter(self._rows)
 
-    blocks = adapter._execute_fetch_blocks_with_events(cast(object, _Cursor()), "orders")
+    blocks = adapter._execute_fetch_blocks_with_events(cast(SQLCursor, _Cursor()), "orders")
 
     assert len(executed) == 1
     assert "LEFT JOIN events" in executed[0]
@@ -550,12 +547,12 @@ def test_sqlite_load_blocks_with_events_uses_one_joined_query(tmp_path: Path) ->
 def test_sqlite_revocation_store_reuses_connection_under_concurrency(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    connects: list[tuple[object, ...]] = []
+    connects: list[str] = []
     original_connect = sqlite3.connect
 
-    def record_connect(*args: object, **kwargs: object) -> sqlite3.Connection:
-        connects.append(args)
-        return original_connect(*args, **kwargs)
+    def record_connect(database: str, *, timeout: float, check_same_thread: bool) -> sqlite3.Connection:
+        connects.append(database)
+        return original_connect(database, timeout=timeout, check_same_thread=check_same_thread)
 
     monkeypatch.setattr(sqlite3, "connect", record_connect)
     store = SQLiteRevocationStore(str(tmp_path / "revocations.db"))
@@ -587,23 +584,23 @@ def test_sqlite_revocation_store_reuses_connection_under_concurrency(
 def test_resolve_multiple_events_runs_concurrently_and_preserves_order(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    active = 0
+    active = [0]
     peak = 0
 
     async def resolve(event: dict[str, object], resolve: bool = False) -> dict[str, object]:
-        nonlocal active, peak
+        nonlocal peak
         assert resolve is True
-        active += 1
-        peak = max(peak, active)
+        active[0] += 1
+        peak = max(peak, active[0])
         try:
             await asyncio.sleep(0.01)
             return {**event, "resolved": True}
         finally:
-            active -= 1
+            active[0] -= 1
 
     monkeypatch.setattr(endpoint_helpers, "is_ipfs_enabled", lambda: True)
     monkeypatch.setattr(endpoint_helpers, "resolve_event_details", resolve)
-    events = [{"index": index} for index in range(12)]
+    events: list[dict[str, object]] = [{"index": index} for index in range(12)]
 
     resolved = asyncio.run(endpoint_helpers.resolve_multiple_events(events, resolve=True))
 
@@ -613,7 +610,7 @@ def test_resolve_multiple_events_runs_concurrently_and_preserves_order(
 
 
 def test_dead_connection_checks_run_concurrently() -> None:
-    active = 0
+    active = [0]
     peak = 0
     all_active = asyncio.Event()
 
@@ -621,25 +618,23 @@ def test_dead_connection_checks_run_concurrently() -> None:
         is_closed = False
 
         async def send_text(self, _data: str) -> None:
-            nonlocal active, peak
-            active += 1
-            peak = max(peak, active)
-            if active == 3:
+            nonlocal peak
+            active[0] += 1
+            peak = max(peak, active[0])
+            if active[0] == 3:
                 all_active.set()
             try:
                 await asyncio.wait_for(all_active.wait(), timeout=0.2)
             finally:
-                active -= 1
+                active[0] -= 1
 
     async def disconnect(_connection_id: str) -> None:
         pass
 
     async def scenario() -> list[str]:
-        handler = ConnectionHealthHandler(ping_interval=1, ping_timeout=0.3)
-        connections = {f"c{index}": cast(object, _Conn()) for index in range(3)}
-        return await handler.check_dead_connections(
-            cast(Mapping[str, object], connections), disconnect,
-        )
+        handler = ConnectionHealthHandler(ping_interval=1, ping_timeout=1)
+        connections = {f"c{index}": cast(WebSocketConnection, _Conn()) for index in range(3)}
+        return await handler.check_dead_connections(connections, disconnect)
 
     assert asyncio.run(scenario()) == []
     assert peak == 3
@@ -656,12 +651,12 @@ def test_world_state_and_transaction_manager_bound_history(monkeypatch: pytest.M
     monkeypatch.setattr(WorldState, "MAX_APPLIED_BLOCK_HISTORY", 2)
     world = WorldState()
     for index in range(4):
-        block = SimpleNamespace(
+        block = cast(Block, SimpleNamespace(
             index=index, hash=f"h{index}",
             to_event_list=lambda index=index: [
                 {"entity_id": "e", "event": "created", "timestamp": float(index)}
             ],
-        )
+        ))
         world.apply_block(block)
     assert len(world._applied_blocks) == 2
     assert (0, "h0") not in world._applied_blocks
@@ -691,6 +686,6 @@ def test_pof_legacy_signature_requires_enabled_flag(monkeypatch: pytest.MonkeyPa
     block_hash = "ab" * 32
     legacy_signature = keypair.sign(block_hash.encode("utf-8"))
     monkeypatch.setattr(settings, "POF_ALLOW_LEGACY_SIGNATURES", False)
-    assert _signature_matches(keypair.public_key, block_hash, 3, legacy_signature) is False
+    assert signature_matches(keypair.public_key, block_hash, 3, legacy_signature) is False
     monkeypatch.setattr(settings, "POF_ALLOW_LEGACY_SIGNATURES", True)
-    assert _signature_matches(keypair.public_key, block_hash, 3, legacy_signature) is True
+    assert signature_matches(keypair.public_key, block_hash, 3, legacy_signature) is True

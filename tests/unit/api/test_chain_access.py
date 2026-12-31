@@ -143,6 +143,20 @@ def test_disabled_authentication_cannot_bypass_managed_chain(
                           json={"permissions": ["read"]}).status_code == 403
 
 
+def test_chain_can_be_created_when_authentication_is_disabled(
+    setup: ChainAccessSetup, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    app, manager, _headers = setup
+    app.state.auth_verifier = None
+    monkeypatch.setattr("hierachain.api.ledger.chain_access._auth_disabled", lambda: True)
+    with TestClient(app) as client:
+        assert client.post("/api/ledger/chains/fresh/create").status_code == 201
+        assert client.put("/api/ledger/chains/private/organizations/org-b",
+                          json={"permissions": ["read"]}).status_code == 403
+    assert manager.get_sub_chain("fresh") is not None
+    assert manager.auto_proof_submission is False
+
+
 @pytest.mark.parametrize("event_status", ["pending", "processing", "certified", "ordered", "rejected"])
 def test_event_status_requires_chain_read_and_exposes_only_state(setup: ChainAccessSetup, event_status: str) -> None:
     app, manager, headers = setup

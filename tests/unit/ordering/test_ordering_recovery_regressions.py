@@ -94,10 +94,10 @@ def test_journal_does_not_acknowledge_a_failed_disk_write(tmp_path: Path, monkey
     monkeypatch.chdir(tmp_path)
     journal = journal_module.TransactionJournal(storage_dir="journal")
 
-    def failed_write(_event_data: dict[str, object]) -> bool:
-        return False
+    def failed_append(_event_data: dict[str, object]) -> None:
+        return None
 
-    monkeypatch.setattr(journal, "_write_event_to_file", failed_write)
+    monkeypatch.setattr(journal, "_append_event", failed_append)
     try:
         assert journal.log_event({"event_id": "evt-1"}) is False
     finally:
@@ -170,6 +170,7 @@ def test_replay_error_does_not_activate_ordering_service() -> None:
         should_stop=threading.Event(),
         event_pool=Queue(),
         pending_events={},
+        admitting_events={},
         block_builder=BlockBuilder({}),
         journal=Journal(),
         blocks_created=0,
@@ -270,6 +271,7 @@ def test_corrupt_complete_frame_keeps_ordering_in_maintenance(
         should_stop=threading.Event(),
         event_pool=Queue(),
         pending_events={},
+        admitting_events={},
         block_builder=BlockBuilder({}),
         journal=journal,
         blocks_created=0,

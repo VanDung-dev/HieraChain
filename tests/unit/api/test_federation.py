@@ -1,3 +1,4 @@
+import threading
 from collections.abc import Iterator
 from dataclasses import dataclass
 from hashlib import sha256
@@ -202,7 +203,7 @@ def test_grant_revocation_is_issuer_owned_and_durable(harness: Harness) -> None:
     ).status_code == 403
     channel = harness.manager.get_channel("issuer-federation")
     assert channel is not None
-    channel.configuration.update(block_size=100, batch_timeout=3600)
+    channel.configuration.update(block_size=100, batch_timeout=threading.TIMEOUT_MAX)
     result = harness.client.post(f"{ROOT}/revocations", json=spec, headers=harness.org_keys["issuer"])
     assert result.status_code == 200
     assert len(channel.ledger.current_block_events) == 1

@@ -147,7 +147,7 @@ def pytest_collection_modifyitems(items: list[pytest.Item]) -> None:
             item.add_marker(pytest.mark.integration)
         if any(hint in path for hint in _CRITICAL_HINTS):
             item.add_marker(pytest.mark.critical)
-        if "tests/unit/security" in path or "zk_mock" in path or "test_zk" in path:
+        if "tests/unit/security" in path:
             item.add_marker(pytest.mark.security)
         if any(hint in path for hint in _RECOVERY_HINTS):
             item.add_marker(pytest.mark.recovery)

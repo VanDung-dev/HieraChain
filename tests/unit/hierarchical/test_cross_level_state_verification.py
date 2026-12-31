@@ -14,8 +14,9 @@ from hierachain.domains.chains.domain_chain import DomainChain
 from hierachain.hierarchical.hierarchy_manager import validation as validation_module
 from hierachain.hierarchical.hierarchy_manager.contracts import HierarchyHost
 from hierachain.hierarchical.main_chain.base import MainChain
+from hierachain.hierarchical.sub_chain import anchoring
 from hierachain.hierarchical.sub_chain.base import SubChain
-from hierachain.hierarchical.sub_chain.proof import _restore_proof_schedule
+from tests.support.bare_chains import bare_main_chain, bare_sub_chain
 from tests.support.clock import FIXED_NOW
 
 
@@ -25,8 +26,6 @@ def test_state_verification_requires_committed_matching_merkle_anchor(
     monkeypatch.chdir(tmp_path)
     monkeypatch.setattr(settings, "DATABASE_URL", "sqlite:///test.db")
     monkeypatch.setattr(settings, "BLOCK_INTERVAL", 0.001)
-    monkeypatch.setattr(settings, "ENABLE_ZK_PROOFS", False)
-    monkeypatch.setattr(settings, "ZK_PROOF_REQUIRED_FOR_MAINCHAIN", False)
 
     mainchain = MainChain("main")
     subchain = DomainChain("orders", "generic")
@@ -134,8 +133,7 @@ def test_reconnect_restores_stale_proof_schedule_and_does_not_report_pending(
     tip = SimpleNamespace(
         index=4, hash="current-tip", to_event_list=lambda: [{"event": "created"}],
     )
-    child = SimpleNamespace(
-        name="orders",
+    child = bare_sub_chain(
         chain=[object(), object(), SimpleNamespace(hash="old-tip"), object(), tip],
         trusted_public_keys={},
         last_proof_submission=10_000.0,
@@ -144,12 +142,7 @@ def test_reconnect_restores_stale_proof_schedule_and_does_not_report_pending(
         get_latest_block=lambda: tip,
         is_chain_valid=lambda: True,
     )
-    child.should_submit_proof = lambda: (
-        FIXED_NOW - child.last_proof_submission >= child.proof_submission_interval
-        and tip.index > child.last_proof_block_index
-    )
-    main = SimpleNamespace(
-        name="main",
+    main = bare_main_chain(
         chain=[object()],
         trusted_public_keys={},
         latest_proofs={
@@ -162,7 +155,8 @@ def test_reconnect_restores_stale_proof_schedule_and_does_not_report_pending(
         is_chain_valid=lambda: True,
     )
 
-    assert _restore_proof_schedule(cast(SubChain, child), cast(MainChain, main))
+    monkeypatch.setattr(anchoring, "time", SimpleNamespace(time=lambda: FIXED_NOW))
+    child._restore_proof_schedule(main)
     assert child.last_proof_block_index == 2
     report = validation_module._validate_cross_chain_consistency(
         cast(HierarchyHost, SimpleNamespace(main_chain=main, sub_chains={"orders": child}))
@@ -200,21 +194,22 @@ def test_proof_acknowledgement_keeps_business_events_covered() -> None:
 
 
 @pytest.mark.parametrize("timestamp,block_index", [
-    ("unknown", None), (FIXED_NOW + 86_400, 1), (FIXED_NOW - 120, 4),
+    ("unknown", 1), (FIXED_NOW + 10 * 365 * 86_400, 1), (FIXED_NOW - 120, 4),
 ])
 def test_invalid_restored_proof_schedule_is_conservatively_due(
     timestamp: str | float, block_index: int | None,
 ) -> None:
-    child = SimpleNamespace(
-        name="orders",
+    blocks = [SimpleNamespace(index=index, hash=f"hash-{index}") for index in range(4)]
+    child = bare_sub_chain(
+        chain=blocks,
         last_proof_submission=FIXED_NOW,
         last_proof_block_index=0,
-        get_latest_block=lambda: SimpleNamespace(index=3),
     )
-    main = SimpleNamespace(
-        latest_proofs={"orders": {"timestamp": timestamp, "latest_block_index": block_index}}
-    )
+    main = bare_main_chain(latest_proofs={"orders": {
+        "timestamp": timestamp, "latest_block_index": block_index, "proof_hash": f"hash-{block_index}",
+    }})
 
-    assert _restore_proof_schedule(cast(SubChain, child), cast(MainChain, main))
+    child._restore_proof_schedule(main)
+
     assert child.last_proof_submission == 0.0
     assert child.last_proof_block_index == -1

@@ -120,8 +120,7 @@ def test_package_does_not_import_optional_json_codecs() -> None:
 def test_ipfs_reads_json_from_http_response_bytes() -> None:
     cid = "test-cid"
     replies = {
-        "/api/v0/add": {"Hash": cid},
-        "/api/v0/pin/ls": {"Keys": {cid: {}}},
+        "/api/v0/cat": {"name": "Thiết bị"},
         "/api/v0/files/stat": {"Size": 1, "note": "Thiết bị"},
         "/api/v0/version": {"Version": "test-version"},
     }
@@ -131,7 +130,6 @@ def test_ipfs_reads_json_from_http_response_bytes() -> None:
 
     with IPFSClient(encryption_key=os.urandom(32)) as client:
         client._client = httpx.Client(base_url="http://ipfs.test", transport=httpx.MockTransport(respond))
-        assert client.upload_bytes(b"payload", encrypt=False)["cid"] == cid
-        assert client.list_pins() == [cid]
+        assert client.download_json("testcid", encrypted=False) == replies["/api/v0/cat"]
         assert client.get_stats(cid) == replies["/api/v0/files/stat"]
         assert client.get_daemon_version() == {"version": "test-version"}

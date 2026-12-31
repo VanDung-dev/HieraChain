@@ -1,5 +1,6 @@
 """Remote main-chain anchoring: device sub-chains anchoring to a central main chain."""
 
+import asyncio
 import threading
 from collections.abc import Iterator
 from contextlib import contextmanager
@@ -13,6 +14,7 @@ from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PublicKey
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
+from hierachain.api import internal
 from hierachain.api.internal import anchor_router
 from hierachain.api.ledger.depds import get_hierarchy_manager
 from hierachain.config.settings import settings
@@ -20,6 +22,7 @@ from hierachain.core.block import Block
 from hierachain.core.block_verifier import sign_block
 from hierachain.core.cryptographic import KeyPair
 from hierachain.hierarchical.hierarchy_manager import HierarchyManager
+from hierachain.hierarchical.main_chain import MainChain
 from hierachain.network.remote_anchor import (
     RemoteMainChainClient,
     anchor_signature_message,
@@ -222,6 +225,45 @@ def test_remote_anchor_rejects_fork_stale_and_wrong_device(
         assert wrong_device.status_code == 409
 
 
+def test_remote_anchor_runs_off_the_event_loop_and_checks_under_the_chain_lock(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    with _central_manager(tmp_path, monkeypatch) as (manager, keys):
+        on_event_loop: list[bool] = []
+        lock_available: list[bool] = []
+        latest_anchor_index = internal._latest_anchor_index
+
+        def try_lock() -> None:
+            acquired = manager.main_chain.lock.acquire(blocking=False)
+            lock_available.append(acquired)
+            if acquired:
+                manager.main_chain.lock.release()
+
+        def observed(main_chain: MainChain, sub_chain_name: str) -> int | None:
+            try:
+                asyncio.get_running_loop()
+                on_event_loop.append(True)
+            except RuntimeError:
+                on_event_loop.append(False)
+            contender = threading.Thread(target=try_lock)
+            contender.start()
+            contender.join(timeout=10)
+            return latest_anchor_index(main_chain, sub_chain_name)
+
+        monkeypatch.setattr(internal, "_latest_anchor_index", observed)
+        client = TestClient(_app(manager))
+        block = _signed_block("device-a", keys["device-a"])
+        response = client.post(
+            "/internal/mainchain/anchors", json=_envelope("device-a", keys["device-a"], block),
+        )
+        assert response.status_code == 200
+        assert on_event_loop == [False]
+        assert lock_available == [False]
+
+        assert client.get("/internal/mainchain/anchors/orders/latest").status_code == 200
+        assert on_event_loop == [False, False]
+
+
 def test_remote_anchor_rejects_bad_signature_unknown_device_and_tampered_block(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -288,6 +330,18 @@ def test_remote_anchor_accepts_envelopes_from_nodes_that_still_send_events(
         unsigned["block"] = block.to_dict()
         legacy = {**unsigned, "signature": signer.sign(anchor_signature_message(unsigned))}
         assert client.post("/internal/mainchain/anchors", json=legacy).status_code == 200
+
+
+@pytest.mark.parametrize(("proof_hex", "expected"), [(None, 200), ("00", 422)])
+def test_remote_anchor_accepts_older_envelopes_only_without_a_zero_knowledge_proof(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, proof_hex: str | None, expected: int,
+) -> None:
+    with _central_manager(tmp_path, monkeypatch) as (manager, keys):
+        signer = keys["device-a"]
+        envelope = _envelope("device-a", signer, _signed_block("device-a", signer))
+        unsigned = {**{key: value for key, value in envelope.items() if key != "signature"}, "zk_proof_hex": proof_hex}
+        older = {**unsigned, "signature": signer.sign(anchor_signature_message(unsigned))}
+        assert TestClient(_app(manager)).post("/internal/mainchain/anchors", json=older).status_code == expected
 
 
 @contextmanager

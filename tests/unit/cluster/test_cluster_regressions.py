@@ -35,7 +35,9 @@ def test_terminal_status_waits_for_all_overlapping_syncs(
         return cast(sync_module._SyncSubChain, chain)
 
     sync = CrossLevelSyncManager("node")
-    sync.connect_mainchain(SimpleNamespace(add_proof=lambda: None))
+    sync.connect_mainchain(SimpleNamespace(
+        add_proof=lambda: None, pending_events=[], finalized_proof_block=lambda *_a: None,
+    ))
     sync.connect_subchain("slow", child(slow_submit))
     sync.connect_subchain("fast", child(lambda *_a, **_k: fast_success))
     monkeypatch.setattr(sync_module, "_verify_anchor_exists", lambda *_a: True)

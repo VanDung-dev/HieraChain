@@ -11,11 +11,13 @@ import pytest
 
 from hierachain.config.settings import settings
 from hierachain.config.storage import DEFAULT_POSTGRES_URL
+from hierachain.consensus.proof_of_authority import ProofOfAuthority
 from hierachain.core.block import Block
 from hierachain.core.identity_loader import NodeIdentity, load_node_identity
 from hierachain.hierarchical.hierarchy_manager.base import HierarchyManager
 from hierachain.hierarchical.main_chain.base import MainChain
 from hierachain.hierarchical.sub_chain import base as sub_chain_base
+from tests.support.bare_chains import bare_main_chain, bare_sub_chain
 
 
 @pytest.fixture(autouse=True)
@@ -213,14 +215,9 @@ def test_restored_signed_registration_rebuilds_mainchain_registry(
     event_block = SimpleNamespace(
         index=0, to_event_list=lambda: [registration, legacy_registration]
     )
-    authority_metadata: dict[str, dict[str, object]] = {}
-    consensus = SimpleNamespace(
-        authorities={"main_chain"},
-        authority_metadata=authority_metadata,
-        add_authority=lambda name, metadata: authority_metadata.setdefault(name, metadata) is not None,
-    )
-    main = SimpleNamespace(
-        name="main",
+    consensus = ProofOfAuthority("poa")
+    authority_metadata = consensus.authority_metadata
+    main = bare_main_chain(
         trusted_public_keys={},
         chain=[],
         consensus=consensus,
@@ -228,6 +225,7 @@ def test_restored_signed_registration_rebuilds_mainchain_registry(
         sub_chain_metadata={},
         _rebuild_event_indexes=lambda: None,
         _restore_pending_from_journal=lambda: None,
+        refresh_durable_proofs=lambda: None,
         proof_count=0,
     )
     manager = HierarchyManager.__new__(HierarchyManager)
@@ -242,10 +240,6 @@ def test_restored_signed_registration_rebuilds_mainchain_registry(
         "hierachain.hierarchical.hierarchy_manager.recovery._verify_chain_links",
         lambda _blocks: None,
     )
-    monkeypatch.setattr(
-        "hierachain.hierarchical.hierarchy_manager.recovery._refresh_durable_proofs",
-        lambda chain: setattr(chain, "latest_proofs", {}),
-    )
 
     manager._restore_main_chain()
 
@@ -258,13 +252,13 @@ def test_restored_signed_registration_rebuilds_mainchain_registry(
 
 
 def test_subchain_reconnect_preserves_registration_and_connection_event() -> None:
-    from hierachain.hierarchical.sub_chain.proof import _connect_sub_chain_to_main
 
     blocks = [Block(index=0, events=[], previous_hash="0")]
     for index in range(1, 4):
         blocks.append(Block(index=index, events=[], previous_hash=blocks[-1].hash))
     tip = blocks[-1]
-    main = SimpleNamespace(
+    register = Mock(side_effect=AssertionError("duplicate registration"))
+    main = bare_main_chain(
         name="main",
         registered_sub_chains={"payments"},
         sub_chain_metadata={
@@ -275,60 +269,64 @@ def test_subchain_reconnect_preserves_registration_and_connection_event() -> Non
             }
         },
         latest_proofs={"payments": {"timestamp": 6.0, "latest_block_index": 3, "proof_hash": tip.hash}},
-        register_sub_chain=Mock(side_effect=AssertionError("duplicate registration")),
+        register_sub_chain=register,
     )
+    empty_ordering = SimpleNamespace(recorded_events=lambda _name: iter(()))
     pending: list[dict[str, object]] = []
-    child = SimpleNamespace(
+    child = bare_sub_chain(
         name="payments",
         domain_type="finance",
         main_chain_connection=None,
         chain=blocks,
         pending_events=pending,
-        ordering_service=SimpleNamespace(pending_events={}, journal=None),
+        ordering_service=empty_ordering,
         add_event=lambda event, **_kwargs: pending.append(dict(event)),
         get_latest_block=lambda: tip,
     )
 
-    assert _connect_sub_chain_to_main(cast(sub_chain_base.SubChain, child), cast(MainChain, main))
-    assert _connect_sub_chain_to_main(cast(sub_chain_base.SubChain, child), cast(MainChain, main))
+    assert child.connect_to_main_chain(main)
+    assert child.connect_to_main_chain(main)
 
     assert child.main_chain_connection is main
     assert len(pending) == 1
     assert pending[0]["event_id"] == "main-connection:payments:main"
     assert child.last_proof_submission == 6.0
     assert child.last_proof_block_index == 3
-    main.register_sub_chain.assert_not_called()
+    register.assert_not_called()
 
     main.registered_sub_chains.add("legacy")
     main.sub_chain_metadata["legacy"] = {}
     legacy_events: list[dict[str, object]] = []
-    legacy = SimpleNamespace(
+    legacy = bare_sub_chain(
         name="legacy",
         domain_type="legacy-domain",
         main_chain_connection=None,
         chain=[],
         pending_events=legacy_events,
-        ordering_service=SimpleNamespace(pending_events={}, journal=None),
+        ordering_service=empty_ordering,
         add_event=lambda event, **_kwargs: legacy_events.append(dict(event)),
     )
-    assert _connect_sub_chain_to_main(cast(sub_chain_base.SubChain, legacy), main)
+    assert legacy.connect_to_main_chain(main)
 
 
 def test_subchain_reconnect_rejects_registered_domain_mismatch() -> None:
-    from hierachain.hierarchical.sub_chain.proof import _connect_sub_chain_to_main
 
-    main = SimpleNamespace(
+    main = bare_main_chain(
         name="main",
         registered_sub_chains={"payments"},
         sub_chain_metadata={"payments": {"sub_chain_name": "payments", "domain_type": "legal"}},
         latest_proofs={},
     )
-    child = SimpleNamespace(
-        name="payments", domain_type="finance", main_chain_connection=None
+    recorded: list[dict[str, object]] = []
+    child = bare_sub_chain(
+        name="payments", domain_type="finance",
+        ordering_service=SimpleNamespace(recorded_events=lambda _name: iter(())),
+        add_event=lambda event, **_kwargs: recorded.append(event),
     )
 
-    assert not _connect_sub_chain_to_main(cast(sub_chain_base.SubChain, child), cast(MainChain, main))
+    assert not child.connect_to_main_chain(main)
     assert child.main_chain_connection is None
+    assert recorded == []
 
 
 def test_manager_accepts_empty_inventory_for_new_node(
@@ -724,6 +722,54 @@ def test_subchain_recovery_failure_is_propagated_and_stops_ordering(
         sub_chain_base.SubChain("payments", domain_type="finance")
 
     assert service.stopped
+
+
+@pytest.mark.parametrize(("zk_verified", "zk_proof"), [(False, None), (True, "6d6f636b5f7a6b70" * 8)])
+def test_restart_reads_proofs_stored_with_zk_fields(
+    zk_verified: bool, zk_proof: str | None, isolated_chain_storage: None, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    add_event = MainChain.add_event
+
+    def add_event_with_zk_fields(chain: MainChain, event: dict[str, object]) -> None:
+        if event["event"] == "proof_submission":
+            details = cast(dict[str, object], event["details"])
+            event = {
+                **event, "zk_verified": zk_verified, "zk_proof": zk_proof,
+                "details": {**details, "zk_verified": zk_verified},
+            }
+        add_event(chain, event)
+
+    def record(manager: HierarchyManager, event_name: str) -> str:
+        chain = manager.get_sub_chain("orders")
+        assert chain is not None
+        chain.add_event({"entity_id": "LOT-1", "event": event_name, "details": {"zk_proof": zk_proof}})
+        assert chain.flush_pending_and_finalize(timeout=15.0) is not None
+        assert chain.submit_proof_to_main(manager.main_chain)
+        return chain.get_latest_block().hash
+
+    manager = HierarchyManager()
+    try:
+        assert manager.create_sub_chain("orders", "generic")
+        with monkeypatch.context() as earlier_version:
+            earlier_version.setattr(MainChain, "add_event", add_event_with_zk_fields)
+            old_proof = record(manager, "created")
+        stored = [event for block in manager.main_chain.chain for event in block.to_event_list()]
+        assert any(event.get("zk_verified") is zk_verified for event in stored)
+        stored_hashes = [block.hash for block in manager.main_chain.chain]
+    finally:
+        manager.close()
+
+    restored = HierarchyManager()
+    try:
+        assert [block.hash for block in restored.main_chain.chain] == stored_hashes
+        assert restored.main_chain.is_chain_valid()
+        assert restored.main_chain.verify_proof(old_proof, "orders")
+        new_proof = record(restored, "shipped")
+        assert restored.main_chain.verify_proof(new_proof, "orders")
+        assert restored.main_chain.proof_count == 2
+        assert restored.reconcile_ledger()["status"] == "matched"
+    finally:
+        restored.close()
 
 
 @pytest.mark.slow

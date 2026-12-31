@@ -4,13 +4,9 @@ import json
 import pytest
 
 from hierachain.config.settings import settings
-from hierachain.consensus.proof_of_federation import (
-    ProofOfFederation,
-    _endorsement_event,
-    _verify_block_quorum,
-    endorsement_message,
-    validators_from_env,
-)
+from hierachain.consensus.endorsements import endorsement_event, endorsement_message, verify_block_quorum
+from hierachain.consensus.pof_config import validators_from_env
+from hierachain.consensus.proof_of_federation import ProofOfFederation
 from hierachain.core.block import Block
 from hierachain.core.cryptographic import KeyPair, verify_signature
 
@@ -241,12 +237,13 @@ def test_validate_block_rejects_wrong_previous_and_skipped_height() -> None:
     assert nodes["leader-a"].validate_block(skipped_block, genesis) is False
 
 
-def test_validate_block_rejects_far_future_timestamp() -> None:
+@pytest.mark.parametrize(("idle_seconds", "accepted"), [(7200.0, True), (1e11, False)])
+def test_validate_block_allows_idle_periods_but_no_future_timestamp(idle_seconds: float, accepted: bool) -> None:
     _, nodes = _make_nodes()
     genesis = _genesis()
-    block = _block(1, genesis, offset=7200.0)
+    block = _block(1, genesis, offset=idle_seconds)
     quorum_block = _quorum_block(block, nodes, "leader-b", ("leader-a", "leader-c"))
-    assert nodes["leader-a"].validate_block(quorum_block, genesis) is False
+    assert nodes["leader-a"].validate_block(quorum_block, genesis) is accepted
 
 
 def test_min_validators_enforced_in_add_endorsement_and_validate() -> None:
@@ -292,7 +289,7 @@ def test_verify_block_quorum_rejects_wrong_round() -> None:
             details["round"] = 999
             break
     tampered_round = _rebuild_with_events(quorum_block, events)
-    assert _verify_block_quorum(tampered_round, nodes["leader-a"].validator_metadata) is False
+    assert verify_block_quorum(tampered_round, nodes["leader-a"].validator_metadata) is False
     assert nodes["leader-a"].validate_block(tampered_round, genesis) is False
 
 
@@ -309,7 +306,7 @@ def test_verify_block_quorum_rejects_wrong_consensus_type() -> None:
             assert isinstance(details, dict)
             details["consensus_type"] = "proof_of_authority"
     tampered_type = _rebuild_with_events(quorum_block, events)
-    assert _verify_block_quorum(
+    assert verify_block_quorum(
         tampered_type, nodes["leader-a"].validator_metadata, signer_id="leader-b"
     ) is False
     assert nodes["leader-a"].validate_block(tampered_type, genesis) is False
@@ -333,7 +330,7 @@ def test_quorum_tolerates_one_invalid_endorsement() -> None:
                 details["signature"] = "00" * 64
     corrupted = _rebuild_with_events(quorum_block, events)
 
-    assert _verify_block_quorum(corrupted, nodes["leader-a"].validator_metadata) is True
+    assert verify_block_quorum(corrupted, nodes["leader-a"].validator_metadata) is True
     assert nodes["leader-a"].validate_block(corrupted, genesis) is True
 
 
@@ -354,7 +351,7 @@ def test_invalid_scheduled_leader_endorsement_rejects_block() -> None:
                 details["signature"] = "00" * 64
     corrupted = _rebuild_with_events(quorum_block, events)
 
-    assert _verify_block_quorum(
+    assert verify_block_quorum(
         corrupted,
         nodes["leader-a"].validator_metadata,
         signer_id="leader-b",
@@ -502,7 +499,7 @@ def test_legacy_format_signature_rejected_by_default(
     events = block.to_event_list()
     for leader_id in ("leader-b", "leader-a", "leader-c"):
         events.append(
-            _endorsement_event(
+            endorsement_event(
                 block,
                 leader_id,
                 keys[leader_id].sign(block_hash.encode("utf-8")),
@@ -536,7 +533,7 @@ def test_legacy_format_signature_verifies_when_explicitly_enabled(
     events = block.to_event_list()
     for leader_id in ("leader-b", "leader-a", "leader-c"):
         events.append(
-            _endorsement_event(
+            endorsement_event(
                 block,
                 leader_id,
                 keys[leader_id].sign(block_hash.encode("utf-8")),
@@ -553,6 +550,7 @@ def test_verify_endorsement_signature_rejects_malformed_details() -> None:
     block = _block(1, genesis)
     signature = keys["leader-b"].sign(endorsement_message(block.hash, 1))
     valid_details: dict[str, object] = {
+        "consensus_type": "proof_of_federation",
         "leader_id": "leader-b",
         "block_hash": block.hash,
         "round": 1,
@@ -561,6 +559,9 @@ def test_verify_endorsement_signature_rejects_malformed_details() -> None:
     verifier = nodes["leader-a"]
     assert verifier.verify_endorsement_signature(valid_details, block) is True
     assert verifier.verify_endorsement_signature({}, block) is False
+    assert not verifier.verify_endorsement_signature(
+        {**valid_details, "consensus_type": "proof_of_authority"}, block
+    )
     assert (
         verifier.verify_endorsement_signature(
             {**valid_details, "leader_id": "leader-x"}, block
@@ -610,50 +611,6 @@ def test_block_with_non_leader_creator_can_be_endorsed_by_leader() -> None:
     assert nodes["leader-a"].validate_block(quorum_block, genesis) is True
 
 
-def test_rebuild_endorsed_hashes_restores_double_sign_guard_after_restart() -> None:
-    keys, nodes = _make_nodes()
-    genesis = _genesis()
-    block = _block(1, genesis)
-    quorum_block = _quorum_block(block, nodes, "leader-b", ("leader-a", "leader-c"))
-
-    restarted = _make_node("leader-a", keys)
-    restarted.rebuild_endorsed_hashes([genesis, quorum_block])
-
-    assert restarted.export_state()["endorsed_hashes"] == {"1": block.hash}
-    conflicting = _block(1, genesis, quantity=999)
-    assert restarted.sign_endorsement(conflicting.hash, "leader-a", 1) is None
-    assert restarted.sign_endorsement(block.hash, "leader-a", 1) is not None
-
-
-def test_rebuild_endorsed_hashes_ignores_forged_endorsement() -> None:
-    keys, nodes = _make_nodes()
-    genesis = _genesis()
-    block = _block(1, genesis)
-    forged = Block(
-        index=block.index,
-        previous_hash=block.previous_hash,
-        timestamp=block.timestamp,
-        events=[
-            *block.to_event_list(),
-            {
-                "event": "consensus_finalization",
-                "timestamp": block.timestamp,
-                "details": {
-                    "leader_id": "leader-a",
-                    "signature": "00" * 64,
-                    "block_hash": block.hash,
-                    "round": 1,
-                },
-            },
-        ],
-    )
-
-    restarted = _make_node("leader-a", keys)
-    restarted.rebuild_endorsed_hashes([forged])
-
-    assert restarted.export_state()["endorsed_hashes"] == {}
-
-
 def _production_validators(
     keys: dict[str, KeyPair],
     leader_ids: tuple[str, ...],
@@ -671,7 +628,7 @@ def _production_validators(
 def test_production_pof_requires_at_least_min_validators(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    from hierachain.consensus.proof_of_federation import build_configured_pof
+    from hierachain.consensus.pof_config import build_configured_pof
 
     monkeypatch.setenv("HRC_ENV", "production")
     monkeypatch.delenv("HRC_POF_VALIDATORS", raising=False)
@@ -682,7 +639,7 @@ def test_production_pof_requires_at_least_min_validators(
 def test_production_pof_requires_own_identity_in_validator_set(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    from hierachain.consensus.proof_of_federation import build_configured_pof
+    from hierachain.consensus.pof_config import build_configured_pof
 
     leader_ids = LEADER_IDS[:3]
     keys = _keys(*leader_ids)
@@ -700,7 +657,7 @@ def test_production_pof_requires_transport_credential_and_secure_peer_urls(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     from hierachain.config.settings import get_settings
-    from hierachain.consensus.proof_of_federation import build_configured_pof
+    from hierachain.consensus.pof_config import build_configured_pof
 
     leader_ids = LEADER_IDS[:3]
     keys = _keys(*leader_ids)
@@ -728,7 +685,7 @@ def test_production_pof_builds_when_fully_configured(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     from hierachain.config.settings import get_settings
-    from hierachain.consensus.proof_of_federation import build_configured_pof
+    from hierachain.consensus.pof_config import build_configured_pof
 
     leader_ids = LEADER_IDS[:3]
     keys = _keys(*leader_ids)
@@ -749,7 +706,7 @@ def test_production_pof_builds_when_fully_configured(
 def test_nonproduction_pof_builds_without_validators(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    from hierachain.consensus.proof_of_federation import build_configured_pof
+    from hierachain.consensus.pof_config import build_configured_pof
 
     monkeypatch.setenv("HRC_ENV", "test")
     monkeypatch.delenv("HRC_POF_VALIDATORS", raising=False)

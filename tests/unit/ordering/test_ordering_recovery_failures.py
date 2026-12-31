@@ -26,7 +26,6 @@ from hierachain.consensus.ordering.types import (
 from hierachain.core.block import Block
 from hierachain.core.block_verifier import sign_block
 from hierachain.core.identity_loader import load_node_identity
-from hierachain.security.zk_prover import ZKProver
 from tests.support.clock import FIXED_NOW
 
 
@@ -51,6 +50,7 @@ def _make_processor(
         should_stop=threading.Event(),
         event_pool=Queue(),
         pending_events={},
+        admitting_events={},
         metrics=OrderingMetrics(),
         storage_handler=storage_handler,
         block_builder=BlockBuilder(config),
@@ -460,7 +460,7 @@ def test_replay_timestamp_override_still_rejects_future_and_nonfinite_values() -
         assert result["valid"] is False
 
 
-def test_stale_replay_still_runs_signature_and_optional_zk_checks(
+def test_stale_replay_still_runs_signature_check(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     event_data = _journal_event()
@@ -470,7 +470,6 @@ def test_stale_replay_still_runs_signature_and_optional_zk_checks(
             "sender": "public-key",
             "signature": "signature",
             "details": {"payload": "signed-payload"},
-            "zk_proof": "proof",
         }
     )
     pending_event = PendingEvent(
@@ -484,64 +483,15 @@ def test_stale_replay_still_runs_signature_and_optional_zk_checks(
     )
     checks: list[str] = []
 
-    def check_signature(_event: PendingEvent, _certification: dict[str, object]) -> None:
+    def check_signature(_event: PendingEvent, certification: dict[str, object]) -> None:
         checks.append("signature")
-
-    def check_zk_proof(_event: PendingEvent, *_args: object) -> bool:
-        checks.append("zk")
-        return False
+        certification["valid"] = False
 
     monkeypatch.setattr(certifier_module, "verify_event_signature", check_signature)
-    monkeypatch.setattr(certifier_module, "_verify_zk_proof", check_zk_proof)
-    monkeypatch.setattr(certifier_module.settings, "ENABLE_ZK_PROOFS", True)
-    monkeypatch.setattr(
-        certifier_module.settings, "ZK_PROOF_REQUIRED_FOR_MAINCHAIN", True
-    )
 
     result = EventCertifier().validate(
         pending_event, allow_stale_timestamp=True
     )
 
-    assert checks == ["signature", "zk"]
+    assert checks == ["signature"]
     assert result["valid"] is False
-    assert result["zk_verified"] is False
-    assert result["validation_errors"] == ["ZK proof verification failed"]
-
-
-@pytest.mark.parametrize(("required_on_main_chain", "proof_status", "verified"), [
-    (False, "missing", False),
-    (True, "missing", False),
-    (True, "invalid", False),
-    (True, "valid", True),
-])
-def test_ordering_reports_actual_zk_verification(
-    monkeypatch: pytest.MonkeyPatch, required_on_main_chain: bool, proof_status: str, verified: bool,
-) -> None:
-    monkeypatch.setattr(certifier_module.settings, "ENABLE_ZK_PROOFS", True)
-    monkeypatch.setattr(certifier_module.settings, "ZK_PROOF_REQUIRED_FOR_MAINCHAIN", required_on_main_chain)
-    monkeypatch.setattr(certifier_module.settings, "ZK_MODE", "mock")
-
-    now = FIXED_NOW
-    event_data = _journal_event()
-    event_data["timestamp"] = now
-    if proof_status != "missing":
-        event_data["details"] = {"previous_state": "a" * 64, "current_state": "b" * 64, "block_index": 1}
-        if proof_status == "valid":
-            proof = ZKProver(mode="mock").generate_proof_bytes("a" * 64, "b" * 64, 1)
-            event_data["zk_proof"] = proof.hex()
-        else:
-            event_data["zk_proof"] = "00"
-
-    event = PendingEvent(
-        event_id="event-1", event_data=event_data, channel_id="channel-1", submitter_org="test-org",
-        received_at=now, status=EventStatus.PENDING,
-        admitted_at=now,
-    )
-
-    result = EventCertifier().validate(event)
-
-    assert result["zk_verified"] is verified
-    expected_valid = verified or proof_status == "missing"
-    assert result["valid"] is expected_valid
-    if not expected_valid:
-        assert "ZK proof verification failed" in result["validation_errors"]

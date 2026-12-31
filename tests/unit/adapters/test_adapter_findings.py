@@ -23,7 +23,7 @@ _FIXED_TIMESTAMP = 1_700_000_000.0
 
 def _redis_match(pattern: str, key: str) -> bool:
     regex = []
-    index = 0
+    index: int = 0
     while index < len(pattern):
         char = pattern[index]
         if char == "\\" and index + 1 < len(pattern):
@@ -39,7 +39,7 @@ def _redis_match(pattern: str, key: str) -> bool:
             if end == -1:
                 regex.append(re.escape(char))
             else:
-                body = pattern[index + 1:end]
+                body: str = pattern[index + 1:end]
                 if body.startswith("^"):
                     body = "^" + body[1:]
                 regex.append("[" + body + "]")

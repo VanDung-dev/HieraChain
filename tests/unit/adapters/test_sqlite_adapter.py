@@ -3,7 +3,10 @@ Unit tests for SQLite adapter.
 """
 
 import os
+import shutil
+import sqlite3
 from collections.abc import Iterator
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 import pytest
@@ -296,3 +299,123 @@ def test_sqlite_file_is_owner_only_and_busy_timeout_set(tmp_path: Path) -> None:
             assert row is not None and row[0] == 5000
     finally:
         adapter.close()
+
+
+_INSERT_CHAIN = "INSERT INTO chains (name, chain_type, created_at, updated_at) VALUES (?, 'sub', 1.0, 1.0)"
+
+
+def _chain_names(adapter: SQLiteAdapter) -> set[str]:
+    with adapter._get_connection() as conn:
+        return {row["name"] for row in conn.execute("SELECT name FROM chains").fetchall()}
+
+
+def test_sequential_operations_reuse_one_connection(
+    test_db_path: str, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    adapter = SQLiteAdapter(test_db_path)
+    opened: list[int] = []
+    open_connection = adapter._open_connection
+
+    def counted() -> sqlite3.Connection:
+        opened.append(1)
+        return open_connection()
+
+    monkeypatch.setattr(adapter, "_open_connection", counted)
+    try:
+        with ThreadPoolExecutor(max_workers=1) as pool:
+            for _ in range(20):
+                assert adapter.list_block_chain_names() == []
+                assert pool.submit(adapter.list_block_chain_names).result() == []
+        assert opened == []
+    finally:
+        adapter.close()
+
+
+def test_nested_operations_get_isolated_connections(adapter: SQLiteAdapter) -> None:
+    with adapter._get_connection() as outer:
+        outer.execute(_INSERT_CHAIN, ("pending",))
+        with adapter._get_connection() as inner:
+            assert inner is not outer
+            assert inner.execute("SELECT COUNT(*) FROM chains").fetchone()[0] == 0
+        outer.commit()
+    assert _chain_names(adapter) == {"pending"}
+    adapter.close()
+
+
+def test_uncommitted_and_failed_writes_do_not_leak_into_the_next_operation(adapter: SQLiteAdapter) -> None:
+    with adapter._get_connection() as conn:
+        conn.execute(_INSERT_CHAIN, ("uncommitted",))
+    assert _chain_names(adapter) == set()
+
+    with pytest.raises(RuntimeError, match="interrupted"), adapter._get_connection() as conn:
+        conn.execute(_INSERT_CHAIN, ("failed",))
+        raise RuntimeError("interrupted")
+    assert _chain_names(adapter) == set()
+    adapter.close()
+
+
+def test_removed_database_is_detected_instead_of_written_to(tmp_path: Path) -> None:
+    directory = tmp_path / "data"
+    directory.mkdir()
+    adapter = SQLiteAdapter(str(directory / "ledger.db"))
+    shutil.rmtree(directory)
+    with pytest.raises(sqlite3.OperationalError), adapter._get_connection():
+        pass
+    adapter.close()
+
+
+def test_replaced_database_file_is_reopened(tmp_path: Path) -> None:
+    path = tmp_path / "ledger.db"
+    replacement_path = tmp_path / "replacement.db"
+    adapter = SQLiteAdapter(str(path))
+    replacement = SQLiteAdapter(str(replacement_path))
+    with replacement._get_connection() as conn:
+        conn.execute(_INSERT_CHAIN, ("replacement",))
+        conn.commit()
+    replacement.close()
+    for suffix in ("-wal", "-shm"):
+        Path(f"{path}{suffix}").unlink(missing_ok=True)
+    os.replace(replacement_path, path)
+
+    assert _chain_names(adapter) == {"replacement"}
+    adapter.close()
+
+
+def test_close_releases_the_database_and_later_use_keeps_nothing_open(test_db_path: str) -> None:
+    adapter = SQLiteAdapter(test_db_path)
+    assert os.path.exists(f"{test_db_path}-wal")
+    adapter.close()
+    assert not os.path.exists(f"{test_db_path}-wal")
+
+    assert _chain_names(adapter) == set()
+    assert not os.path.exists(f"{test_db_path}-wal")
+
+
+def test_concurrent_writers_commit_every_row(adapter: SQLiteAdapter) -> None:
+    def write(index: int) -> None:
+        with adapter._get_connection() as conn:
+            conn.execute(_INSERT_CHAIN, (f"chain-{index}",))
+            conn.commit()
+
+    with ThreadPoolExecutor(max_workers=8) as pool:
+        list(pool.map(write, range(200)))
+    assert _chain_names(adapter) == {f"chain-{index}" for index in range(200)}
+    adapter.close()
+
+
+def test_reading_a_block_does_not_scan_every_event(adapter: SQLiteAdapter, test_db_path: str) -> None:
+    with adapter._get_connection() as connection:
+        connection.execute("DROP INDEX idx_events_block_hash")
+        connection.commit()
+    adapter.close()
+
+    reopened = SQLiteAdapter(test_db_path)
+    try:
+        with reopened._get_connection() as connection:
+            plan = connection.execute(
+                "EXPLAIN QUERY PLAN SELECT data FROM events WHERE block_hash = ? ORDER BY id", ("hash",),
+            ).fetchall()
+    finally:
+        reopened.close()
+
+    assert "idx_events_block_hash" in str([tuple(row) for row in plan])

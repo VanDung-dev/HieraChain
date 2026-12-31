@@ -13,7 +13,6 @@ from hierachain.consensus.ordering.storage import _block_from_dict
 from hierachain.core.block import Block
 from hierachain.core.blockchain import Blockchain
 from hierachain.hierarchical.sub_chain.base import SubChain
-from hierachain.hierarchical.sub_chain.ordering import _apply_rehydrated_blocks
 
 
 def test_reconstructed_genesis_rejects_event_payload_tampering() -> None:
@@ -54,5 +53,5 @@ def test_rehydration_does_not_accept_an_invalid_chain() -> None:
     )
 
     with pytest.raises(ValueError, match="invalid block sequence during rehydration"):
-        _apply_rehydrated_blocks(cast(SubChain, sub_chain), [Block(index=0, events=[], previous_hash="wrong")])
+        SubChain._apply_rehydrated_blocks(cast(SubChain, sub_chain), [Block(index=0, events=[], previous_hash="wrong")])
     assert sub_chain.chain == []

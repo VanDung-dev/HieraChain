@@ -18,7 +18,7 @@ membership below describes the intent of each group.
 | `unit/consensus/pof/` | PoF leader linking: rotation schedule, cross-leader block verification, the standalone quorum helper |
 | `unit/hierarchical/` | HierarchyManager, main-chain proof anchoring, sub-chains, channels, federation, cross-chain recovery |
 | `unit/domains/` | Domain events and entity lifecycle inside a sub-chain |
-| `unit/security/` | Block/Ed25519 verification, API keys, revocation, brute-force protection, sanitization, ZK scope |
+| `unit/security/` | Block/Ed25519 verification, API keys, revocation, brute-force protection, sanitization |
 | `unit/adapters/` | SQLite/PostgreSQL/Redis storage adapters and the channel-ledger SQL storage |
 | `unit/api/` | FastAPI server, ledger/business/admin routes, WebSocket, IPFS helpers |
 | `unit/network/` | ZMQ transport lifecycle (experimental leader transport; not wired into proof submission) |
@@ -29,7 +29,6 @@ membership below describes the intent of each group.
 | `integration/durability/` | Journal durability, determinism after recovery, confirmed-risk regressions, durable Redis ledger |
 | `integration/cross_chain/` | Cross-chain 2PC and consensus integration through real managers |
 | `integration/api/{ledger,business,admin}/` | In-process FastAPI tests per route group |
-| `integration/zk_mock/` | Mock-proof binding checks. Mock proofs are SHA-256 fixtures, **not** production ZK security evidence (production proving/verifying is unimplemented) |
 | `scenarios/` | Edge cases and recovery behavior |
 | `scenarios/audit/` | End-to-end audit trail: one entity traced across sub-chains, anchored in the main chain, tamper-evident |
 | `support/infra.py` | Test harness helpers (backend provisioning, registry/event assertions). Not a test file |
@@ -40,17 +39,14 @@ membership below describes the intent of each group.
 - **PoA (default, production-supported):** a block is valid when it is signed
   by a trusted authority key. Tests under `unit/consensus/poa/` and
   `unit/security/test_block_verifier.py` pin membership epochs, timing, and
-  mandatory signatures. Production runtime validation rejects PoF and ZK
-  modes; disabled-auth access and other fail-open edges are pinned by tests
-  where they remain current behavior.
-- **PoF (legacy rotating leader):** `validate_block` enforces the height
-  rotation schedule and verifies **one** leader signature
-  (`_verify_block_quorum`). The multi-signature helper
-  `verify_quorum_signatures` (2n/3 + 1 distinct validators) exists but is
-  not called by the block-validation path; `test_pof_leader_linking.py`
-  tests rotation, cross-leader verification, tamper rejection, and the
-  quorum helper as separate, honestly-named units. There is no replicated
-  Byzantine consensus or automatic leader failover.
+  mandatory signatures. Disabled-auth access and other fail-open edges are
+  pinned by tests where they remain current behavior.
+- **PoF (MainChain shared by several nodes):** `test_pof_failover.py` runs four
+  nodes over an in-memory network with a manual clock and covers leader
+  replacement, locked blocks, restarts, catch-up and random failures.
+  `test_pof_real_transport.py` uses real HTTP. `scripts/verify_pof_failover.py`
+  starts four production server processes and is run by hand. Dishonest members
+  that sign conflicting votes are not simulated.
 - **WebSocket block notifications:** `broadcast_new_block` currently has no
   production caller; subscribers receive accepted-event broadcasts. Tests
   cover the wired event path only.
