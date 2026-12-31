@@ -340,7 +340,7 @@ def _maintenance_json_safe(value: object) -> object:
     return str(value)
 
 
-@router.get("/reconciliation", dependencies=[Depends(require_admin_access)])
+@router.get("/reconciliation", dependencies=[Depends(require_admin_access)], response_model=None)
 async def get_reconciliation(
     manager: HierarchyManager = Depends(get_hierarchy_manager),
 ) -> LedgerReconciliation:

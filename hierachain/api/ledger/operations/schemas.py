@@ -21,7 +21,9 @@ class SignedRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     sender: str | None = Field(None, description="Public key of the trusted device or node that signs the request")
-    signature: str | None = Field(None, description="Signature of the submitted fields plus the path identifiers; required in production")
+    signature: str | None = Field(
+        None, description="Signature of the submitted fields plus the path identifiers; required in production"
+    )
 
 
 class EntityRegistrationRequest(SignedRequest):

@@ -129,7 +129,7 @@ def test_proof_verification(tmp_path: Path) -> None:
     assert result is True, "Failed to add proof"
     
     assert not main_chain.verify_proof(proof_hash, "VerificationSubChain")
-    assert main_chain.persist_proof_anchor( storage, "VerificationSubChain", "a" * 64, proof_hash)
+    assert main_chain.persist_proof_anchor(storage, "VerificationSubChain", "a" * 64, proof_hash)
     
     # Verify the proof
     result = main_chain.verify_proof(proof_hash, "VerificationSubChain")
@@ -192,7 +192,7 @@ def test_sub_chain_summary(tmp_path: Path) -> None:
     assert result is True, "Failed to add proof"
     assert main_chain.get_proofs_by_sub_chain("SummarySubChain") == []
 
-    assert main_chain.persist_proof_anchor( storage, "SummarySubChain", "b" * 64, proof_hash)
+    assert main_chain.persist_proof_anchor(storage, "SummarySubChain", "b" * 64, proof_hash)
     
     proofs = main_chain.get_proofs_by_sub_chain("SummarySubChain")
     assert [proof["proof_hash"] for proof in proofs] == [proof_hash]
@@ -212,7 +212,7 @@ def test_proof_persistence_reads_only_verified_tip_and_new_suffix(
         chain.proof_storage = storage
         for digit in ("a", "b"):
             assert chain.add_proof("sub", digit * 64, {"latest_merkle_root": digit * 64})
-            assert chain.persist_proof_anchor( storage, "sub", digit * 64, digit * 64)
+            assert chain.persist_proof_anchor(storage, "sub", digit * 64, digit * 64)
         tip_index = chain.chain[-1].index
         assert tip_index >= 2
         reads: list[int] = []
@@ -224,7 +224,7 @@ def test_proof_persistence_reads_only_verified_tip_and_new_suffix(
 
         monkeypatch.setattr(storage, "get_block_by_index", record_read)
         assert chain.add_proof("sub", "c" * 64, {"latest_merkle_root": "c" * 64})
-        assert chain.persist_proof_anchor( storage, "sub", "c" * 64, "c" * 64)
+        assert chain.persist_proof_anchor(storage, "sub", "c" * 64, "c" * 64)
         assert set(reads) == {tip_index, tip_index + 1}
         assert chain.proof_count == 3
         assert chain.verify_proof("a" * 64, "sub")
@@ -427,7 +427,9 @@ def _add_proof(chain: MainChain, block_index: int, proof: object, *, allow_repla
     )
 
 
-def _anchor(chain: MainChain, storage: SQLiteAdapter, block_index: int, proof: object, *, replace: bool = False) -> None:
+def _anchor(
+    chain: MainChain, storage: SQLiteAdapter, block_index: int, proof: object, *, replace: bool = False
+) -> None:
     assert _add_proof(chain, block_index, proof, allow_replacement=replace)
     assert chain.persist_proof_anchor(storage, "sub", _digest(f"root-{proof}"), _digest(proof))
 

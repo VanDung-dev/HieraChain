@@ -395,10 +395,11 @@ icon: material/history
         * **Đồng thuận (Ordering Service)**: Giới hạn dung lượng hàng đợi `event_pool` bằng `Settings.EVENT_POOL_MAX_SIZE` trong `hierachain/consensus/ordering/service.py` nhằm chống tràn bộ nhớ, đồng thời bổ sung xử lý chế độ bảo trì trong `submit_event` để chờ kích hoạt (`wait_for_active()`) và từ chối gửi event khi dịch vụ không ở trạng thái hoạt động.
         * **API (Ledger Events)**: Cập nhật endpoint `add_event` tại `/api/ledger/events` (`hierachain/api/ledger/events.py`) để trả về `event_id` có thẩm quyền trực tiếp từ `sub_chain.add_event(event)` thay vì tạo mã định danh vị trí giả lập.
 
-??? warning "Fix (91)"
+??? warning "Fix (92)"
 
     * 2026-12-31
 
+        * **API Admin (Khởi động trên Python 3.11)**: API server import được trở lại trên Python 3.11; `GET /api/admin/reconciliation` không còn dựng response model từ `TypedDict`, kiểu mà Pydantic từ chối trước Python 3.12 (`hierachain/api/admin/endpoints.py`).
         * **Đồng thuận (Tiến triển của PoF)**: chain PoF không còn dừng sau một giờ không có block; chỉ timestamp vượt quá xa về tương lai bị từ chối. Khi block MainChain thiếu quorum, chính block đó được đề xuất lại trong lượt của leader nên các endorsement đã cấp vẫn có giá trị (`hierachain/consensus/proof_of_federation.py`, `hierachain/hierarchical/main_chain/base.py`).
         * **API Ledger (Tạo Chain Khi Tắt Xác thực)**: khi `HRC_AUTH_ENABLED=false`, `POST /api/ledger/chains/{chain_name}/create` hoạt động trở lại thay vì luôn trả 403; việc gán tổ chức vẫn cần key đã xác thực (`hierachain/api/ledger/chain_access.py`, `hierachain/api/ledger/chains.py`).
         * **Domains (Dựng lại Trạng thái Entity)**: event domain sai định dạng hoặc không phù hợp trong lịch sử được bỏ qua thay vì làm toàn bộ trạng thái entity không khả dụng, và backpressure của ordering được báo tới bên gọi thay vì bị coi là entity bị từ chối (`hierachain/domains/chains/base_chain.py`).

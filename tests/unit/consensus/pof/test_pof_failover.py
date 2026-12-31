@@ -120,7 +120,9 @@ def test_block_locked_by_a_failed_leader_is_finished_unchanged(build: Build, res
 
 def test_locked_node_votes_for_another_block_only_with_a_newer_certificate() -> None:
     locked, other = (
-        Block(index=1, events=[{"entity_id": name, "event": "check", "timestamp": 1.0}], timestamp=1.0, previous_hash="0")
+        Block(
+            index=1, events=[{"entity_id": name, "event": "check", "timestamp": 1.0}], timestamp=1.0, previous_hash="0"
+        )
         for name in ("locked", "other")
     )
     state = RoundState(height=1).commit(locked, VoteCertificate("prepare", 1, 2, locked.hash, {}))

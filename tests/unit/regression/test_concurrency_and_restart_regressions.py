@@ -122,7 +122,9 @@ def test_journal_returns_client_values_that_look_like_its_binary_marker(
     value: dict[str, object], tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     monkeypatch.chdir(tmp_path)
-    event: dict[str, object] = {"entity_id": "e1", "event": "created", "timestamp": 1.0, "details": value, "data": value}
+    event: dict[str, object] = {
+        "entity_id": "e1", "event": "created", "timestamp": 1.0, "details": value, "data": value
+    }
     journal = TransactionJournal(storage_dir="journal", active_log_name="events.arrow")
     try:
         assert journal.log_event({**event, "note": value})

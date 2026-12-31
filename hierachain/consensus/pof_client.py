@@ -94,7 +94,9 @@ class HttpFederationPeers:
         executor = ThreadPoolExecutor(max_workers=len(endpoints), thread_name_prefix="pof-peer")
         try:
             requests: dict[Future[Mapping[str, object] | None], str] = {
-                executor.submit(self._post, leader_id, url, token, path, body, self._open_requests[leader_id]): leader_id
+                executor.submit(
+                    self._post, leader_id, url, token, path, body, self._open_requests[leader_id]
+                ): leader_id
                 for leader_id, (url, token) in endpoints.items()
             }
             for request in as_completed(requests, timeout=_REPLY_TIMEOUT_SECONDS):

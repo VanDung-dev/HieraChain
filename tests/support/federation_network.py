@@ -68,7 +68,9 @@ class _Link:
         if not self._network.delivers(self._sender, leader_id, path):
             return None
         try:
-            reply = self._network.answer(self._network.instance(self._sender, leader_id), path, json.loads(json.dumps(body)))
+            reply = self._network.answer(
+                self._network.instance(self._sender, leader_id), path, json.loads(json.dumps(body))
+            )
         except HTTPException:
             return None
         return json.loads(json.dumps(reply)) if self._network.delivers(leader_id, self._sender, path) else None

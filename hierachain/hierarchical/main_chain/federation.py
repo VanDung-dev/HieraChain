@@ -339,7 +339,8 @@ class FederationRounds:
         if type(tip_index) is not int or not isinstance(raw_blocks, list):
             return None
         blocks = [block for raw in raw_blocks if (block := _parse_block(raw)) is not None]
-        locked_block, certificate = _parse_block(reply.get("locked_block")), VoteCertificate.from_dict(reply.get("lock"))
+        locked_block = _parse_block(reply.get("locked_block"))
+        certificate = VoteCertificate.from_dict(reply.get("lock"))
         return _PeerStatus(
             tip_index,
             blocks if len(blocks) == len(raw_blocks) else [],
