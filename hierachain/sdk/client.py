@@ -47,6 +47,7 @@ __all__ = [
     "ServiceUnavailableError",
 ]
 
+
 class HieraChainClient:
     """Synchronous client for the HieraChain API (retry + circuit breaker)."""
 
@@ -63,12 +64,6 @@ class HieraChainClient:
                 headers["X-API-Key"] = self.config.api_key
             self._session = httpx.Client(headers=headers)
         return self._session
-
-    def _calculate_delay(self, attempt: int) -> float:
-        return self._core.calculate_delay(attempt)
-
-    def _check_circuit_breaker(self) -> bool:
-        return self._core.check_circuit_breaker()
 
     def _handle_response(self, response: httpx.Response) -> JSONValue:
         return self._core.handle_response(
@@ -145,6 +140,16 @@ class HieraChainClient:
     def submit_event(self, chain_name: str, event_data: dict[str, _PayloadValue]) -> EventResult:
         response = self._request("POST", f"/api/ledger/chains/{chain_name}/events", data=event_data)
         return EventResult.from_response(response)
+
+    def upload_payload(
+        self, chain_name: str, details: Mapping[str, object], metadata: Mapping[str, object] | None = None,
+    ) -> JSONObject:
+        body: dict[str, object] = {"details": details}
+        if metadata:
+            body["metadata"] = metadata
+        return require_json_object(
+            self._request("POST", f"/api/ledger/chains/{chain_name}/payloads", data=body)
+        )
 
     def get_block(
         self, chain_name: str, index_or_hash: str | int, resolve_cid: bool = False

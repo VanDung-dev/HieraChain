@@ -145,20 +145,15 @@ class NodeStatus:
     status: str
     version: str
     chains_active: int
-    license_active: bool
     uptime: str
 
     @classmethod
     def from_response(cls, data: JSONValue) -> Self:
         fields = require_json_object(data)
-        license_active = fields.get("license_active", False)
-        if not isinstance(license_active, bool):
-            raise TypeError("Expected a boolean license_active in the API response")
         return cls(
             status=require_json_string(fields.get("status", "unknown")),
             version=require_json_string(fields.get("version", "unknown")),
             chains_active=_response_integer(fields.get("chains_active", 0)),
-            license_active=license_active,
             uptime=require_json_string(fields.get("uptime", "unknown")),
         )
 

@@ -43,12 +43,6 @@ class HieraChainAsyncClient:
             self._session = aiohttp.ClientSession(headers=headers)
         return self._session
 
-    def _calculate_delay(self, attempt: int) -> float:
-        return self._core.calculate_delay(attempt)
-
-    def _check_circuit_breaker(self) -> bool:
-        return self._core.check_circuit_breaker()
-
     async def _handle_response(self, response: aiohttp.ClientResponse) -> JSONValue:
         # Error/lockdown/empty responses are classified without reading the body.
         if response.status >= 400 or response.headers.get("X-Lockdown-Mode") == "true":
@@ -133,6 +127,16 @@ class HieraChainAsyncClient:
     async def submit_event(self, chain_name: str, event_data: dict[str, _PayloadValue]) -> EventResult:
         response = await self._request("POST", f"/api/ledger/chains/{chain_name}/events", data=event_data)
         return EventResult.from_response(response)
+
+    async def upload_payload(
+        self, chain_name: str, details: Mapping[str, object], metadata: Mapping[str, object] | None = None,
+    ) -> JSONObject:
+        body: dict[str, object] = {"details": details}
+        if metadata:
+            body["metadata"] = metadata
+        return require_json_object(
+            await self._request("POST", f"/api/ledger/chains/{chain_name}/payloads", data=body)
+        )
 
     async def get_block(
         self, chain_name: str, index_or_hash: str | int, resolve_cid: bool = False
