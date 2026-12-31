@@ -7,7 +7,6 @@ includes a custom logging handler for integration with Python's logging
 framework.
 """
 
-import logging
 import os
 import threading
 import time
@@ -112,32 +111,3 @@ def read_parquet_log(path: str | Path) -> pa.Table:
             return pa.Table.from_pylist([], schema=_SCHEMA)
         tables = [pq.read_table(file, schema=_SCHEMA) for file in files]
         return tables[0] if len(tables) == 1 else pa.concat_tables(tables)
-
-
-class ParquetLogHandler(logging.Handler):
-    def __init__(self, parquet_path: str | Path) -> None:
-        super().__init__()
-        self.parquet_path: Path = _normalize_path(parquet_path)
-
-    def emit(self, record: logging.LogRecord) -> None:
-        try:
-            msg = self.format(record)
-            write_parquet_log(
-                self.parquet_path,
-                {
-                    "level": record.levelname,
-                    "logger": record.name,
-                    "message": msg,
-                    "created": record.created,
-                },
-            )
-        except (OSError, pa.ArrowException, ValueError, TypeError):
-            self.handleError(record)
-
-    def close(self) -> None:
-        try:
-            with _lock:
-                if self.parquet_path in _writers:
-                    _finish(self.parquet_path)
-        finally:
-            super().close()

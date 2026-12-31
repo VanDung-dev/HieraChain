@@ -33,14 +33,6 @@ def compute_hash_standalone(data_string: str) -> str:
     return hashlib.sha256(data_string.encode()).hexdigest()
 
 
-def compute_leaves_from_events_standalone(events: Sequence[Mapping[str, object]]) -> list[str]:
-    leaves = []
-    for event in events:
-        data_bytes = serialize_event_payload(event)
-        leaves.append(hashlib.sha256(data_bytes).hexdigest())
-    return leaves
-
-
 def generate_hash(data: str | dict[str, _Value]) -> str:
     if isinstance(data, dict):
         data_bytes = dumps_canonical_json(data)

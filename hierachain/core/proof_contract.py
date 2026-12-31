@@ -50,8 +50,19 @@ class ProofMetadata(TypedDict, total=False):
     count: int
 
 
+class ProofHistory(Protocol):
+    """Pending and finalized proofs that can be looked up by sub-chain block index."""
+
+    @property
+    def pending_events(self) -> Sequence[Mapping[str, object]]:
+        ...
+
+    def finalized_proof_block(self, sub_chain_name: str, block_index: int) -> ProofBlock | None:
+        ...
+
+
 @runtime_checkable
-class ProofMainChain(Protocol):
+class ProofMainChain(ProofHistory, Protocol):
     """Structural contract for the main chain consulted by proof helpers."""
 
     @property
@@ -60,10 +71,6 @@ class ProofMainChain(Protocol):
 
     @property
     def chain(self) -> Sequence[ProofBlock]:
-        ...
-
-    @property
-    def pending_events(self) -> Sequence[Mapping[str, object]]:
         ...
 
     @property
@@ -76,8 +83,7 @@ class ProofMainChain(Protocol):
 
     def add_proof(
         self, sub_chain_name: str, proof_hash: str,
-        metadata: Mapping[str, object] | None, zk_proof: bytes | None = None,
-        *, allow_replacement: bool = False,
+        metadata: Mapping[str, object] | None, *, allow_replacement: bool = False,
     ) -> bool:
         ...
 
@@ -166,8 +172,19 @@ def iter_proof_events(main_chain: ProofMainChain, sub_chain_name: str) -> Iterat
                 yield from reversed(events)
 
 
-def find_proof_at_index(main_chain: ProofMainChain, sub_chain_name: str, block_index: int) -> dict[str, object] | None:
-    for event in iter_proof_events(main_chain, sub_chain_name):
+def _proof_candidates(
+    main_chain: ProofHistory, sub_chain_name: str, block_index: int,
+) -> Iterator[Mapping[str, object]]:
+    yield from reversed(main_chain.pending_events)
+    block = main_chain.finalized_proof_block(sub_chain_name, block_index)
+    if block is not None:
+        yield from reversed(block.to_event_list())
+
+
+def find_proof_at_index(
+    main_chain: ProofHistory, sub_chain_name: str, block_index: int,
+) -> Mapping[str, object] | None:
+    for event in _proof_candidates(main_chain, sub_chain_name, block_index):
         details = event.get("details")
         metadata = event.get("metadata")
         if (

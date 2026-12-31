@@ -90,14 +90,6 @@ class VerificationResult:
         return self.is_valid
 
 
-class BlockVerificationError(Exception):
-    """Exception raised when block verification fails."""
-
-    def __init__(self, message: str, block_index: int | None = None) -> None:
-        super().__init__(message)
-        self.block_index: int | None = block_index
-
-
 def _verify_signature(message: bytes, signature: str, public_key: bytes) -> bool:
     """Verify signature using cryptography library."""
     try:

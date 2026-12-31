@@ -15,6 +15,7 @@ from hierachain.core.cryptographic import CryptoError, KeyPair
 
 logger = logging.getLogger(__name__)
 
+
 class NodeIdentity:
     """Loaded identity of a node."""
     def __init__(self, data: Mapping[str, object]) -> None:
@@ -40,6 +41,7 @@ class NodeIdentity:
         self.transport_secret_key: bytes = require_json_string(data.get("transport_secret_key", "")).encode("utf-8")
         self.transport_public_key: bytes = require_json_string(data.get("transport_public_key", "")).encode("utf-8")
 
+
 def load_node_identity() -> NodeIdentity | None:
     """Load node identity from the configured path."""
     path = settings.VALIDATOR_IDENTITY_PATH
@@ -54,21 +56,6 @@ def load_node_identity() -> NodeIdentity | None:
     except (AttributeError, CryptoError, KeyError, OSError, TypeError, ValueError) as e:
         logger.error("Failed to load node identity from %s: %s", path, e)
         return None
-
-def load_all_peer_public_keys(peers_file: str) -> dict[str, str]:
-    """Load public keys for all peers from a central file (for strict trust policy)."""
-    if not os.path.exists(peers_file):
-        return {}
-    try:
-        with open(peers_file, "rb") as f:
-            data = require_json_object(loads_json(f.read()))
-        return {
-            node_id: require_json_string(require_json_object(identity)["signing_public_key"])
-            for node_id, identity in data.items()
-        }
-    except (AttributeError, KeyError, OSError, TypeError, ValueError) as e:
-        logger.error("Failed to load peer public keys from %s: %s", peers_file, e)
-        return {}
 
 
 def load_trusted_block_keys(path: str) -> dict[str, bytes]:

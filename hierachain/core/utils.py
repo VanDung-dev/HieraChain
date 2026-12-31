@@ -229,13 +229,10 @@ def sanitize_metadata_for_main_chain(metadata: Mapping[str, object]) -> dict[str
         "complete_log", "detailed_data"
     }
     
-    # Fields that must always be preserved (ZK proofs)
-    critical_fields = {"zk_proof", "zk_public_inputs", "proof_hash"}
-
     sanitized = {}
     for key, value in metadata.items():
-        # Preserve proof scalars; still inspect any nested proof metadata.
-        if key in critical_fields and not isinstance(value, (dict, list)):
+        # Preserve the proof hash; still inspect any nested proof metadata.
+        if key == "proof_hash" and not isinstance(value, (dict, list)):
             sanitized[key] = value
             continue
 

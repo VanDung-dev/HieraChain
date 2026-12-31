@@ -129,17 +129,6 @@ def verify_signature(public_key_hex: str, message: bytes, signature_hex: str) ->
     return verify_signature_standalone(public_key_hex, message, signature_hex)
 
 
-def generate_key_pair_hex() -> tuple[str, str]:
-    """
-    Helper to generate a raw public/private key pair in hex.
-    
-    Returns:
-        Tuple(public_key_hex, private_key_hex)
-    """
-    kp = KeyPair.generate()
-    return kp.public_key, kp.private_key
-
-
 def _verify_single_item(item: Mapping[str, object]) -> bool:
     """Verify a single signature item. Returns False on any error."""
     pk = item.get('public_key')

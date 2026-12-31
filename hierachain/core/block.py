@@ -94,11 +94,6 @@ class Block:
     def event_count(self) -> int:
         return self._events.num_rows
 
-    def short_hash(self, length: int = 16) -> str:
-        if not self.hash:
-            return "None"
-        return self.hash[:length]
-
     def filter_events(self, filter_expr: pc.Expression) -> list[dict[str, object]]:
         return table_to_list_of_dicts(self._events.filter(filter_expr))
 
