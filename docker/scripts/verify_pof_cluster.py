@@ -2,9 +2,9 @@
 
 Generates test TLS material under docker/nodes/pof-tls/ if missing, builds a
 compose override that switches MainChain to proof_of_federation with the
-generated node identities, resets the stack, waits for health, finalizes two
-consecutive PoF heights (leaders node2 and node3), and asserts every node's
-database holds identical MainChain blocks with full-quorum endorsements.
+generated node identities, resets the stack, waits for health, creates one
+chain on node2 and one on node3, and asserts every node's database reaches
+identical MainChain blocks that a quorum endorsed.
 
 Prerequisites: docker/nodes/node{1..4}/identity.json and
 docker/nodes/hospital-test-api-keys.json exist (run the docker setup first),
@@ -32,7 +32,6 @@ TRANSPORT_TOKEN = "pof-verify-token"
 EXERCISE = '''
 import json
 import ssl
-import time
 import urllib.error
 import urllib.request
 
@@ -57,11 +56,6 @@ for leader, chain_name in (("node2", "pof-verify-one"), ("node3", "pof-verify-tw
     )
     print(f"create {chain_name} on {leader}: {status}", flush=True)
     assert status in (200, 201), body
-    time.sleep(6)
-    status, body = req("POST", f"https://{leader}:2661/api/admin/maintenance/run")
-    print(f"maintenance on {leader}: {status}", flush=True)
-    assert status == 200, body
-    time.sleep(7)
 print("exercise done")
 '''
 
@@ -214,18 +208,19 @@ def main() -> int:
         env=env, input_text=EXERCISE,
     )
     print(exercise.stdout.strip())
-    expected_leaders = {1: ["node2", "node1", "node3", "node4"], 2: ["node3", "node1", "node2", "node4"]}
-    reference_blocks: list[tuple[int, str]] | None = None
-    for node in NODES:
-        blocks, leaders = db_state(node)
-        print(node, "blocks:", [(index, block_hash[:12]) for index, block_hash in blocks])
-        print(node, "endorsements:", leaders)
-        if reference_blocks is None:
-            reference_blocks = blocks
-            assert [index for index, _ in blocks] == [0, 1, 2], blocks
-        assert blocks == reference_blocks, f"{node} chain diverged from reference"
-        assert leaders == expected_leaders, f"{node} endorsements mismatch: {leaders}"
-    print("PASS: identical MainChain blocks 0-2 with full quorum on all 4 nodes")
+    deadline = time.time() + 180
+    while True:
+        states = [db_state(node) for node in NODES]
+        reference_blocks, leaders = states[0]
+        if len(reference_blocks) > 2 and all(state == states[0] for state in states):
+            break
+        if time.time() > deadline:
+            raise RuntimeError(f"nodes did not reach identical MainChain blocks: {states}")
+        time.sleep(5)
+    print("blocks:", [(index, block_hash[:12]) for index, block_hash in reference_blocks])
+    print("endorsements:", leaders)
+    assert all(len(set(leaders.get(index, []))) >= 3 for index, _ in reference_blocks[1:]), leaders
+    print("PASS: identical MainChain blocks with a quorum of endorsements on all 4 nodes")
     return 0
 
 

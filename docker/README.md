@@ -119,7 +119,7 @@ same path is used when running `stress docker --reuse` in a new shell.
 
 The wrapper creates missing `.env` files from `docker/.env.HRC.example`. The
 nodes run production PoA with a separate PostgreSQL ledger, signing identity and
-API-key authentication for each node. P2P consensus and ZK are disabled. The default
+API-key authentication for each node. P2P consensus is disabled. The default
 PostgreSQL credentials are test credentials, and the gateway serves HTTP.
 
 Each node has its own PostgreSQL database and IPFS peer. WireGuard connects the

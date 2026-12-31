@@ -52,10 +52,6 @@ spec:
               value: "false"
             - name: HRC_MAINCHAIN_CONSENSUS
               value: proof_of_authority
-            - name: HRC_ENABLE_ZK_PROOFS
-              value: "false"
-            - name: HRC_ZK_REQUIRED_MAINCHAIN
-              value: "false"
             - name: HRC_FEDERATION_CHANNEL
               value: issuer-federation
             - name: HRC_VALIDATOR_IDENTITY
@@ -66,8 +62,6 @@ spec:
               value: "true"
             - name: HRC_IPFS_HOST
               value: ""
-            - name: HRC_IPFS_AUTO_PIN
-              value: "true"
             - name: HRC_IPFS_TIMEOUT
               value: "120"
             - name: HRC_IPFS_ENCRYPTION_KEY

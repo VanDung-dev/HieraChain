@@ -49,8 +49,6 @@ services:
       - HRC_NODE_ID=node1
       - HRC_REGION=us
       - HRC_MAINCHAIN_CONSENSUS=proof_of_authority
-      - HRC_ENABLE_ZK_PROOFS=false
-      - HRC_ZK_REQUIRED_MAINCHAIN=false
       - HRC_FEDERATION_CHANNEL=issuer-federation
       - HRC_AUTH_ENABLED=true
       - HRC_API_KEYS_FILE=/run/secrets/hrc_api_keys
@@ -68,7 +66,6 @@ services:
       - HRC_IPFS_ENABLED=true
       - HRC_IPFS_HOST=/dns4/ipfs-node1/tcp/5001
       - HRC_IPFS_ENCRYPTION_KEY=${IPFS_ENCRYPTION_KEY}
-      - HRC_IPFS_AUTO_PIN=true
       - HRC_IPFS_TIMEOUT=120
       - DATABASE_URL=postgresql://hiera:hiera_password@postgres-node1:5432/hierachain
       - HRC_DATABASE_URL=postgresql://hiera:hiera_password@postgres-node1:5432/hierachain
@@ -116,8 +113,6 @@ services:
       - HRC_NODE_ID=node2
       - HRC_REGION=eu
       - HRC_MAINCHAIN_CONSENSUS=proof_of_authority
-      - HRC_ENABLE_ZK_PROOFS=false
-      - HRC_ZK_REQUIRED_MAINCHAIN=false
       - HRC_FEDERATION_CHANNEL=issuer-federation
       - HRC_AUTH_ENABLED=true
       - HRC_API_KEYS_FILE=/run/secrets/hrc_api_keys
@@ -135,7 +130,6 @@ services:
       - HRC_IPFS_ENABLED=true
       - HRC_IPFS_HOST=/dns4/ipfs-node2/tcp/5001
       - HRC_IPFS_ENCRYPTION_KEY=${IPFS_ENCRYPTION_KEY}
-      - HRC_IPFS_AUTO_PIN=true
       - HRC_IPFS_TIMEOUT=120
       - DATABASE_URL=postgresql://hiera:hiera_password@postgres-node2:5432/hierachain
       - HRC_DATABASE_URL=postgresql://hiera:hiera_password@postgres-node2:5432/hierachain
@@ -183,8 +177,6 @@ services:
       - HRC_NODE_ID=node3
       - HRC_REGION=asia
       - HRC_MAINCHAIN_CONSENSUS=proof_of_authority
-      - HRC_ENABLE_ZK_PROOFS=false
-      - HRC_ZK_REQUIRED_MAINCHAIN=false
       - HRC_FEDERATION_CHANNEL=issuer-federation
       - HRC_AUTH_ENABLED=true
       - HRC_API_KEYS_FILE=/run/secrets/hrc_api_keys
@@ -202,7 +194,6 @@ services:
       - HRC_IPFS_ENABLED=true
       - HRC_IPFS_HOST=/dns4/ipfs-node3/tcp/5001
       - HRC_IPFS_ENCRYPTION_KEY=${IPFS_ENCRYPTION_KEY}
-      - HRC_IPFS_AUTO_PIN=true
       - HRC_IPFS_TIMEOUT=120
       - DATABASE_URL=postgresql://hiera:hiera_password@postgres-node3:5432/hierachain
       - HRC_DATABASE_URL=postgresql://hiera:hiera_password@postgres-node3:5432/hierachain
@@ -250,8 +241,6 @@ services:
       - HRC_NODE_ID=node4
       - HRC_REGION=asia
       - HRC_MAINCHAIN_CONSENSUS=proof_of_authority
-      - HRC_ENABLE_ZK_PROOFS=false
-      - HRC_ZK_REQUIRED_MAINCHAIN=false
       - HRC_FEDERATION_CHANNEL=issuer-federation
       - HRC_AUTH_ENABLED=true
       - HRC_API_KEYS_FILE=/run/secrets/hrc_api_keys
@@ -269,7 +258,6 @@ services:
       - HRC_IPFS_ENABLED=true
       - HRC_IPFS_HOST=/dns4/ipfs-node4/tcp/5001
       - HRC_IPFS_ENCRYPTION_KEY=${IPFS_ENCRYPTION_KEY}
-      - HRC_IPFS_AUTO_PIN=true
       - HRC_IPFS_TIMEOUT=120
       - DATABASE_URL=postgresql://hiera:hiera_password@postgres-node4:5432/hierachain
       - HRC_DATABASE_URL=postgresql://hiera:hiera_password@postgres-node4:5432/hierachain

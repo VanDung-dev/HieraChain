@@ -48,8 +48,6 @@ spec:
               value: "/dns4/ipfs-0.ipfs-headless.hierachain.svc.cluster.local/tcp/5001"
             - name: HRC_IPFS_ENCRYPTION_KEY
               value: "YOUR_IPFS_ENCRYPTION_KEY" # Replace with a Kubernetes Secret
-            - name: HRC_IPFS_AUTO_PIN
-              value: "true"
             - name: HRC_IPFS_TIMEOUT
               value: "120"
           envFrom:
@@ -137,8 +135,6 @@ spec:
               value: "/dns4/ipfs-1.ipfs-headless.hierachain.svc.cluster.local/tcp/5001"
             - name: HRC_IPFS_ENCRYPTION_KEY
               value: "YOUR_IPFS_ENCRYPTION_KEY" # Replace with a Kubernetes Secret
-            - name: HRC_IPFS_AUTO_PIN
-              value: "true"
             - name: HRC_IPFS_TIMEOUT
               value: "120"
           envFrom:
@@ -225,8 +221,6 @@ spec:
               value: "/dns4/ipfs-2.ipfs-headless.hierachain.svc.cluster.local/tcp/5001"
             - name: HRC_IPFS_ENCRYPTION_KEY
               value: "YOUR_IPFS_ENCRYPTION_KEY" # Replace with a Kubernetes Secret
-            - name: HRC_IPFS_AUTO_PIN
-              value: "true"
             - name: HRC_IPFS_TIMEOUT
               value: "120"
           envFrom:
@@ -313,8 +307,6 @@ spec:
               value: "/dns4/ipfs-3.ipfs-headless.hierachain.svc.cluster.local/tcp/5001"
             - name: HRC_IPFS_ENCRYPTION_KEY
               value: "YOUR_IPFS_ENCRYPTION_KEY" # Replace with a Kubernetes Secret
-            - name: HRC_IPFS_AUTO_PIN
-              value: "true"
             - name: HRC_IPFS_TIMEOUT
               value: "120"
           envFrom:

@@ -70,11 +70,7 @@ def _preload_ipfs_data(count: int) -> list[IPFSReference]:
             "set to the stable 64-character hex key shared with the HieraChain nodes"
         )
 
-    client = IPFSClient(
-        ipfs_host=IPFS_HOST,
-        encryption_key=bytes.fromhex(key_hex),
-        auto_pin=True,
-    )
+    client = IPFSClient(ipfs_host=IPFS_HOST, encryption_key=bytes.fromhex(key_hex))
     results: list[IPFSReference] = []
     try:
         for i in range(count):
@@ -84,10 +80,10 @@ def _preload_ipfs_data(count: int) -> list[IPFSReference]:
                 "timestamp": time.time(),
             }
             metadata = {"stress_run": str(int(time.time()))}
-            result = client.upload_json(data, encrypt=True, metadata=metadata)
+            cid, nonce = client.upload_json(data, metadata)
             results.append({
-                "cid": result["cid"],
-                "nonce": result["nonce"],
+                "cid": cid,
+                "nonce": nonce,
                 "metadata": metadata,
                 "expected_data": data,
             })
@@ -154,13 +150,13 @@ class TestIPFSStress:
     def test_ipfs_upload_stress(self) -> None:
         """Stress test IPFS upload throughput."""
         COUNT = 50
-        with IPFSClient(ipfs_host=IPFS_HOST, auto_pin=True) as client:
+        with IPFSClient(ipfs_host=IPFS_HOST) as client:
             start = time.time()
             results = []
             for i in range(COUNT):
-                data = {"index": i, "data": "y" * 1000}
+                data: dict[str, str | int | float] = {"index": i, "data": "y" * 1000}
                 t0 = time.time()
-                client.upload_json(data, encrypt=True)
+                client.upload_json(data)
                 results.append(time.time() - t0)
 
             total = time.time() - start

@@ -16,7 +16,7 @@ from docker.stress.docker_helper import run_docker_container_action, run_node_ex
 from docker.stress.real_stress_client import REAL_REQUESTS, RealStressClient, generate_event, get_test_key
 from hierachain.hierarchical.federation_records import Grant, Publication, SignedFederationRecord, receipt_message
 from hierachain.sdk import FederatedCopy, HieraChainAPIError, HieraChainClient, HieraChainClientConfig
-from hierachain.security.security_utils import KeyPair
+from hierachain.core.cryptographic import KeyPair
 
 pytestmark = [
     pytest.mark.stress,

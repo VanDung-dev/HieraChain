@@ -5,13 +5,11 @@ Tests run in the stress-tester's local process — no network required.
 
 Measures:
   - Batch signature verification throughput
-  - ZK proof generation time
   - Block chain verification time
 
 These tests run independently, no REAL_REQUESTS needed.
 """
 
-import hashlib
 import logging
 import os
 import random
@@ -25,10 +23,8 @@ from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 if TYPE_CHECKING:
     from hierachain.core.block import Block
     from hierachain.core.block_verifier import BlockVerifier
-    from hierachain.security.security_utils import KeyPair
+    from hierachain.core.cryptographic import KeyPair
     from hierachain.security.verify.signature_verifier import SignatureVerifier
-    from hierachain.security.verify.zk_verifier import ZKVerifier
-    from hierachain.security.zk_prover import ZKProver
 
 logger = logging.getLogger(__name__)
 
@@ -39,11 +35,6 @@ BENCHMARK_MEDIUM = int(os.getenv("CRYPTO_BENCHMARK_MEDIUM", "5000"))
 class CryptoUtilities(TypedDict):
     keypair_cls: "type[KeyPair]"
     verifier: "SignatureVerifier"
-
-
-class ZKModules(TypedDict):
-    prover: "ZKProver"
-    verifier: "ZKVerifier"
 
 
 class BlockModule(TypedDict):
@@ -67,7 +58,7 @@ class TestSignatureVerificationScale:
     @pytest.fixture
     def crypto_utils(self) -> CryptoUtilities:
         try:
-            from hierachain.security.security_utils import KeyPair
+            from hierachain.core.cryptographic import KeyPair
             from hierachain.security.verify.signature_verifier import SignatureVerifier
             sv = SignatureVerifier()
             return {"keypair_cls": KeyPair, "verifier": sv}
@@ -147,74 +138,6 @@ class TestSignatureVerificationScale:
         elapsed = time.time() - start
 
         logger.info("Verified %d unique keys in %.2fs", len(keys), elapsed)
-
-
-class TestZKProofScale:
-    """Measure ZK proof generation and verification throughput."""
-
-    @pytest.fixture
-    def zk_modules(self, monkeypatch: pytest.MonkeyPatch) -> ZKModules:
-        try:
-            from hierachain.security.verify.zk_verifier import ZKVerifier
-            from hierachain.security.zk_prover import ZKProver, ZKProvingError
-        except ImportError as e:
-            pytest.skip(f"ZK modules not available: {e}")
-
-        monkeypatch.setenv("HRC_ENV", "test")
-        try:
-            prover = ZKProver(mode="mock")
-        except ZKProvingError as e:
-            pytest.fail(f"ZK mock prover unavailable: {e}")
-        verifier = ZKVerifier(mode="mock")
-        return {"prover": prover, "verifier": verifier}
-
-    def test_mock_proof_generation_throughput(self, zk_modules: ZKModules) -> None:
-        """Measure ZK proof generation throughput (mock mode)."""
-        prover = zk_modules["prover"]
-
-        num_proofs = BENCHMARK_SMALL
-        start = time.time()
-
-        proofs = []
-        for i in range(num_proofs):
-            proof = prover.generate_proof(
-                old_state_root=hashlib.sha256(f"old_{i}".encode()).hexdigest(),
-                new_state_root=hashlib.sha256(f"new_{i}".encode()).hexdigest(),
-                block_index=i,
-                sub_chain_name=f"chain_{i % 10}",
-            )
-            proofs.append(proof)
-
-        elapsed = time.time() - start
-
-        logger.info("Generated %d mock proofs in %.2fs (%.1f proofs/sec)",
-                     num_proofs, elapsed, num_proofs / elapsed if elapsed else 0)
-        assert len(proofs) == num_proofs
-        assert elapsed < 30, "Generation too slow"
-
-    def test_mock_proof_verify_throughput(self, zk_modules: ZKModules) -> None:
-        """Measure ZK proof verification throughput (mock mode)."""
-        prover = zk_modules["prover"]
-        verifier = zk_modules["verifier"]
-
-        num_proofs = BENCHMARK_SMALL
-        proofs = []
-        for i in range(num_proofs):
-            proof_result = prover.generate_proof(
-                old_state_root=hashlib.sha256(f"old_{i}".encode()).hexdigest(),
-                new_state_root=hashlib.sha256(f"new_{i}".encode()).hexdigest(),
-                block_index=i,
-                sub_chain_name=f"chain_{i % 10}",
-            )
-            proofs.append(proof_result)
-
-        start = time.time()
-        for pr in proofs:
-            assert verifier.verify(pr.proof, pr.public_inputs)
-        elapsed = time.time() - start
-
-        logger.info("Verified %d mock proofs in %.2fs (%.0f proofs/sec)",
-                     num_proofs, elapsed, num_proofs / elapsed if elapsed else 0)
 
 
 class TestBlockVerificationScale:

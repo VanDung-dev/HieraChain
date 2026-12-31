@@ -12,8 +12,6 @@ services:
       HRC_API_PORT: "2661"
       HRC_AUTH_ENABLED: "true"
       HRC_MAINCHAIN_CONSENSUS: proof_of_authority
-      HRC_ENABLE_ZK_PROOFS: "false"
-      HRC_ZK_REQUIRED_MAINCHAIN: "false"
       HRC_STORAGE_BACKEND: postgres
       DATABASE_URL: ${HRC_WRITER_DATABASE_URL:?Set HRC_WRITER_DATABASE_URL to the PostgreSQL DSN}
       HRC_API_KEYS_FILE: /run/hierachain/api-keys.json
