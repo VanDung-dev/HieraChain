@@ -8,6 +8,8 @@ icon: material/history
 
 ## Unreleased
 
+## v0.3.0 (2026-12-31)
+
 ??? warning "Breaking Changes (87)"
 
     * 2026-12-31

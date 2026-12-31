@@ -3,7 +3,7 @@ Version management for HieraChain Ledger.
 """
 
 
-VERSION: tuple[int, int, int, str, int] = (0, 2, 0, "final", 0)
+VERSION: tuple[int, int, int, str, int] = (0, 3, 0, "final", 0)
 
 
 def _format_base_version(major: int, minor: int, micro: int | None) -> str:
