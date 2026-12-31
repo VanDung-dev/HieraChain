@@ -21,7 +21,7 @@ membership below describes the intent of each group.
 | `unit/security/` | Block/Ed25519 verification, API keys, revocation, brute-force protection, sanitization |
 | `unit/adapters/` | SQLite/PostgreSQL/Redis storage adapters and the channel-ledger SQL storage |
 | `unit/api/` | FastAPI server, ledger/business/admin routes, WebSocket, IPFS helpers |
-| `unit/network/` | ZMQ transport lifecycle (experimental leader transport; not wired into proof submission) |
+| `unit/network/` | Signed proof anchors sent to a remote main chain |
 | `unit/config/` | Environment/settings capture and storage-backend selection |
 | `unit/sdk/`, `unit/cli/`, `unit/cluster/` | Python clients, `hrc` CLI, cross-level sync regressions |
 | `unit/regression/` | Cross-cutting regression packs (serialization, imports, input acceptance, runtime) |
@@ -46,10 +46,9 @@ membership below describes the intent of each group.
   replacement, locked blocks, restarts, catch-up and random failures.
   `test_pof_real_transport.py` uses real HTTP. `scripts/verify_pof_failover.py`
   starts four production server processes and is run by hand. Dishonest members
-  that sign conflicting votes are not simulated.
-- **WebSocket block notifications:** `broadcast_new_block` currently has no
-  production caller; subscribers receive accepted-event broadcasts. Tests
-  cover the wired event path only.
+  that sign conflicting votes are covered as well.
+- **WebSocket:** subscribers receive accepted-event broadcasts; the server sends
+  no block notifications.
 
 ## Markers
 
@@ -79,7 +78,7 @@ Use an expendable checkout without application data. The autouse
 regardless of which file you select. Stop processes that use the same
 data first.
 
-Backend provisioning is lazy: docker/topology setup only runs when the
+Backend provisioning is lazy: Docker setup only runs when the
 selected items include integration/backend tests (unit-only runs do not
 pay for it). Files under `integration/backends/` skip their backend cases
 when the required environment variables are missing; a run with skips

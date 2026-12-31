@@ -137,3 +137,4 @@ docker/nodes/
 docker/bin/
 data/
 graphify-out/
+.scratch/

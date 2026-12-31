@@ -14,19 +14,19 @@ HieraChain is a Python ledger for business events. Domain Sub-Chains record even
 ## Implemented capabilities
 
 * Apache Arrow event tables, indexed entity/event queries and asynchronous ordering batches.
-* Ed25519 signatures with an operator-approved trusted-key map, durable SQLite/PostgreSQL storage and ordering journals. Events that claim a sender must carry a valid signature; certification rejects unsigned or badly signed claimed events.
-* PoA by default; configurable PoF with validator rotation and quorum endorsements. Neither path provides replicated Byzantine consensus or automatic leader failover.
+* Ed25519 signatures with an operator-approved trusted-key map, durable SQLite/PostgreSQL/Redis storage and ordering journals. Events that claim a sender must carry a valid signature; certification rejects unsigned or badly signed claimed events.
+* PoA by default; PoF lets several nodes agree on one MainChain, with quorum votes and automatic replacement of an unavailable leader.
 * REST, WebSocket, Python sync/async clients and CLI tools.
 * API-key authentication when enabled, organization/channel policies, audit logging and optional AES-256-GCM encrypted IPFS payloads.
 
 ## Current limits
 
-* ZK proving/verifying supports development mocks; the production backend is unimplemented.
-* Contract registration/execution and the former ERP connector package were removed from the runtime. Applications supply their own ERP adapters; private collections are managed through channels.
-* The durable Redis ledger adapter enforces AOF/noeviction settings; the general Redis adapter remains auxiliary (cache, rate-limit and auth state).
-* PoF block validation requires a quorum of distinct leader endorsements (more than two thirds of the membership epoch), with the first endorsement from the rotation leader for that height. Automatic leader failover and network-level quorum collection are not provided; PoF remains rejected by production runtime validation.
-* WebSocket subscriptions receive accepted ledger event broadcasts. Block-commit notifications are not wired by default; applications that need them must call `broadcast_new_block`.
-* Event and contract REST routes accept inline data or existing IPFS CID references. Applications must upload off-chain payloads explicitly; these routes do not automatically move large payloads to IPFS.
+* There is no zero-knowledge proof system. Integrity rests on signed blocks and Merkle anchors; enabling a former `HRC_*ZK*` flag stops startup.
+* There is no contract execution and no ERP connector. Applications supply their own ERP adapters.
+* Redis as the ledger store requires AOF with fsync on every write and no eviction; startup rejects other settings. CLI chain and event commands need SQLite or PostgreSQL.
+* PoF applies to the MainChain only and needs more than two thirds of its members online: at least four nodes to survive one outage, with synchronized clocks. The member list is fixed once stored. A Sub-Chain runs on one node with PoA and has no automatic failover.
+* WebSocket subscriptions receive events when the ledger accepts them. There is no block-commit notification; read the event status or the blocks to confirm a commit.
+* Event REST routes accept inline data or existing IPFS CID references. Send a large payload to the `payloads` route first; the event routes do not automatically move large payloads to IPFS.
 
 See [feature support](docs/en/modules/hierarchical.md) and [consensus scope](docs/en/workflows/consensus_mechanisms.md).
 
@@ -63,6 +63,7 @@ try:
     assert manager.create_sub_chain("supply_chain", "supply_chain")
     chain = manager.get_sub_chain("supply_chain")
     assert chain.register_entity("PROD-001", {"product": "sample"})
+    chain.flush_pending_and_finalize(timeout=10.0)
     assert manager.start_operation(
         "supply_chain", "PROD-001", "production_start", {"quantity": 100}
     )
@@ -104,7 +105,7 @@ Open `http://localhost:2661/docs`. Check `/api/ledger/ready` for hierarchy recov
 | Python | 3.11, 3.12, 3.13, 3.14 |
 | Hierarchical consensus | PoA / PoF |
 | Block signatures | Ed25519, including genesis |
-| Hierarchical storage | SQLite / PostgreSQL |
+| Hierarchical storage | SQLite / PostgreSQL / Redis with AOF |
 | Off-chain encryption | Optional IPFS AES-256-GCM |
 
 ## License

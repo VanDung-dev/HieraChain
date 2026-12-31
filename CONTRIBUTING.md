@@ -10,8 +10,9 @@ We use the standard **Fork & Pull** workflow:
 2. **Clone** the fork to your local machine:
 
     ```bash
-    git clone https://github.com/VanDung-dev/HieraChain.git
+    git clone https://github.com/<your-username>/HieraChain.git
     cd HieraChain
+    git remote add upstream https://github.com/VanDung-dev/HieraChain.git
     ```
 
 3. Create a new **Branch** for your feature or bug fix:
@@ -32,13 +33,15 @@ We use the standard **Fork & Pull** workflow:
 ## 2. Development Environment
 
 To set up the environment, install dependencies, and run tests, please see the detailed guide at:
-👉 **[Developer Guide](../DEV_GUIDE.md)**
+👉 **[Developer Guide](docs/DEV_GUIDE.md)**
 
 ## 3. Coding Standards
 
 * Adhere to **PEP 8** standards.
-* Ensure code passes static analysis checks located in the `scripts/` directory.
+* Keep lines within 120 characters.
+* Ensure code passes `python -m scripts.static_analysis` and `python -m scripts.check_types`.
 * New code must have full Type Hints.
+* When behavior or a user-facing API changes, update the matching pages in `docs/en/` and `docs/vi/` together.
 
 ## 4. Testing
 
@@ -48,17 +51,18 @@ The HieraChain project maintains high standards for code quality. All contributi
 
 * `tests/unit`: Unit tests, focusing on individual functions and classes.
 * `tests/integration`: Integration tests, checking interactions between components.
-* `tests/scenarios`: Scenario tests, simulating real-world business flows.
+* `tests/scenarios`: Scenario tests, covering edge cases, recovery and the audit trail.
+* `tests/tooling`: Checks of this repository's own scripts and policies.
 
 ### Running Tests
 
-You can run all tests using the command:
+Run one test file at a time, as CI does; this avoids contention for ports, databases and journals:
 
 ```bash
-python -m pytest tests -v
+python -m pytest tests/unit/core/test_block.py -v
 ```
 
-To run specific parts, please refer to the details in **[DEV_GUIDE.md](../DEV_GUIDE.md#running-tests)**.
+To run specific parts, please refer to the details in **[DEV_GUIDE.md](docs/DEV_GUIDE.md#run-focused-tests)**.
 
 ### Contribution Requirements
 

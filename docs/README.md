@@ -25,10 +25,10 @@ Make sure to run the following commands from the **root directory of the project
 
 ### 1. Serve Locally (Live Preview)
 
-During development, you can start a local server that automatically reloads your changes. As noted in the `docs/DEV_GUIDE.md`, use the `zensical` CLI:
+During development, you can start a local server that automatically reloads your changes. Use the `zensical` CLI:
 
 ```bash
-zensical serve
+zensical serve -f zensical.toml
 ```
 
 Open your browser at `http://127.0.0.1:8000` to view the documentation with the current language configuration.
@@ -38,10 +38,10 @@ Open your browser at `http://127.0.0.1:8000` to view the documentation with the 
 To export the documentation as a static HTML website ready for deployment (e.g., to GitHub Pages, Vercel, Nginx), run:
 
 ```bash
-zensical build
+zensical build -f zensical.toml --strict
 ```
 
-This will quickly generate all static assets and output them to the `site/` directory.
+This generates all static assets in the `site/` directory. `--strict` fails the build on broken links and other warnings.
 
 ## Multi-Language Deployment
 
@@ -74,11 +74,13 @@ lang = "vi"
 Build each language:
 
 ```bash
-zensical build -f zensical.toml          # English → docs.hierachain.org
-zensical build -f zensical.vi.toml       # Vietnamese → docs.hierachain.org/vi
+zensical build -f zensical.toml --strict     # English → docs.hierachain.org
+zensical build -f zensical.vi.toml --strict  # Vietnamese → docs.hierachain.org/vi
 ```
 
 ## Custom Domain Configuration (GitHub Pages)
+
+`.github/workflows/docs.yml` builds both languages on pull requests and deploys them to GitHub Pages on pushes to `main`.
 
 If you are hosting the documentation on GitHub Pages and want to use a custom domain (e.g., `docs.hierachain.org`), configure it directly in your repository's settings:
 

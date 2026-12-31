@@ -32,9 +32,9 @@ This pip installation resolves dependency constraints from `pyproject.toml`; it 
 
 ## Configure signing and storage before starting the server
 
-Complete the [local signing identity and SQLite setup](en/getting-started/quickstart.md) · [thiết lập cục bộ](vi/getting-started/quickstart.md) first. Run its identity setup and ledger example in the same empty working directory. It provisions a stable signing/transport identity, trusted public-key map and environment variables before importing HieraChain.
+Complete the [local signing identity and SQLite setup](en/getting-started/quickstart.md) · [thiết lập cục bộ](vi/getting-started/quickstart.md) first. Run its identity setup and ledger example in the same empty working directory. It provisions a stable signing identity, trusted public-key map and environment variables before importing HieraChain.
 
-SQLite/PostgreSQL are the durable hierarchy backends. Keep both the database and per-chain ordering journals for recovery. CLI chain/event commands require durable storage. Redis cannot serve as the hierarchical signed-block backend.
+The durable hierarchy backends are SQLite, PostgreSQL and Redis with AOF fsync on every write. Keep both the database and per-chain ordering journals for recovery. CLI chain/event commands require SQLite or PostgreSQL.
 
 With that environment configured:
 
@@ -44,7 +44,7 @@ python -m hierachain
 
 The default API URL is `http://localhost:2661`; interactive API documentation is at `/docs`. `/api/ledger/health` checks liveness, while `/api/ledger/ready` initializes/checks hierarchy recovery. Event acceptance acknowledges ordering; query finalized blocks before relying on a proof anchor.
 
-The isolated quickstart disables API-key authentication and P2P. Production requires authentication, provisioned API keys and signing identities. See [Configuration](en/reference/config.md) · [Cấu hình](vi/reference/config.md).
+The isolated quickstart disables API-key authentication. Production requires authentication, provisioned API keys and signing identities. See [Configuration](en/reference/config.md) · [Cấu hình](vi/reference/config.md).
 
 ## Import the package and inspect CLI commands
 
@@ -73,7 +73,7 @@ Install the `dev` extra, then run one test file at a time:
 python -m pytest tests/unit/core/test_block.py -v
 ```
 
-The suite is organized under `tests/unit/`, `tests/integration/` and `tests/scenarios/`; deployment stress tests live under `docker/stress/`. Some tests require external services or isolated storage. Follow [Testing](en/dev/testing.md) · [Kiểm thử](vi/dev/testing.md) for fixture requirements and supported commands.
+The suite is organized under `tests/unit/`, `tests/integration/`, `tests/scenarios/` and `tests/tooling/`; deployment stress tests live under `docker/stress/`. Some tests require external services or isolated storage. Follow [Testing](en/dev/testing.md) · [Kiểm thử](vi/dev/testing.md) for fixture requirements and supported commands.
 
 ## Run analysis tools
 
@@ -83,10 +83,11 @@ These tools inspect different parts of the project; their output does not establ
 
 ```bash
 python -m scripts.static_analysis
+python -m scripts.check_types
 python scripts/benchmark_hashing.py
 ```
 
-`scripts.static_analysis` runs the repository's source-analysis checks. The hashing benchmark compares hashing work; use the [performance guide](en/guides/performance.md) · [hướng dẫn hiệu năng](vi/guides/performance.md) to measure committed-event throughput and latency.
+`scripts.static_analysis` runs the repository's source-analysis checks. `scripts.check_types` is the type gate that CI runs. The hashing benchmark compares hashing work; use the [performance guide](en/guides/performance.md) · [hướng dẫn hiệu năng](vi/guides/performance.md) to measure committed-event throughput and latency.
 
 ### Bandit
 
@@ -107,13 +108,9 @@ python -m pip_audit --strict
 
 pip-audit checks installed dependencies against the selected advisory service. `--strict` also fails if dependency collection fails; it is not a switch that enables vulnerability detection. These commands use an external advisory service.
 
-### CI security checks
+### CI checks
 
-```bash
-python -m bandit -r hierachain/ -lll
-```
-
-The Bandit CI job stores a full JSON report and fails on high-severity findings. Medium- and low-severity findings remain in the report for review. The existing [CodeQL workflow](../.github/workflows/codeql.yml) provides additional Python security analysis. Bandit replaces the local Semgrep dependency; its rules do not provide identical coverage. Review findings against the code and its callers.
+The [test workflow](../.github/workflows/test.yml) runs the unit, integration, scenario and tooling tests file by file, PostgreSQL/Redis contract tests, flake8, Ruff and the type gate. The [CodeQL workflow](../.github/workflows/codeql.yml) provides security analysis. Bandit and pip-audit do not run in CI; run them locally and review their findings against the code and its callers.
 
 Security probes in `scripts/security/` send requests to a running server. Run them only against an isolated local server. See [developer scripts](../scripts/README.md).
 
@@ -136,9 +133,7 @@ The configured sources are `docs/en/` and `docs/vi/`; outputs are `site/` and `s
 
 Preserve EN/VI front matter and mirror source paths, API fields, examples and diagrams when updating the locale pages. See [documentation build guide](README.md).
 
-## Demos and deployment utilities
-
-The current `demo/` scripts are `demo.py`, `demo_explorer.py` and `demo_ipfs.py`. Read [demo prerequisites](../demo/README.md) before running them. Private-collection models do not enable REST private-data storage.
+## Deployment utilities
 
 The unified deployment script provides Docker Compose and Kubernetes setup/stress workflows. Use an isolated deployment and inspect the [Docker guide](../docker/README.md) before running:
 
