@@ -102,6 +102,7 @@ def verify_event_signature(event: PendingEvent, certification: CertificationResu
             signature_value.removeprefix("0x"),
         )
     except Exception:
+        logger.exception("Signature verification failed for a submitted event")
         verified = False
     if not verified:
         certification["valid"] = False

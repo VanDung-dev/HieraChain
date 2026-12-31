@@ -144,9 +144,6 @@ class OrderingStorageHandler:
     def latest_block(self) -> Block | None:
         return self.last_block
 
-    def clear_block_history(self) -> None:
-        self.block_history.clear()
-
     def history_blocks(self) -> list[Block]:
         return list(self.block_history)
 

@@ -10,14 +10,12 @@ import logging
 import math
 import time
 from collections.abc import Mapping
-from typing import TypedDict
 
 from hierachain.config.settings import Settings, settings
 from hierachain.consensus.base_consensus import (
     BaseConsensus,
     ConsensusConfig,
     _unfinalized_merkle_root,
-    _verify_block_zk_proof,
 )
 from hierachain.core.block import (
     Block,
@@ -29,13 +27,6 @@ from hierachain.core.cryptographic import KeyPair
 from hierachain.core.utils import generate_hash
 
 logger = logging.getLogger(__name__)
-
-
-class AuthorityStatistics(TypedDict):
-    total_authorities: int
-    authorities: list[str]
-    authority_metadata: dict[str, dict[str, object]]
-    max_authorities: int
 
 
 class ProofOfAuthority(BaseConsensus):
@@ -113,6 +104,12 @@ class ProofOfAuthority(BaseConsensus):
             self._authority_private_keys[authority_id] = supplied_private_key
         self.authority_metadata[authority_id] = meta
         self._record_membership()
+        return True
+
+    def restore_authority(self, authority_id: str, metadata: Mapping[str, object]) -> bool:
+        if authority_id not in self.authorities:
+            return self.add_authority(authority_id, metadata)
+        self.authority_metadata.setdefault(authority_id, dict(metadata))
         return True
 
     def remove_authority(self, authority_id: str) -> bool:
@@ -214,13 +211,6 @@ class ProofOfAuthority(BaseConsensus):
             if not sig_ok:
                 logger.debug("Block %d authority signature validation failed", block.index)
                 return False
-
-        zk_ok = _verify_block_zk_proof(
-            block, previous_block, bind_block_merkle_roots=True, settings_obj=self._settings
-        )
-        if not zk_ok:
-            logger.debug("Block %d ZK proof verification failed", block.index)
-            return False
 
         return True
 
@@ -347,21 +337,6 @@ class ProofOfAuthority(BaseConsensus):
         if not members:
             return None
         return members[next_height % len(members)]
-
-    def get_authority_stats(self) -> AuthorityStatistics:
-        """Get statistics about authorities."""
-        return {
-            "total_authorities": len(self.authorities),
-            "authorities": list(self.authorities),
-            "authority_metadata": {
-                authority_id: {
-                    key: value for key, value in metadata.items()
-                    if key not in {"private_key", "secret_key", "seed"}
-                }
-                for authority_id, metadata in self.authority_metadata.items()
-            },
-            "max_authorities": self.config["max_authorities"]
-        }
 
     def validate_event_for_consensus(self, event: Mapping[str, object]) -> bool:
         """

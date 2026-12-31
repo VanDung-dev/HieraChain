@@ -8,6 +8,7 @@ import threading
 import time
 from typing import TYPE_CHECKING, SupportsIndex, SupportsInt, cast
 
+from hierachain.consensus.ordering.admission import wait_for_admissions
 from hierachain.consensus.ordering.processor import OrderingProcessor
 from hierachain.consensus.ordering.types import OrderingLifecycleHost, OrderingStatus
 
@@ -125,6 +126,8 @@ class OrderingLifecycleMixin(OrderingLifecycleHost):
                 self.should_stop.set()
             with self.event_pool.not_full:
                 self.event_pool.not_full.notify_all()
+            if not wait_for_admissions(self, timeout=10):
+                logger.critical("Event admissions did not finish within 10s; proceeding with shutdown")
             if self.processing_thread and self.processing_thread.is_alive():
                 # In-flight processing must finish before releasing its storage and writer lease.
                 self.processing_thread.join(timeout=10)

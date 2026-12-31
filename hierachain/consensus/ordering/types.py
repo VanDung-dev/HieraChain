@@ -83,7 +83,6 @@ class CertificationResult(TypedDict):
     valid: bool
     validation_errors: list[str]
     metadata: dict[str, object]
-    zk_verified: bool
 
 
 class EventStatusSnapshot(TypedDict):
@@ -146,11 +145,6 @@ class OrderingNode:
         return (time.time() - self.last_heartbeat) < timeout
 
 
-class ProcessorHandle(Protocol):
-    async def run_async(self) -> None:
-        ...
-
-
 class OrderingLifecycleHost(Protocol):
     config: dict[str, object]
     should_stop: threading.Event
@@ -166,6 +160,7 @@ class OrderingLifecycleHost(Protocol):
     certifier: Any
     metrics: Any
     pending_events: dict[str, PendingEvent]
+    admitting_events: dict[str, PendingEvent]
     node_identity: Any
     blocks_created: int
     enqueue_timeout: float

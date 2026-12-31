@@ -11,7 +11,7 @@ import threading
 import time
 from _thread import LockType, RLock
 from collections import deque
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Iterator, Mapping
 from concurrent.futures import CancelledError, Future
 from queue import Empty, Queue
 from typing import TYPE_CHECKING, SupportsFloat, SupportsIndex, TypedDict, cast
@@ -114,21 +114,6 @@ class OrderingMaintenance:
             self.service.status = OrderingStatus.ACTIVE
             return True
 
-    def flush_pool(self) -> int:
-        """Clear all pending events from the pool (emergency use only)"""
-        count: int = 0
-        while not self.service.event_pool.empty():
-            try:
-                self.service.event_pool.get_nowait()
-                self.service.event_pool.task_done()
-                count += 1
-            except Empty:
-                break
-        
-        self.service.pending_events.clear()
-        logger.warning("Event pool flushed. %d events discarded.", count)
-        return count
-
 
 class OrderingService(OrderingLifecycleMixin):
     """
@@ -175,6 +160,7 @@ class OrderingService(OrderingLifecycleMixin):
             maxsize=get_settings().EVENT_POOL_MAX_SIZE
         )
         self.pending_events: dict[str, PendingEvent] = {}
+        self.admitting_events: dict[str, PendingEvent] = {}
         self.commit_queue: Queue[Block] = Queue()
         self.processing_thread: threading.Thread | None = None
         self._unconfirmed_block: Block | None = None
@@ -214,7 +200,7 @@ class OrderingService(OrderingLifecycleMixin):
             batch_timeout = 2.0
         self.config["batch_timeout"] = batch_timeout
 
-        self.certifier: EventCertifier = EventCertifier(settings_obj=get_settings())
+        self.certifier: EventCertifier = EventCertifier()
         self.block_builder: BlockBuilder = BlockBuilder(self.config)
 
         # Complex Logic Handlers
@@ -400,7 +386,7 @@ class OrderingService(OrderingLifecycleMixin):
     def _enqueue_event(
         self, event: PendingEvent, journal_data: dict[str, object] | None = None, *, checked_tip: Block | None
     ) -> bool:
-        """Reserve queue capacity before the durable write, then publish atomically."""
+        """Reserve queue capacity before the durable write, then publish."""
         return admission.enqueue_event(self, event, journal_data, checked_tip=checked_tip)
 
     def is_event_in_flight(self, event_id: str) -> bool:
@@ -492,6 +478,14 @@ class OrderingService(OrderingLifecycleMixin):
     def block_history(self, value: deque[Block]) -> None:
         self.storage_handler.replace_block_history(value)
 
+    def recorded_events(self, channel_id: str) -> Iterator[Mapping[str, object]]:
+        """Yield admitted events of a channel that are pending or kept in the journal."""
+        for pending in list(self.pending_events.values()):
+            if pending.channel_id == channel_id:
+                yield pending.event_data
+        rows, _ = self.journal.read_since()
+        yield from (row for row in rows if row.get("channel_id") == channel_id)
+
     def signal_stop(self) -> None:
         self.should_stop.set()
 
@@ -542,10 +536,6 @@ class OrderingService(OrderingLifecycleMixin):
     def resume(self) -> bool:
         """Resume from lockdown/maintenance"""
         return self.maintenance.resume()
-
-    def flush_pool(self) -> int:
-        """Emergency clear of event pool"""
-        return self.maintenance.flush_pool()
 
     def get_service_status(self) -> OrderingServiceStatus:
         """Get comprehensive service status information"""

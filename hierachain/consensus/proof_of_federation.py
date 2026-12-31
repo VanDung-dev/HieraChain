@@ -1,30 +1,34 @@
 """Rotating-leader endorsement layer linking PoA leader nodes."""
 
-import ipaddress
-import json
-import os
 import threading
 import time
-from collections.abc import Iterable, Mapping
-from urllib.parse import urlparse
+from collections.abc import Mapping
 
 from nacl.encoding import HexEncoder
 from nacl.signing import SigningKey
 
 from hierachain.config.secure_logging import get_security_logger
 from hierachain.config.settings import Settings, settings
-from hierachain.consensus.base_consensus import BaseConsensus, ConsensusConfig, _verify_block_zk_proof
+from hierachain.consensus.base_consensus import BaseConsensus, ConsensusConfig
+from hierachain.consensus.endorsements import (
+    create_federation_signature,
+    endorsement_defect,
+    endorsement_event,
+    endorsement_message,
+    endorsement_view,
+    is_signature_valid,
+    required_quorum,
+    strip_endorsements,
+    trailing_endorsements,
+    verify_block_quorum,
+)
+from hierachain.consensus.pof_votes import RoundState
 from hierachain.core.block import Block
-from hierachain.core.cryptographic import verify_signature
 
 logger = get_security_logger()
 
 
-def endorsement_message(block_hash: str, round_index: int) -> bytes:
-    return f"hierachain-pof-v1:{round_index}:{block_hash}".encode("utf-8")
-
-
-def _valid_public_key_bytes(public_key: object) -> bytes | None:
+def valid_public_key_bytes(public_key: object) -> bytes | None:
     if not isinstance(public_key, str) or len(public_key) != 64:
         return None
     try:
@@ -34,19 +38,15 @@ def _valid_public_key_bytes(public_key: object) -> bytes | None:
     return decoded if len(decoded) == 32 else None
 
 
-def _signature_matches(
-    public_key: str, block_hash: str, round_index: int, signature: str,
-    *, settings_obj: Settings | None = None,
-) -> bool:
-    if verify_signature(public_key, endorsement_message(block_hash, round_index), signature):
-        return True
-    active_settings = settings_obj or settings
-    if not getattr(active_settings, "POF_ALLOW_LEGACY_SIGNATURES", False):
-        return False
-    logger.warning(
-        "PoF accepted a legacy raw-hash signature; migrate to domain-separated endorsements"
-    )
-    return verify_signature(public_key, block_hash.encode("utf-8"), signature)
+def _endorsed_views(raw: object) -> dict[int, int]:
+    if not isinstance(raw, Mapping):
+        raise ValueError("PoF endorsed_views must be a mapping")
+    views: dict[int, int] = {}
+    for height, view in raw.items():
+        if not isinstance(height, str) or not height.isdecimal() or type(view) is not int or view < 0:
+            raise ValueError("PoF endorsed_views entries must map a height to a view")
+        views[int(height)] = view
+    return views
 
 
 class ProofOfFederation(BaseConsensus):
@@ -57,12 +57,13 @@ class ProofOfFederation(BaseConsensus):
 
     Key Features:
     - Rotating Leader: Authorities take turns creating blocks based on block height.
-    - Deterministic Schedule: Leader = (BlockHeight) % (TotalAuthorities).
+    - Deterministic Schedule: Leader = (BlockHeight + View) % (TotalAuthorities).
+    - Failover: the view grows with the time since the previous block, so another leader takes over.
     """
     __slots__ = (
         '_signing_key', 'validator_metadata', 'validators', '_membership_epochs',
-        '_last_seen_height', '_endorsed_hashes', '_lock',
-        '_state_storage', '_state_chain_name',
+        '_last_seen_height', '_endorsed_hashes', '_endorsed_views', '_lock',
+        '_round_state', '_state_storage', '_state_chain_name',
     )
 
     def __init__(self, name: str = "ProofOfFederation",
@@ -82,6 +83,8 @@ class ProofOfFederation(BaseConsensus):
         # Internal state
         self._lock = threading.RLock()
         self._endorsed_hashes: dict[int, str] = {}
+        self._endorsed_views: dict[int, int] = {}
+        self._round_state: RoundState = RoundState()
         self.validators: list[str] = []  # Ordered list of validator IDs
         self.validator_metadata: dict[str, dict[str, object]] = {}
         self._membership_epochs: list[tuple[int, tuple[str, ...]]] = []
@@ -101,7 +104,8 @@ class ProofOfFederation(BaseConsensus):
             "block_interval": 5.0,  # Federation timing is independent of PoA settings.
             "min_validators": 3,    # Minimum size for a valid federation
             "enforce_rotation": True,
-            "max_block_gap_seconds": 3600.0
+            "max_clock_drift_seconds": 300.0,
+            "view_seconds": 10.0,
         }
 
     @property
@@ -185,7 +189,7 @@ class ProofOfFederation(BaseConsensus):
         """
         meta = dict(metadata) if metadata is not None else {}
         public_key = meta.get("public_key")
-        decoded_public_key = _valid_public_key_bytes(public_key)
+        decoded_public_key = valid_public_key_bytes(public_key)
         if decoded_public_key is None:
             raise ValueError(
                 f"validator {validator_id!r} requires a valid "
@@ -202,7 +206,7 @@ class ProofOfFederation(BaseConsensus):
                 if existing_id == validator_id:
                     continue
                 existing_key = existing_meta.get("public_key")
-                if _valid_public_key_bytes(existing_key) == decoded_public_key:
+                if valid_public_key_bytes(existing_key) == decoded_public_key:
                     return False
                 if isinstance(existing_key, str) and isinstance(public_key, str) and existing_key == public_key:
                     return False
@@ -276,14 +280,15 @@ class ProofOfFederation(BaseConsensus):
         with self._lock:
             return authority_id in self.validators
 
-    def get_current_leader(self, block_index: int) -> str | None:
+    def get_current_leader(self, block_index: int, view: int = 0) -> str | None:
         """
         Determine the expected leader for a specific block index.
     
-        Algorithm: Leader = Validators[ BlockIndex % ValidatorCount ]
+        Algorithm: Leader = Validators[ (BlockIndex + View) % ValidatorCount ]
     
         Args:
             block_index: The height/index of the block to be created.
+            view: How many leader slots have passed since the previous block.
         
         Returns:
             The validator_id of the expected leader, or None if no validators.
@@ -295,8 +300,25 @@ class ProofOfFederation(BaseConsensus):
             members = self._membership_for_height(block_index)
             if not members:
                 return None
-            leader_idx = block_index % len(members)
+            leader_idx = (block_index + view) % len(members)
             return members[leader_idx]
+
+    def view_at(self, previous_block: Block, now: float) -> int | None:
+        started = 0.0 if previous_block.index == 0 else previous_block.timestamp + self.block_spacing()
+        return None if now < started else int((now - started) // self.config["view_seconds"])
+
+    def is_timely(self, block: Block, now: float) -> bool:
+        return block.timestamp <= now + self.config["view_seconds"]
+
+    def quorum_at(self, block_index: int) -> int:
+        return required_quorum(len(self._membership_for_height(block_index)), None)
+
+    def public_key_at(self, block_index: int, validator_id: str) -> str | None:
+        with self._lock:
+            if validator_id not in self._membership_for_height(block_index):
+                return None
+            public_key = self.validator_metadata.get(validator_id, {}).get("public_key")
+        return public_key if isinstance(public_key, str) else None
 
     def can_create_block(self, authority_id: str | None = None) -> bool:
         """
@@ -344,17 +366,14 @@ class ProofOfFederation(BaseConsensus):
         # Allow slight leniency (drifting clocks), e.g., 80% of interval
         if time_diff < self.config["block_interval"] * 0.8:
             return False
-        max_gap_value = self.config.get("max_block_gap_seconds", 3600.0)
-        if isinstance(max_gap_value, (int, float)) and not isinstance(max_gap_value, bool):
-            max_gap = float(max_gap_value)
-        else:
-            max_gap = 3600.0
-        if time_diff > max_gap:
+        max_drift = self.config.get("max_clock_drift_seconds", 300.0)
+        if not isinstance(max_drift, (int, float)) or block.timestamp > time.time() + max_drift:
             return False
 
         # 3. Federation endorsements: trailing consensus_finalization events
-        endorsements = _trailing_endorsements(block)
-        if not endorsements:
+        endorsements = trailing_endorsements(block)
+        view = endorsement_view(endorsements[0]) if endorsements else None
+        if view is None:
             return False
         with self._lock:
             self._note_height(block.index)
@@ -369,7 +388,7 @@ class ProofOfFederation(BaseConsensus):
                 for vid in members
                 if vid in self.validator_metadata
             }
-            expected_leader = self.get_current_leader(block.index) if enforce_rotation else None
+            expected_leader = self.get_current_leader(block.index, view) if enforce_rotation else None
         if not members:
             return False
         if len(members) < min_validators:
@@ -381,28 +400,15 @@ class ProofOfFederation(BaseConsensus):
             return False
 
         # 4. Quorum verification over the membership epoch for this height
-        if not _verify_block_quorum(
+        if not verify_block_quorum(
             block,
             member_metadata,
             signer_id=expected_leader if enforce_rotation else None,
-            required_count=_get_required_quorum_count(len(members), None),
+            required_count=required_quorum(len(members), None),
             settings_obj=self._settings,
         ):
             logger.error("Block %d federation quorum verification FAILED", block.index)
             return False
-
-        # 5. ZK Proof Verification (if enabled)
-        # Uses shared implementation from BaseConsensus
-        zk_valid = _verify_block_zk_proof(
-            block,
-            previous_block,
-            bind_block_merkle_roots=True,
-            settings_obj=self._settings,
-        )
-        if not zk_valid:
-            logger.error("Block %d ZK proof verification FAILED", block.index)
-            return False
-        logger.debug("Block %d ZK proof verified", block.index)
 
         return True
 
@@ -442,7 +448,7 @@ class ProofOfFederation(BaseConsensus):
                 metadata = self.validator_metadata.get(validator_id)
                 if (
                     not isinstance(metadata, Mapping)
-                    or _valid_public_key_bytes(metadata.get("public_key")) is None
+                    or valid_public_key_bytes(metadata.get("public_key")) is None
                 ):
                     raise ValueError(
                         f"Persisted PoF membership for {validator_id!r} is missing validator metadata"
@@ -475,7 +481,48 @@ class ProofOfFederation(BaseConsensus):
                 f"PoF {action} refused: consensus state could not be persisted"
             )
 
-    def finalize_block(self, block: Block, authority_id: str | None = None) -> Block:
+    def load_round_state(self) -> RoundState:
+        with self._lock:
+            return self._round_state
+
+    def save_round_state(self, state: RoundState) -> bool:
+        with self._lock:
+            previous = (self._round_state, self._endorsed_hashes, self._endorsed_views)
+            final_height = -1 if state.finality is None else state.finality.height
+            self._round_state = state
+            self._endorsed_hashes = {
+                height: value for height, value in self._endorsed_hashes.items() if height > final_height
+            }
+            self._endorsed_views = {
+                height: value for height, value in self._endorsed_views.items() if height > final_height
+            }
+            if self._persist_state_locked():
+                return True
+            self._round_state, self._endorsed_hashes, self._endorsed_views = previous
+            return False
+
+    def sign_vote(self, message: bytes) -> str | None:
+        if self._signing_key is None or self.own_leader_id() is None:
+            return None
+        return self._signing_key.sign(message).signature.hex()
+
+    def _may_endorse_locked(self, height: int, block_hash: str, view: int) -> bool:
+        endorsed_hash = self._endorsed_hashes.get(height)
+        if endorsed_hash is None:
+            return True
+        endorsed_view = self._endorsed_views.get(height, 0)
+        return view > endorsed_view or (view == endorsed_view and block_hash == endorsed_hash)
+
+    def _record_endorsement_locked(self, height: int, block_hash: str, view: int) -> bool:
+        previous = (dict(self._endorsed_hashes), dict(self._endorsed_views))
+        self._endorsed_hashes[height] = block_hash
+        self._endorsed_views[height] = view
+        if self._persist_state_locked():
+            return True
+        self._endorsed_hashes, self._endorsed_views = previous
+        return False
+
+    def finalize_block(self, block: Block, authority_id: str | None = None, view: int = 0) -> Block:
         """Finalize block by attaching the rotating leader's endorsement."""
         with self._lock:
             if not authority_id:
@@ -486,15 +533,14 @@ class ProofOfFederation(BaseConsensus):
                     f"at height {block.index}"
                 )
             if self.config.get("enforce_rotation", True):
-                expected_leader = self.get_current_leader(block.index)
+                expected_leader = self.get_current_leader(block.index, view)
                 if authority_id != expected_leader:
                     raise RuntimeError(
                         f"PoF finalize refused: {authority_id} is not the rotation "
                         f"leader for height {block.index}"
                     )
-            unsigned = _strip_endorsements(block)
-            endorsed_hash = self._endorsed_hashes.get(block.index)
-            if endorsed_hash is not None and endorsed_hash != unsigned.hash:
+            unsigned = strip_endorsements(block)
+            if not self._may_endorse_locked(block.index, unsigned.hash, view):
                 raise RuntimeError(
                     f"PoF finalize refused: height {block.index} already endorsed "
                     "with a different block hash"
@@ -508,24 +554,18 @@ class ProofOfFederation(BaseConsensus):
                 raise RuntimeError(
                     f"PoF finalize refused: instance key does not match {authority_id}"
                 )
-            signature = _create_federation_signature(unsigned, self._signing_key)
+            signature = create_federation_signature(unsigned, self._signing_key, view)
             if not signature:
                 raise RuntimeError(
                     f"PoF finalize refused: no signature produced for height {block.index}"
                 )
-            previous_endorsed = self._endorsed_hashes.get(block.index)
-            self._endorsed_hashes[block.index] = unsigned.hash
-            try:
-                self._require_persisted_state_locked("finalize")
-            except Exception:
-                if previous_endorsed is None:
-                    self._endorsed_hashes.pop(block.index, None)
-                else:
-                    self._endorsed_hashes[block.index] = previous_endorsed
-                raise
+            if not self._record_endorsement_locked(block.index, unsigned.hash, view):
+                raise RuntimeError(
+                    "PoF finalize refused: consensus state could not be persisted"
+                )
             events = unsigned.to_event_list()
             events.append(
-                _endorsement_event(unsigned, authority_id, signature, len(self.validators))
+                endorsement_event(unsigned, authority_id, signature, len(self.validators), view)
             )
             return Block(
                 index=unsigned.index,
@@ -557,29 +597,22 @@ class ProofOfFederation(BaseConsensus):
                     "PoF endorsement refused: instance key does not match %s", authority_id
                 )
                 return block
-            unsigned = _strip_endorsements(block)
-            endorsed_hash = self._endorsed_hashes.get(block.index)
-            if endorsed_hash is not None and endorsed_hash != unsigned.hash:
+            unsigned = strip_endorsements(block)
+            if not self._may_endorse_locked(block.index, unsigned.hash, 0):
                 logger.warning(
                     "PoF endorsement refused: height %d already endorsed with a "
                     "different block hash",
                     block.index,
                 )
                 return block
-            signature = _create_federation_signature(unsigned, self._signing_key)
+            signature = create_federation_signature(unsigned, self._signing_key)
             if not signature:
                 return block
-            previous_endorsed = self._endorsed_hashes.get(block.index)
-            self._endorsed_hashes[block.index] = unsigned.hash
-            if not self._persist_state_locked():
-                if previous_endorsed is None:
-                    self._endorsed_hashes.pop(block.index, None)
-                else:
-                    self._endorsed_hashes[block.index] = previous_endorsed
+            if not self._record_endorsement_locked(block.index, unsigned.hash, 0):
                 return block
             events = block.to_event_list()
             events.append(
-                _endorsement_event(unsigned, authority_id, signature, len(self.validators))
+                endorsement_event(unsigned, authority_id, signature, len(self.validators))
             )
             return Block(
                 index=block.index,
@@ -592,11 +625,10 @@ class ProofOfFederation(BaseConsensus):
 
     def assemble_quorum_block(self, block: Block, *endorsed_blocks: Block) -> Block:
         """Combine endorsements from peer-finalized copies onto one block."""
-        base = _strip_endorsements(block)
+        base = strip_endorsements(block)
         events = base.to_event_list()
         with self._lock:
             members = self._membership_for_height(base.index)
-            member_ids = set(members)
             member_metadata = {
                 validator_id: dict(self.validator_metadata[validator_id])
                 for validator_id in members
@@ -604,14 +636,11 @@ class ProofOfFederation(BaseConsensus):
             }
         seen: set[str] = set()
         for endorsed in endorsed_blocks:
-            for details in _trailing_endorsements(endorsed):
+            for details in trailing_endorsements(endorsed):
                 leader_id = details.get("leader_id")
                 if not isinstance(leader_id, str) or leader_id in seen:
                     continue
-                if not _valid_endorsement_for_block(
-                    details, base, member_ids, member_metadata,
-                    settings_obj=self._settings,
-                ):
+                if endorsement_defect(details, base, member_metadata, settings_obj=self._settings) is not None:
                     logger.warning(
                         "PoF assembly dropped invalid endorsement from %r for height %d",
                         leader_id, base.index,
@@ -674,12 +703,17 @@ class ProofOfFederation(BaseConsensus):
                 validator_id: public_key
                 for validator_id, metadata in sorted(self.validator_metadata.items())
                 if isinstance(public_key := metadata.get("public_key"), str)
-                and _valid_public_key_bytes(public_key) is not None
+                and valid_public_key_bytes(public_key) is not None
             }
             state: dict[str, object] = {
                 "membership_epochs": membership_epochs,
                 "endorsed_hashes": endorsed_hashes,
             }
+            endorsed_views = {str(height): view for height, view in sorted(self._endorsed_views.items()) if view}
+            if endorsed_views:
+                state["endorsed_views"] = endorsed_views
+            if self._round_state != RoundState():
+                state["round"] = self._round_state.to_dict()
             if validator_public_keys:
                 state["validator_public_keys"] = validator_public_keys
             return state
@@ -691,6 +725,8 @@ class ProofOfFederation(BaseConsensus):
             raise ValueError("PoF state requires membership_epochs and endorsed_hashes")
         raw_epochs = state["membership_epochs"]
         raw_endorsed = state["endorsed_hashes"]
+        endorsed_views = _endorsed_views(state.get("endorsed_views", {}))
+        round_state = RoundState.from_dict(state.get("round"))
         raw_validator_keys = state.get("validator_public_keys", {})
         if not isinstance(raw_epochs, (list, tuple)):
             raise ValueError("PoF membership_epochs must be a list")
@@ -735,7 +771,7 @@ class ProofOfFederation(BaseConsensus):
         for raw_validator_id, public_key in raw_validator_keys.items():
             if not isinstance(raw_validator_id, str) or not raw_validator_id:
                 raise ValueError("PoF validator_public_keys ids must be non-empty strings")
-            decoded = _valid_public_key_bytes(public_key)
+            decoded = valid_public_key_bytes(public_key)
             if decoded is None:
                 raise ValueError(
                     f"PoF validator {raw_validator_id!r} requires a valid public key"
@@ -746,7 +782,7 @@ class ProofOfFederation(BaseConsensus):
             validator_keys[raw_validator_id] = public_key
         with self._lock:
             for validator_id, public_key in validator_keys.items():
-                decoded = _valid_public_key_bytes(public_key)
+                own_key = valid_public_key_bytes(public_key)
                 existing = self.validator_metadata.get(validator_id)
                 if existing is not None:
                     existing_key = existing.get("public_key")
@@ -757,7 +793,7 @@ class ProofOfFederation(BaseConsensus):
                 for other_id, other_meta in self.validator_metadata.items():
                     if other_id == validator_id:
                         continue
-                    if _valid_public_key_bytes(other_meta.get("public_key")) == decoded:
+                    if valid_public_key_bytes(other_meta.get("public_key")) == own_key:
                         raise ValueError(
                             f"PoF validator {validator_id!r} duplicates {other_id!r} public key"
                         )
@@ -774,23 +810,11 @@ class ProofOfFederation(BaseConsensus):
             if self._membership_epochs:
                 self.validators = sorted(self._membership_epochs[-1][1])
             self._endorsed_hashes = endorsed_hashes
-
-    def rebuild_endorsed_hashes(self, blocks: Iterable[Block]) -> None:
-        with self._lock:
-            changed = False
-            for block in blocks:
-                if block.index in self._endorsed_hashes:
-                    continue
-                for details in _trailing_endorsements(block):
-                    if self.verify_endorsement_signature(details, block):
-                        self._endorsed_hashes[block.index] = _strip_endorsements(block).hash
-                        changed = True
-                        break
-            if changed:
-                self._require_persisted_state_locked("rebuild endorsed hashes")
+            self._endorsed_views = endorsed_views
+            self._round_state = round_state
 
     def verify_endorsement_proposal(
-        self, block: Block, previous_block: Block | None
+        self, block: Block, previous_block: Block | None, view: int = 0
     ) -> bool:
         """Verify a leader proposal before this node endorses its hash.
 
@@ -801,33 +825,22 @@ class ProofOfFederation(BaseConsensus):
         """
         if not block.validate_structure():
             return False
-        unsigned = _strip_endorsements(block)
-        endorsements = _trailing_endorsements(block)
+        unsigned = strip_endorsements(block)
+        endorsements = trailing_endorsements(block)
         if not endorsements:
             return False
         if self.config["enforce_rotation"]:
-            expected_leader = self.get_current_leader(block.index)
+            expected_leader = self.get_current_leader(block.index, view)
             if expected_leader is None or endorsements[0].get("leader_id") != expected_leader:
                 return False
-        seen_leaders: set[str] = set()
+        with self._lock:
+            member_metadata = {leader: dict(metadata) for leader, metadata in self.validator_metadata.items()}
+        seen_leaders: set[object] = set()
         for details in endorsements:
             leader_id = details.get("leader_id")
-            signature = details.get("signature")
-            if (
-                not isinstance(leader_id, str)
-                or leader_id in seen_leaders
-                or details.get("consensus_type") != "proof_of_federation"
-                or details.get("block_hash") != unsigned.hash
-                or details.get("round") != block.index
-                or not isinstance(signature, str)
-                or not signature
-            ):
-                return False
-            with self._lock:
-                public_key = self.validator_metadata.get(leader_id, {}).get("public_key")
-            if not isinstance(public_key, str) or not public_key:
-                return False
-            if not _signature_matches(public_key, unsigned.hash, block.index, signature, settings_obj=self._settings):
+            if leader_id in seen_leaders or endorsement_view(details) != view or endorsement_defect(
+                details, unsigned, member_metadata, settings_obj=self._settings
+            ) is not None:
                 return False
             seen_leaders.add(leader_id)
 
@@ -840,7 +853,7 @@ class ProofOfFederation(BaseConsensus):
         from hierachain.consensus.ordering.certifier import EventCertifier
         from hierachain.consensus.ordering.types import EventStatus, PendingEvent
 
-        certifier = EventCertifier(settings_obj=self._settings)
+        certifier = EventCertifier()
         for position, event in enumerate(unsigned.to_event_list()):
             if not self.validate_event_for_consensus(event):
                 return False
@@ -862,34 +875,17 @@ class ProofOfFederation(BaseConsensus):
     def verify_endorsement_signature(
         self, details: Mapping[str, object], block: Block
     ) -> bool:
-        try:
-            leader_id = details.get("leader_id")
-            if not isinstance(leader_id, str) or not leader_id:
-                return False
-            with self._lock:
-                metadata = self.validator_metadata.get(leader_id)
-                if metadata is None:
-                    return False
-                public_key = metadata.get("public_key")
-            unsigned = _strip_endorsements(block)
-            if details.get("block_hash") != unsigned.hash:
-                return False
-            round_value = details.get("round")
-            if not isinstance(round_value, int) or isinstance(round_value, bool):
-                return False
-            if round_value != block.index:
-                return False
-            signature = details.get("signature")
-            if not isinstance(signature, str) or not signature:
-                return False
-            if not isinstance(public_key, str) or not public_key:
-                return False
-            return _signature_matches(public_key, unsigned.hash, block.index, signature, settings_obj=self._settings)
-        except Exception:
-            return False
+        leader_id = details.get("leader_id")
+        with self._lock:
+            metadata = {leader_id: dict(self.validator_metadata[leader_id])} if (
+                isinstance(leader_id, str) and leader_id in self.validator_metadata
+            ) else {}
+        return endorsement_defect(
+            details, strip_endorsements(block), metadata, settings_obj=self._settings
+        ) is None
 
     def sign_endorsement(
-        self, block_hash: str, authority_id: str, round_index: int
+        self, block_hash: str, authority_id: str, round_index: int, view: int = 0
     ) -> dict[str, object] | None:
         """Sign an endorsement for block_hash as authority_id, if this instance owns that key."""
         with self._lock:
@@ -904,25 +900,18 @@ class ProofOfFederation(BaseConsensus):
             registered = self.validator_metadata.get(authority_id, {}).get("public_key")
             if registered != self.public_key:
                 return None
-            endorsed_hash = self._endorsed_hashes.get(round_index)
-            if endorsed_hash is not None and endorsed_hash != block_hash:
+            if not self._may_endorse_locked(round_index, block_hash, view):
                 logger.warning(
                     "PoF endorsement refused: height %s already endorsed with a "
                     "different block hash",
                     round_index,
                 )
                 return None
-            message = endorsement_message(block_hash, round_index)
+            message = endorsement_message(block_hash, round_index, view)
             signature = self._signing_key.sign(message).signature.hex()
-            previous_endorsed = self._endorsed_hashes.get(round_index)
-            self._endorsed_hashes[round_index] = block_hash
-            if not self._persist_state_locked():
-                if previous_endorsed is None:
-                    self._endorsed_hashes.pop(round_index, None)
-                else:
-                    self._endorsed_hashes[round_index] = previous_endorsed
+            if not self._record_endorsement_locked(round_index, block_hash, view):
                 return None
-            return {
+            details: dict[str, object] = {
                 "consensus_type": "proof_of_federation",
                 "leader_id": authority_id,
                 "signature": signature,
@@ -931,6 +920,9 @@ class ProofOfFederation(BaseConsensus):
                 "round": round_index,
                 "finalized_at": time.time(),
             }
+            if view:
+                details["view"] = view
+            return details
 
     def verify_quorum_signatures(
         self,
@@ -959,7 +951,7 @@ class ProofOfFederation(BaseConsensus):
         if not validators_snapshot:
             return False
 
-        required_count = _get_required_quorum_count(
+        required_count = required_quorum(
             len(validators_snapshot), required_count
         )
         if len(signatures) < required_count:
@@ -970,7 +962,7 @@ class ProofOfFederation(BaseConsensus):
 
         for sig_entry in signatures:
             validator_id = sig_entry.get("validator_id")
-            if _is_signature_valid(
+            if is_signature_valid(
                 sig_entry, message, validators_snapshot,
                 metadata_snapshot, seen_public_keys
             ):
@@ -983,356 +975,3 @@ class ProofOfFederation(BaseConsensus):
                 return True
 
         return False
-
-
-def _trailing_endorsements(block: Block) -> list[dict[str, object]]:
-    """Return details of the contiguous consensus_finalization tail, in order."""
-    events = block.to_event_list()
-    endorsements: list[dict[str, object]] = []
-    for event in reversed(events):
-        if event.get("event") != "consensus_finalization":
-            break
-        details = event.get("details")
-        endorsements.append(details if isinstance(details, dict) else {})
-    endorsements.reverse()
-    return endorsements
-
-
-def _strip_endorsements(block: Block) -> Block:
-    """Return the block without its trailing endorsement events."""
-    events = block.to_event_list()
-    end: int = len(events)
-    while end > 0 and events[end - 1].get("event") == "consensus_finalization":
-        end -= 1
-    if end == len(events):
-        return block
-    return Block(
-        index=block.index,
-        events=events[:end],
-        timestamp=block.timestamp,
-        previous_hash=block.previous_hash,
-        nonce=block.nonce,
-        creator_id=block.creator_id,
-    )
-
-
-def _endorsement_event(
-    block: Block, leader_id: str, signature: str, validators_count: int
-) -> dict[str, object]:
-    return {
-        "event": "consensus_finalization",
-        "timestamp": time.time(),
-        "details": {
-            "consensus_type": "proof_of_federation",
-            "leader_id": leader_id,
-            "signature": signature,
-            "block_hash": block.hash,
-            "validators_count": validators_count,
-            "round": block.index,
-            "finalized_at": time.time(),
-        },
-    }
-
-
-def _extract_signer_id(block: Block) -> str | None:
-    """Return the proposing (first) endorsement leader, if any."""
-    endorsements = _trailing_endorsements(block)
-    if not endorsements:
-        return None
-    leader_id = endorsements[0].get("leader_id")
-    return leader_id if isinstance(leader_id, str) else None
-
-
-def _create_federation_signature(block: Block, signing_key: SigningKey | None) -> str:
-    """Create an Ed25519 federation signature for the block.
-
-    Signs a domain-separated endorsement message for the block.
-
-    Args:
-        block: Block to sign.
-        signing_key: Ed25519 signing key of the leader.
-
-    Returns:
-        Hex-encoded Ed25519 signature, or empty string if no signing key.
-    """
-    if signing_key is None:
-        logger.warning("No signing key configured for PoF — cannot sign block %d", block.index)
-        return ""
-    message = endorsement_message(block.hash, block.index)
-    signed = signing_key.sign(message)
-    return signed.signature.hex()
-
-
-def _get_required_quorum_count(
-    total_validators: int, manually_required: int | None
-) -> int:
-    """Calculate the required number of signatures for a quorum."""
-    if manually_required is not None:
-        return manually_required
-    return (total_validators * 2) // 3 + 1
-
-
-def _is_signature_valid(
-    sig_entry: dict[str, str],
-    message: bytes,
-    validators: list[str],
-    validator_metadata: Mapping[str, Mapping[str, object]],
-    seen_public_keys: set[str]
-) -> bool:
-    """Validate a single signature from the signatures list."""
-    validator_id = sig_entry.get("validator_id")
-    signature = sig_entry.get("signature")
-
-    if not validator_id or not signature:
-        return False
-
-    if validator_id not in validators:
-        return False
-
-    public_key = validator_metadata.get(validator_id, {}).get("public_key")
-    if not isinstance(public_key, str) or not public_key:
-        return False
-
-    if public_key in seen_public_keys:
-        return False
-
-    return verify_signature(public_key, message, signature)
-
-
-def _valid_endorsement_for_block(
-    details: Mapping[str, object],
-    block: Block,
-    member_ids: set[str],
-    member_metadata: Mapping[str, Mapping[str, object]],
-    settings_obj: Settings | None = None,
-) -> bool:
-    leader_id = details.get("leader_id")
-    signature = details.get("signature")
-    if not isinstance(leader_id, str) or leader_id not in member_ids:
-        return False
-    metadata = member_metadata.get(leader_id)
-    if metadata is None:
-        return False
-    public_key = metadata.get("public_key")
-    if not isinstance(public_key, str) or not public_key:
-        return False
-    if details.get("consensus_type") != "proof_of_federation":
-        return False
-    if details.get("block_hash") != block.hash:
-        return False
-    round_value = details.get("round")
-    if (
-        not isinstance(round_value, int)
-        or isinstance(round_value, bool)
-        or round_value != block.index
-    ):
-        return False
-    if not isinstance(signature, str) or not signature:
-        return False
-    return _signature_matches(
-        public_key, block.hash, block.index, signature, settings_obj=settings_obj
-    )
-
-
-def _verify_block_quorum(
-    block: Block,
-    validator_metadata: Mapping[str, Mapping[str, object]],
-    signer_id: str | None = None,
-    required_count: int | None = None,
-    settings_obj: Settings | None = None,
-) -> bool:
-    """Verify trailing leader endorsements form a quorum over the block payload.
-
-    Distinct valid endorsements are counted and invalid endorsements are
-    skipped; the collected distinct valid endorsements must reach
-    required_count (default: 2n/3 + 1 of validator_metadata).
-    """
-    endorsements = _trailing_endorsements(block)
-    if not endorsements:
-        logger.warning("Block %d has no federation endorsements — rejecting", block.index)
-        return False
-    if signer_id is not None and endorsements[0].get("leader_id") != signer_id:
-        return False
-    required = _get_required_quorum_count(len(validator_metadata), required_count)
-    unsigned = _strip_endorsements(block)
-    seen: set[str] = set()
-    signer_valid = False
-    for details in endorsements:
-        leader_id = details.get("leader_id")
-        signature = details.get("signature")
-        block_hash = details.get("block_hash")
-        round_value = details.get("round")
-        if (
-            not isinstance(leader_id, str)
-            or leader_id in seen
-            or leader_id not in validator_metadata
-        ):
-            logger.warning(
-                "Block %d skipping invalid federation endorsement from %r",
-                block.index, leader_id,
-            )
-            continue
-        if details.get("consensus_type") != "proof_of_federation":
-            logger.warning(
-                "Block %d skipping endorsement from %s with an invalid consensus type",
-                block.index, leader_id,
-            )
-            continue
-        if not isinstance(signature, str) or not signature:
-            logger.warning(
-                "Block %d skipping federation endorsement from %s without a signature",
-                block.index, leader_id,
-            )
-            continue
-        if not isinstance(block_hash, str) or block_hash != unsigned.hash:
-            logger.warning(
-                "Block %d skipping federation endorsement from %s for another hash",
-                block.index, leader_id,
-            )
-            continue
-        if (
-            not isinstance(round_value, int)
-            or isinstance(round_value, bool)
-            or round_value != block.index
-        ):
-            logger.warning(
-                "Block %d skipping federation endorsement from %s for another round",
-                block.index, leader_id,
-            )
-            continue
-        public_key = validator_metadata.get(leader_id, {}).get("public_key")
-        if not isinstance(public_key, str) or not public_key:
-            logger.warning(
-                "Block %d skipping federation endorsement from %s without a public key",
-                block.index, leader_id,
-            )
-            continue
-        if not _signature_matches(
-            public_key, block_hash, block.index, signature, settings_obj=settings_obj
-        ):
-            logger.warning(
-                "Block %d skipping federation endorsement from %s with an invalid signature",
-                block.index, leader_id,
-            )
-            continue
-        seen.add(leader_id)
-        if leader_id == signer_id:
-            signer_valid = True
-    if signer_id is not None and not signer_valid:
-        logger.warning(
-            "Block %d lacks a valid endorsement from scheduled leader %s",
-            block.index, signer_id,
-        )
-        return False
-    if len(seen) < required:
-        logger.warning(
-            "Block %d quorum endorsements %d below required %d",
-            block.index, len(seen), required,
-        )
-        return False
-    return True
-
-
-def validators_from_env() -> dict[str, dict[str, str]]:
-    """Parse HRC_POF_VALIDATORS: JSON object leader_id -> {public_key, base_url, transport_token}."""
-    raw = os.getenv("HRC_POF_VALIDATORS", "").strip()
-    if not raw:
-        return {}
-    parsed: object = json.loads(raw)
-    if not isinstance(parsed, dict):
-        raise ValueError("HRC_POF_VALIDATORS must be a JSON object")
-    result: dict[str, dict[str, str]] = {}
-    seen_public_keys: set[bytes] = set()
-    for leader_id, entry in parsed.items():
-        if not isinstance(leader_id, str) or not leader_id or not isinstance(entry, dict):
-            raise ValueError("HRC_POF_VALIDATORS entries must be objects keyed by leader id")
-        public_key = entry.get("public_key")
-        base_url = entry.get("base_url", "")
-        transport_token = entry.get("transport_token", "")
-        if not isinstance(public_key, str) or not public_key:
-            raise ValueError(f"HRC_POF_VALIDATORS entry {leader_id!r} requires a public_key string")
-        decoded_public_key = _valid_public_key_bytes(public_key)
-        if decoded_public_key is None:
-            raise ValueError(
-                f"HRC_POF_VALIDATORS entry {leader_id!r} requires a valid "
-                "hex-encoded 32-byte public_key"
-            )
-        if not isinstance(base_url, str):
-            raise ValueError(f"HRC_POF_VALIDATORS entry {leader_id!r} requires a base_url string")
-        if not isinstance(transport_token, str):
-            raise ValueError(
-                f"HRC_POF_VALIDATORS entry {leader_id!r} requires a transport_token string"
-            )
-        if decoded_public_key in seen_public_keys:
-            raise ValueError(
-                f"HRC_POF_VALIDATORS duplicate public_key for entry {leader_id!r}"
-            )
-        seen_public_keys.add(decoded_public_key)
-        result[leader_id] = {
-            "public_key": public_key,
-            "base_url": base_url,
-            "transport_token": transport_token,
-        }
-    return result
-
-
-def _is_loopback_hostname(hostname: str) -> bool:
-    lowered = hostname.strip().lower()
-    if lowered in {"localhost", ".localhost"} or lowered.endswith(".localhost"):
-        return True
-    try:
-        return ipaddress.ip_address(lowered).is_loopback
-    except ValueError:
-        return False
-
-
-def _validate_production_readiness(
-    instance: ProofOfFederation,
-    validators: Mapping[str, Mapping[str, str]],
-) -> None:
-    min_validators = instance.minimum_validators()
-    if len(validators) < min_validators:
-        raise RuntimeError(
-            f"Production PoF requires at least {min_validators} configured validators"
-        )
-    own_id = instance.own_leader_id()
-    if own_id is None:
-        raise RuntimeError(
-            "Production PoF requires the node signing key to match a configured validator"
-        )
-    global_transport_token = (
-        os.getenv("HRC_POF_TRANSPORT_TOKEN", "").strip()
-        or instance._settings.POF_TRANSPORT_TOKEN
-    )
-    for leader_id in sorted(validators):
-        if leader_id == own_id:
-            continue
-        entry = validators[leader_id]
-        base_url = entry.get("base_url", "")
-        if not base_url:
-            continue
-        parsed = urlparse(base_url)
-        hostname = parsed.hostname or ""
-        if parsed.scheme not in {"http", "https"} or not hostname:
-            raise RuntimeError(
-                f"Production PoF validator {leader_id!r} requires an http(s) base_url"
-            )
-        if parsed.scheme == "http" and not _is_loopback_hostname(hostname):
-            raise RuntimeError(
-                f"Production PoF validator {leader_id!r} requires HTTPS or a loopback base_url"
-            )
-        if not global_transport_token and not entry.get("transport_token"):
-            raise RuntimeError(
-                f"Production PoF validator {leader_id!r} requires a transport credential "
-                "(HRC_POF_TRANSPORT_TOKEN or per-validator transport_token)"
-            )
-
-
-def build_configured_pof(name: str, signing_key_hex: str | None = None) -> ProofOfFederation:
-    """Build a ProofOfFederation with the validator set from the environment."""
-    instance = ProofOfFederation(name, signing_key_hex=signing_key_hex)
-    validators = validators_from_env()
-    instance.configure_validators(validators)
-    if instance._settings.env == "production":
-        _validate_production_readiness(instance, validators)
-    return instance

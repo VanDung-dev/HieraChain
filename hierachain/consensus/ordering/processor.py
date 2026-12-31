@@ -10,6 +10,7 @@ from concurrent.futures import Future
 from queue import Empty
 from typing import TYPE_CHECKING, cast
 
+from hierachain.consensus.ordering.admission import wait_for_admissions
 from hierachain.consensus.ordering.block_manager import OrderingBlockManager
 from hierachain.consensus.ordering.recovery import OrderingRecovery
 from hierachain.consensus.ordering.storage import clear_processed_events, record_processed_event
@@ -165,6 +166,9 @@ class OrderingProcessor:
             unconfirmed = self.service._unconfirmed_block
             if unconfirmed is not None:
                 await self.block_manager.recover_unconfirmed_block(unconfirmed)
+            while not wait_for_admissions(self.service, timeout=0.5):
+                if self.service.should_stop.is_set():
+                    return
             self._discard_volatile_events()
             await self.recovery.recover_state_async()
             with self.service._commit_lock:

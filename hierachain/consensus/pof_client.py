@@ -1,53 +1,40 @@
-"""Collect PoF leader endorsements from peer nodes over HTTP."""
-
+import json
 import logging
 import os
+import threading
 import time
-from collections.abc import Mapping, Sequence
-from concurrent.futures import ThreadPoolExecutor
+from collections import defaultdict
+from collections.abc import Callable, Mapping
+from concurrent.futures import Future, ThreadPoolExecutor, as_completed
+from typing import Protocol, TypeVar
 from urllib.parse import urlparse
 
 import httpx
 
 from hierachain.config.settings import get_settings
-from hierachain.consensus.proof_of_federation import (
-    ProofOfFederation,
-    _strip_endorsements,
-    _trailing_endorsements,
-    validators_from_env,
-)
-from hierachain.core.block import Block
+from hierachain.consensus.pof_config import validators_from_env
 
 logger = logging.getLogger(__name__)
 
 _LOOPBACK_HOSTS = frozenset({"localhost", "127.0.0.1", "::1"})
+_REQUEST_TIMEOUT_SECONDS = 3.0
+_REPLY_TIMEOUT_SECONDS = 5.0
+_MAX_REPLY_BYTES = 16 * 1024 * 1024
+_MAX_OPEN_REQUESTS = 8
+
+_Accepted = TypeVar("_Accepted")
 
 
-def _endorsed_copy(block: Block, details: dict[str, object]) -> Block:
-    events = block.to_event_list()
-    finalized_at = details.get("finalized_at")
-    events.append({
-        "event": "consensus_finalization",
-        "timestamp": finalized_at if isinstance(finalized_at, (int, float)) else time.time(),
-        "details": details,
-    })
-    return Block(
-        index=block.index,
-        previous_hash=block.previous_hash,
-        timestamp=block.timestamp,
-        events=events,
-        nonce=block.nonce,
-        creator_id=block.creator_id,
-    )
+class FederationPeers(Protocol):
+    def ask(
+        self, path: str, body: Mapping[str, object],
+        accept: Callable[[str, Mapping[str, object]], _Accepted | None],
+        enough: int | None = None,
+    ) -> dict[str, _Accepted]:
+        ...
 
-
-def _token_for_leader(token: str | Mapping[str, str], leader_id: str) -> str:
-    if isinstance(token, Mapping):
-        value = token.get(leader_id, "")
-        return value if isinstance(value, str) else ""
-    if isinstance(token, str):
-        return token
-    return ""
+    def ask_one(self, leader_id: str, path: str, body: Mapping[str, object]) -> Mapping[str, object] | None:
+        ...
 
 
 def _is_http_non_loopback(base_url: str) -> bool:
@@ -62,270 +49,106 @@ def _tls_verify() -> bool | str:
     return configured or True
 
 
-def _peer_config() -> tuple[dict[str, str], dict[str, str]]:
-    validators = validators_from_env()
-    peer_urls = {
-        leader_id: entry.get("base_url", "")
-        for leader_id, entry in validators.items()
-    }
-    global_token = get_settings().POF_TRANSPORT_TOKEN
-    tokens = {
-        leader_id: entry.get("transport_token", "") or global_token
-        for leader_id, entry in validators.items()
-    }
-    return peer_urls, tokens
-
-
-def _fetch_peer_endorsement(
-    consensus: ProofOfFederation,
-    unsigned: Block,
-    block: Block,
-    chain_name: str,
-    leader_id: str,
-    base_url: str,
-    token: str,
-    timeout: float,
-    previous_block: Block | None = None,
-) -> Block | None:
-    request_body: dict[str, object] = {
-        "chain_name": chain_name,
-        "block": block.to_dict(),
-    }
-    if previous_block is not None:
-        request_body["previous_block"] = previous_block.to_dict()
-    try:
-        response = httpx.post(
-            f"{base_url.rstrip('/')}/internal/pof/endorse",
-            json=request_body,
-            headers={"X-PoF-Token": token},
-            timeout=timeout,
-            verify=_tls_verify(),
+class HttpFederationPeers:
+    def __init__(self, own_leader_id: Callable[[], str | None]) -> None:
+        self._own_leader_id: Callable[[], str | None] = own_leader_id
+        self._open_requests: defaultdict[str, threading.Semaphore] = defaultdict(
+            lambda: threading.Semaphore(_MAX_OPEN_REQUESTS)
         )
-    except httpx.RequestError as exc:
-        logger.warning("PoF endorsement request to %s failed: %s", leader_id, exc)
-        return None
-    if response.status_code != 200:
-        logger.warning(
-            "PoF endorsement from %s rejected with HTTP %s",
-            leader_id, response.status_code,
-        )
-        return None
-    try:
-        payload = response.json()
-    except ValueError:
-        logger.warning("PoF endorsement from %s returned invalid JSON", leader_id)
-        return None
-    if not isinstance(payload, dict):
-        logger.warning("PoF endorsement from %s returned an invalid payload", leader_id)
-        return None
-    if payload.get("leader_id") != leader_id:
-        logger.warning(
-            "PoF endorsement from %s returned payload for unexpected leader %s",
-            leader_id, payload.get("leader_id"),
-        )
-        return None
-    if payload.get("consensus_type") != "proof_of_federation":
-        logger.warning(
-            "PoF endorsement from %s returned payload for another consensus type",
-            leader_id,
-        )
-        return None
-    if consensus.verify_endorsement_signature(payload, unsigned) is not True:
-        logger.warning("PoF endorsement from %s failed signature verification", leader_id)
-        return None
-    return _endorsed_copy(unsigned, payload)
 
+    def _endpoints(self) -> dict[str, tuple[str, str]]:
+        own_id = self._own_leader_id()
+        fallback_token = get_settings().POF_TRANSPORT_TOKEN
+        endpoints: dict[str, tuple[str, str]] = {}
+        for leader_id, entry in sorted(validators_from_env().items()):
+            base_url = entry.get("base_url", "")
+            if leader_id == own_id or not base_url:
+                continue
+            if _is_http_non_loopback(base_url):
+                logger.warning("PoF peer %s skipped over non-loopback HTTP", leader_id)
+                continue
+            endpoints[leader_id] = (base_url.rstrip("/"), entry.get("transport_token", "") or fallback_token)
+        return endpoints
 
-def collect_endorsements(
-    consensus: ProofOfFederation,
-    block: Block,
-    chain_name: str,
-    peer_urls: Mapping[str, str],
-    token: str | Mapping[str, str],
-    timeout: float = 2.0,
-    previous_block: Block | None = None,
-) -> Block:
-    """Request endorsements from configured peers and assemble a quorum block."""
-    unsigned = _strip_endorsements(block)
-    endorsed_ids = {
-        str(details.get("leader_id"))
-        for details in _trailing_endorsements(block)
-    }
-    eligible: list[tuple[str, str]] = []
-    for leader_id, base_url in sorted(peer_urls.items()):
-        if leader_id in endorsed_ids or not base_url:
-            continue
-        if _is_http_non_loopback(base_url):
-            logger.warning(
-                "PoF endorsement from %s skipped over non-loopback HTTP", leader_id
-            )
-            continue
-        eligible.append((leader_id, base_url))
-    endorsed_blocks = [block]
-    if eligible:
-        with ThreadPoolExecutor(max_workers=min(len(eligible), 8)) as executor:
-            futures = [
-                executor.submit(
-                    _fetch_peer_endorsement,
-                    consensus,
-                    unsigned,
-                    block,
-                    chain_name,
-                    leader_id,
-                    base_url,
-                    _token_for_leader(token, leader_id),
-                    timeout,
-                    previous_block,
-                )
-                for leader_id, base_url in eligible
-            ]
-            for future in futures:
-                endorsed = future.result()
-                if endorsed is not None:
-                    endorsed_blocks.append(endorsed)
-    return consensus.assemble_quorum_block(block, *endorsed_blocks)
+    def ask(
+        self, path: str, body: Mapping[str, object],
+        accept: Callable[[str, Mapping[str, object]], _Accepted | None],
+        enough: int | None = None,
+    ) -> dict[str, _Accepted]:
+        return self._ask(self._endpoints(), path, body, accept, enough)
 
+    def ask_one(self, leader_id: str, path: str, body: Mapping[str, object]) -> Mapping[str, object] | None:
+        endpoint = self._endpoints().get(leader_id)
+        if endpoint is None:
+            return None
+        return self._ask({leader_id: endpoint}, path, body, lambda _leader_id, reply: reply).get(leader_id)
 
-def finalize_with_quorum(
-    consensus: ProofOfFederation,
-    block: Block,
-    chain_name: str,
-    timeout: float = 2.0,
-    previous_block: Block | None = None,
-) -> Block:
-    own_id = consensus.own_leader_id()
-    if own_id is None:
-        finalized = block
-    else:
+    def _ask(
+        self, endpoints: Mapping[str, tuple[str, str]], path: str, body: Mapping[str, object],
+        accept: Callable[[str, Mapping[str, object]], _Accepted | None],
+        enough: int | None = None,
+    ) -> dict[str, _Accepted]:
+        accepted: dict[str, _Accepted] = {}
+        if not endpoints:
+            return accepted
+        executor = ThreadPoolExecutor(max_workers=len(endpoints), thread_name_prefix="pof-peer")
         try:
-            finalized = consensus.finalize_block(block, own_id)
-        except RuntimeError:
-            if consensus.get_current_leader(block.index) == own_id:
-                raise
-            finalized = block
-    peer_urls, tokens = _peer_config()
-    return collect_endorsements(
-        consensus, finalized, chain_name, peer_urls, tokens, timeout, previous_block
-    )
+            requests: dict[Future[Mapping[str, object] | None], str] = {
+                executor.submit(self._post, leader_id, url, token, path, body, self._open_requests[leader_id]): leader_id
+                for leader_id, (url, token) in endpoints.items()
+            }
+            for request in as_completed(requests, timeout=_REPLY_TIMEOUT_SECONDS):
+                reply = request.result()
+                value = None if reply is None else accept(requests[request], reply)
+                if value is not None:
+                    accepted[requests[request]] = value
+                if enough is not None and len(accepted) >= enough:
+                    break
+        except TimeoutError:
+            logger.warning("PoF %s stopped waiting for slow peers", path)
+        finally:
+            executor.shutdown(wait=False, cancel_futures=True)
+        return accepted
 
-
-def _append_once(
-    base_url: str,
-    chain_name: str,
-    block: Block,
-    token: str,
-    timeout: float,
-) -> tuple[int, int | None]:
-    try:
-        response = httpx.post(
-            f"{base_url.rstrip('/')}/internal/pof/append",
-            json={"chain_name": chain_name, "block": block.to_dict()},
-            headers={"X-PoF-Token": token},
-            timeout=timeout,
-            verify=_tls_verify(),
-        )
-    except httpx.RequestError as exc:
-        logger.warning("PoF append to %s failed: %s", base_url, exc)
-        return 0, None
-    tip_index: int | None = None
-    try:
-        payload = response.json()
-    except ValueError:
-        payload = None
-    if isinstance(payload, dict):
-        raw_tip = payload.get("tip_index")
-        if isinstance(raw_tip, int) and not isinstance(raw_tip, bool):
-            tip_index = raw_tip
-    return response.status_code, tip_index
-
-
-def _push_to_peer(
-    chain_blocks: Sequence[Block],
-    target: Block,
-    chain_name: str,
-    leader_id: str,
-    base_url: str,
-    token: str,
-    timeout: float,
-) -> None:
-    blocks_by_index = {block.index: block for block in chain_blocks}
-    if target.index not in blocks_by_index:
-        blocks_by_index[target.index] = target
-    current = target
-    for _ in range(len(chain_blocks) + 2):
-        status_code, tip_index = _append_once(
-            base_url, chain_name, current, token, timeout
-        )
-        if status_code == 200:
-            if current.index >= target.index:
-                return
-            current = target
-            continue
-        if tip_index is None or tip_index >= current.index:
-            logger.warning(
-                "PoF append to %s rejected with HTTP %s at height %d",
-                leader_id,
-                status_code,
-                current.index,
-            )
-            return
-        next_block = blocks_by_index.get(tip_index + 1)
-        if next_block is None:
-            logger.warning(
-                "PoF append to %s missing block at height %d for catch-up",
-                leader_id,
-                tip_index + 1,
-            )
-            return
-        current = next_block
-
-
-def push_finalized_block(
-    consensus: ProofOfFederation,
-    chain_blocks: Sequence[Block],
-    target: Block,
-    chain_name: str,
-    peer_urls: Mapping[str, str],
-    token: str | Mapping[str, str],
-    timeout: float = 5.0,
-) -> None:
-    own_id = consensus.own_leader_id()
-    eligible: list[tuple[str, str]] = []
-    for leader_id, base_url in sorted(peer_urls.items()):
-        if leader_id == own_id or not base_url:
-            continue
-        if _is_http_non_loopback(base_url):
-            logger.warning("PoF append to %s skipped over non-loopback HTTP", leader_id)
-            continue
-        eligible.append((leader_id, base_url))
-    if not eligible:
-        return
-    with ThreadPoolExecutor(max_workers=min(len(eligible), 8)) as executor:
-        futures = [
-            executor.submit(
-                _push_to_peer,
-                chain_blocks,
-                target,
-                chain_name,
-                leader_id,
-                base_url,
-                _token_for_leader(token, leader_id),
-                timeout,
-            )
-            for leader_id, base_url in eligible
-        ]
-        for future in futures:
-            future.result()
-
-
-def push_finalized_block_from_env(
-    consensus: ProofOfFederation,
-    chain_blocks: Sequence[Block],
-    target: Block,
-    chain_name: str,
-    timeout: float = 5.0,
-) -> None:
-    peer_urls, tokens = _peer_config()
-    push_finalized_block(
-        consensus, chain_blocks, target, chain_name, peer_urls, tokens, timeout
-    )
+    @staticmethod
+    def _post(
+        leader_id: str, base_url: str, token: str, path: str, body: Mapping[str, object],
+        open_requests: threading.Semaphore,
+    ) -> Mapping[str, object] | None:
+        if not open_requests.acquire(blocking=False):
+            logger.warning("PoF %s request to %s skipped: earlier requests are still open", path, leader_id)
+            return None
+        deadline = time.monotonic() + _REPLY_TIMEOUT_SECONDS
+        reply: bytearray = bytearray()
+        try:
+            with httpx.stream(
+                "POST",
+                f"{base_url}/internal/pof/{path}",
+                json=body,
+                headers={"X-PoF-Token": token},
+                timeout=_REQUEST_TIMEOUT_SECONDS,
+                verify=_tls_verify(),
+            ) as response:
+                if response.status_code != 200:
+                    logger.warning(
+                        "PoF %s request to %s was refused with HTTP %s", path, leader_id, response.status_code
+                    )
+                    return None
+                for chunk in response.iter_bytes():
+                    reply += chunk
+                    if len(reply) > _MAX_REPLY_BYTES or time.monotonic() > deadline:
+                        logger.warning("PoF %s reply from %s is too large or too slow", path, leader_id)
+                        return None
+        except httpx.RequestError as exc:
+            logger.warning("PoF %s request to %s failed: %s", path, leader_id, exc)
+            return None
+        finally:
+            open_requests.release()
+        try:
+            payload: object = json.loads(reply)
+        except ValueError:
+            payload = None
+        if not isinstance(payload, dict):
+            logger.warning("PoF %s reply from %s is not a JSON object", path, leader_id)
+            return None
+        return payload
