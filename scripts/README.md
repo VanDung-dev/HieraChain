@@ -13,6 +13,7 @@ write test data or generate load, so use an isolated local test environment.
 | `static_analysis.py` | Custom regex/AST checks for security, quality, terminology, and dependencies |
 | `sarif_analysis.py` | Display findings from an existing SARIF file |
 | `verify_storage.py` | Verify that blocks and events survive reopening a temporary SQLite database |
+| `verify_pof_failover.py` | Run four production PoF servers on `127.0.0.1`, stop one leader and check that all MainChains stay identical (about one minute) |
 | `security/base_probe.py` | Common argument parser, headers, and JSON report helpers |
 | `security/` | HTTP probes, a socket-based load probe, and two database audit scripts |
 
