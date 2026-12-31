@@ -10,7 +10,7 @@ icon: material/shield-star
 
 Production yêu cầu xác thực API key và bản đồ khóa đã được cấp sẵn. Chỉ cấp cho client các scope mà route của nó cần. Kết thúc HTTPS tại reverse proxy doanh nghiệp, cấu hình `Strict-Transport-Security` ở đó và giới hạn CORS cho các frontend được phép. HieraChain không thêm header HSTS.
 
-Dùng giới hạn payload/tốc độ của API và giới hạn event pool của ordering để bảo vệ tài nguyên ứng dụng. Cấu hình thêm giới hạn tại proxy. Package không có `ResourceGuardMiddleware` hay `security/resource_guard.py`.
+Dùng giới hạn payload/tốc độ của API và giới hạn event pool của ordering để bảo vệ tài nguyên ứng dụng. Cấu hình thêm giới hạn tại proxy. HieraChain không giới hạn CPU hay bộ nhớ; hãy đặt các giới hạn này trên container hoặc host.
 
 ## Khóa và log
 
@@ -28,9 +28,9 @@ Dùng trường có tên trong dữ liệu có cấu trúc để `SecureLogger` 
 
 | Phạm vi | Mã nguồn |
 |:-----|:-------|
-| Khóa và identity | `hierachain/security/key_manager.py`, `key_provider.py`, `identity_loader.py` |
+| Khóa và identity | `hierachain/security/key_manager.py`, `hierachain/security/key_provider.py`, `hierachain/core/identity_loader.py` |
 | Xác thực API | `hierachain/security/verify/api_key_verifier.py` |
-| Log có cấu trúc | `hierachain/security/secure_logging.py`, `sanitization.py` |
+| Log có cấu trúc | `hierachain/config/secure_logging.py`, `hierachain/security/sanitization.py` |
 | Giới hạn API | `hierachain/api/middleware.py` |
 
 ## Cấu hình

@@ -41,6 +41,13 @@ sequenceDiagram
 * `POST /api/business/organizations`: register an organization. Requires `chains` and `organizations:manage`; the verified API key user becomes its first administrator.
 * `POST /api/business/organizations/{org_id}/members`: an organization administrator registers a member with role `admin` or `member`. The member ID must match that member's API key user ID.
 * `GET  /api/business/organizations/{org_id}`: get organization info.
+* `GET  /api/business/channels/{channel_id}/proposals`: list pending channel changes.
+* `POST /api/business/channels/{channel_id}/organizations/{org_id}/proposals`: propose a channel change.
+* `POST /api/business/channels/{channel_id}/organizations/{org_id}/proposals/{proposal_id}/endorsements`: endorse a change.
+* `DELETE /api/business/channels/{channel_id}/organizations/{org_id}/proposals/{proposal_id}`: withdraw a change.
+* `PUT  /api/business/channels/{channel_id}/organizations/{org_id}/private-collections/{collection}/data/{key}`: write a private value.
+* `POST /api/business/channels/{channel_id}/organizations/{org_id}/private-collections/{collection}/data/{key}/endorsements`: endorse a pending value.
+* `GET  /api/business/channels/{channel_id}/organizations/{org_id}/private-collections/{collection}/data/{key}`: read a private value.
 
 ## Provisioning and permissions
 
@@ -72,6 +79,39 @@ curl -s -X POST http://localhost:2661/api/business/channels \
 ```
 
 Event submissions also require the `events` API key permission.
+
+## Channel changes
+
+All routes in this section and the next need the `chains` scope and membership in the channel; other callers get `404`. Only an administrator of the named organization can propose, endorse or withdraw.
+
+| `action` | `parameters` |
+| --- | --- |
+| `update_policy` | one or more of `read`, `write`, `endorsement` |
+| `suspend` | `reason` (optional) |
+| `resume` | none |
+| `add_organization`, `remove_organization` | `organization_id` |
+
+The proposer's organization counts as the first endorsement. The change applies as soon as the channel's `endorsement` policy is met, and the response `status` becomes `applied`; until then it is `pending`. An endorsement counts only while its user is still an administrator, and an organization being removed has no vote on its own removal. Unknown fields return `422`; a duplicate proposal, or one that does not fit the channel's state, returns `409`.
+
+```bash
+curl -s -X POST http://localhost:2661/api/business/channels/test_channel/organizations/orgA/proposals \
+  -H 'X-API-Key: '"$ORG_ADMIN_KEY" -H 'Content-Type: application/json' \
+  -d '{"action": "suspend", "parameters": {"reason": "audit"}}'
+```
+
+## Private data {#private-data}
+
+Writing and endorsing follow the channel's write policy, reading follows its read policy, and the organization must belong to the collection. A new value stays in `pending` until the collection's `endorsement_policy` is met, then becomes `committed`; the previous committed value stays readable meanwhile. Endorse with the `value_hash` from the write or read response, so an organization approves exactly the value it has seen. Responses carry `Cache-Control: no-store`.
+
+```bash
+curl -s -X PUT http://localhost:2661/api/business/channels/test_channel/organizations/orgA/private-collections/sensitive_docs/data/doc-1 \
+  -H 'X-API-Key: '"$ORG_ADMIN_KEY" -H 'Content-Type: application/json' \
+  -d '{"value": {"terms": "net-30"}}'
+
+curl -s -X POST http://localhost:2661/api/business/channels/test_channel/organizations/orgB/private-collections/sensitive_docs/data/doc-1/endorsements \
+  -H 'X-API-Key: '"$ORG_B_ADMIN_KEY" -H 'Content-Type: application/json' \
+  -d '{"value_hash": "'"$VALUE_HASH"'"}'
+```
 
 ## Federation API
 
@@ -120,7 +160,7 @@ If API key authentication is enabled (production), add the header per `settings.
 ## Security & Configuration
 
 * API key authentication via `security/verify/api_key_verifier.py` (when `AUTH_ENABLED=true`).
-* Identity/key/cert behavior: see Security and Modules/Security pages.
+* Keys, signing and access control: [Security Module](../modules/security.md).
 * Host/port configuration and security in `hierachain/config/settings.py`.
 
 ## Related

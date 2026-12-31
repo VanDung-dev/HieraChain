@@ -19,8 +19,8 @@ Resource limits and ledger integrity checks run in the API middleware, ordering 
 Ledger loading and verification use the following mechanisms:
 
 * Merkle and chain links in `hierachain/core/block.py` and `core/merkle_tree.py` (domain-separated `0x01` prefix) and `consensus/ordering/storage.py:_verify_chain_links()` (`previous_hash` chain).
-* Proof verification in `hierachain/hierarchical/main_chain/proofs.py:_verify_proof_in_main_chain` (fallback chain scan) and `security/verify/block_verifier.py`.
-* Runtime integrity checks use chain links, Merkle roots, proof verification, and consensus validation. State snapshots and rollback are deployment responsibilities.
+* Proof verification in `ProofLedger.verify_proof()` (`hierachain/hierarchical/main_chain/proof_ledger.py`) and `BlockVerifier` (`hierachain/core/block_verifier.py`).
+* Runtime integrity checks use chain links, Merkle roots, proof verification, and consensus validation. Signed projection snapshots only speed up a restart; the blocks stay the source of truth. Restoring an earlier state is an operator task: see [Disaster recovery](../how-to/disaster-recovery.md).
 * `BlockVerifier.verify_chain()` checks the sequence supplied. For a nonempty sequence, the first block must be genesis at index `0` with `previous_hash` equal to `"0"`, and links among supplied blocks are checked. An empty sequence returns `VALID`. The API has no expected tip height or hash, so a valid prefix that omits later blocks can pass.
 
 ```mermaid

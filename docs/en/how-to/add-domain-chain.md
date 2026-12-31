@@ -8,7 +8,7 @@ icon: material/source-branch-plus
 
 ## Purpose
 
-Use Python `HierarchyManager` to create a `DomainChain`, or use REST to create a generic `SubChain`, then record events and submit proofs. The Python path provides `DomainChain` validation and participant 2PC behavior.
+Create a Sub-Chain with Python `HierarchyManager` or with REST, then record events and submit proofs. Both ways create a `DomainChain`, which has operation validation, entity endpoints and 2PC support.
 
 ## Prerequisites
 
@@ -44,15 +44,16 @@ ok = manager.create_sub_chain("supply_chain", domain_type="supply_chain")
 assert ok, "Sub-chain name already exists?"
 chain = manager.get_sub_chain("supply_chain")
 assert chain.register_entity("PROD-001", {"batch": "BATCH-001"})
+chain.flush_pending_and_finalize(timeout=10.0)
 
 # 3. Record a domain operation/event
-manager.start_operation(
+assert manager.start_operation(
     sub_chain_name="supply_chain",
     entity_id="PROD-001",
     operation_type="production_start",
     details={"batch": "BATCH-001"}
 )
-manager.complete_operation(
+assert manager.complete_operation(
     sub_chain_name="supply_chain",
     entity_id="PROD-001",
     operation_type="production_start",
@@ -63,8 +64,8 @@ manager.complete_operation(
 chain.flush_pending_and_finalize(timeout=10.0)
 assert manager.submit_proof_to_main_chain("supply_chain")
 
-# 5. System overview
-print(manager.get_system_overview())
+# 5. Consistency between the chains
+print(manager.validate_cross_chain_consistency())
 manager.close()
 ```
 
@@ -79,7 +80,7 @@ Notes: The above methods follow `hierachain/hierarchical/hierarchy_manager/`:
 
 Assuming API server is running at `http://localhost:2661`:
 
-The REST endpoint constructs the base `SubChain` class and defaults `chain_type` to `generic`; it does not construct `DomainChain`. Use the Python method above when `DomainChain` validation or participant 2PC behavior is required.
+The REST endpoint creates a `DomainChain` whose domain type is the optional `chain_type` query parameter (default `generic`). With authentication enabled, add the `X-API-Key` header to each request; creating a chain needs `chains` and `chains:manage`.
 
 ```bash
 # 1. Create sub-chain (POST)

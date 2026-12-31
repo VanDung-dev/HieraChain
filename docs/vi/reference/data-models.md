@@ -45,7 +45,7 @@ print(request.model_dump(exclude_none=True))
 
 Details giới hạn khoảng 1 MiB JSON serialize và độ sâu lồng 10. Nonce được cung cấp phải có 24 ký tự hex (12 byte). Dùng nonce và metadata xác thực trả về khi upload IPFS mã hóa; CID/nonce minh họa không phải fixture giải mã được. Field mật mã được validate khi cung cấp.
 
-Endpoint proof dùng tên chain trong URL và trả `ProofSubmissionResponse`. Không có class `ProofSubmissionRequest` trong module schema ledger.
+Endpoint proof dùng tên chain trong URL và trả `ProofSubmissionResponse`.
 
 Chọn `details` nội tuyến hoặc `details_cid` trỏ đến dữ liệu ngoài chuỗi. Request có cả hai nhận HTTP 422. Với event có chữ ký, ký các trường REST theo dạng canonical trước khi gửi. Khi bật xác thực API, danh tính từ API key đã xác minh cung cấp `submitted_by`, còn `sender` định danh khóa ký.
 
@@ -53,11 +53,11 @@ Chọn `details` nội tuyến hoặc `details_cid` trỏ đến dữ liệu ngo
 
 | Hợp đồng | Mã nguồn | Mục đích |
 | --- | --- | --- |
-| `JSONValue`, `JSONObject` | `hierachain/serialization.py` | Mô tả giá trị đơn, danh sách và đối tượng JSON tại nơi mã hóa hoặc giải mã. |
+| `JSONValue`, `JSONObject` | `hierachain/config/serialization.py` | Mô tả giá trị đơn, danh sách và đối tượng JSON tại nơi mã hóa hoặc giải mã. |
 | `BlockSnapshot` | `hierachain/core/block.py` | Mô tả header, hash, chữ ký và snapshot event của block được xuất ra. |
 | `EventPageRow` | `hierachain/core/event_query.py` | Mô tả payload event và vị trí con trỏ trong một trang event đã chốt. |
 | `StoredBlock`, `StoredChain` | `hierachain/adapters/database/sql_types.py` | Mô tả dữ liệu adapter SQLite và PostgreSQL trả về sau khi giải mã. |
-| `EntityState` | `hierachain/state/world_state.py` | Mô tả event, chi tiết, timestamp mới nhất và số event của một entity. |
+| `EntityState` | `hierachain/hierarchical/world_state.py` | Mô tả event, chi tiết, timestamp mới nhất và số event của một entity. |
 | `HierarchyRegistrySnapshot` | `hierachain/hierarchical/hierarchy_manager/contracts.py` | Mô tả tổ chức, channel và các trường tùy chọn cho quyền truy cập, revision và migration. |
 
 Các kiểu snapshot và bản ghi dùng `TypedDict` để mô tả dictionary thông thường khi kiểm tra kiểu tĩnh. Trường payload có kiểu `object` cần được thu hẹp hoặc xác thực kiểu trước khi dùng thao tác dành riêng cho một kiểu. Việc xác thực ở API, khâu giải mã, lưu trữ và proof vẫn diễn ra khi chương trình chạy.

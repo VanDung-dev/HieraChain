@@ -26,7 +26,7 @@ Giao diện chung của các adapter được định nghĩa trong `contract.py`
 Adapter được chọn rõ ràng cho triển khai cục bộ. PostgreSQL lỗi không tự chuyển sang SQLite.
 
 * Công nghệ: SQLite3 qua `sqlite3` và `hierachain/adapters/database/base/sql_adapter.py` (`SQLBase`).
-* Lược đồ dữ liệu: Khởi tạo qua `sqlite_schema.py`, tạo các bảng `chains`, `blocks`, `events`, `proofs` và `chain_state`.
+* Lược đồ dữ liệu: Khởi tạo qua `sqlite_schema.py`, tạo các bảng `chains`, `blocks`, `events`, `proofs`, `chain_state` và bảng ledger của channel.
 * Điểm mạnh: Lưu trong tệp và ghi nguyên tử mà không cần dịch vụ cơ sở dữ liệu riêng.
 * Chỉ mục: Bao phủ ID event, ID thực thể, loại event, thời điểm, tên chuỗi và hash của block. Block còn có ràng buộc duy nhất trên `(chain_name, index)`.
 
@@ -41,7 +41,7 @@ Adapter cơ sở dữ liệu quan hệ cho các triển khai đa node và doanh 
 * `__str__`/`__repr__` che password nhúng trong `database_url`.
 * Truy vấn dùng index event SQL; adapter không tự cấu hình partitioning.
 
-### 2.3 Redis Database Adapter (`redis_adapter.py`)
+### 2.3 Redis Database Adapter (`redis_ledger.py`, `redis_adapter.py`)
 
 Có hai adapter Redis. `RedisStorageAdapter` hỗ trợ tra cứu phụ và thao tác registry. HieraChain chọn `RedisLedgerAdapter` trong `redis_ledger.py` cho `HRC_STORAGE_BACKEND=redis`.
 
@@ -97,7 +97,7 @@ stats = adapter.get_chain_statistics("supply_chain_ledger")
 print(f"Total blocks: {stats['total_blocks']}")
 ```
 
-#### Sử dụng Redis
+#### Sử dụng adapter Redis phụ trợ
 
 ```python
 from hierachain.adapters.database.redis_adapter import RedisStorageAdapter
@@ -115,12 +115,12 @@ API tạo chuỗi giới hạn tên chuỗi ở chữ cái, chữ số, dấu g�
 
 ### Ghi log an toàn
 
-Adapter ghi nhận truy vấn và sự kiện kết nối qua `SecureLogger`, tự động ẩn thông tin đăng nhập, token xác thực và dữ liệu nghiệp vụ nhạy cảm.
+Adapter SQL ghi lỗi qua `SecureLogger`, lớp này che giá trị trong các trường có tên nhạy cảm. Nó không nhận ra secret nằm trong văn bản tự do.
 
 ## 6. Bảo trì và lưu giữ dữ liệu
 
-* `HRC_SQL_RETENTION_DAYS` không được `hierachain/config/settings.py` đọc và không có worker retention runtime sử dụng. Không có cơ chế tự xóa lịch sử event nào gắn với tên này.
-* Nhật ký và journal: Nhật ký nhị phân và dữ liệu kiểm toán lỗi sử dụng `hierachain/core/parquet_log.py` và `hierachain/journal/journal.py`, tách rời việc lưu trữ chuỗi khỏi hệ thống log chẩn đoán.
+* Adapter giữ toàn bộ ledger. Không có cơ chế tự xóa block hoặc event cũ.
+* Journal và log chẩn đoán tách khỏi cơ sở dữ liệu: event đang chờ dùng `hierachain/journal/journal.py`, còn ordering service ghi bản dump chẩn đoán qua `hierachain/core/parquet_log.py`.
 
 ## Liên quan
 

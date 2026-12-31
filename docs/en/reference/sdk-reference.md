@@ -36,9 +36,13 @@ The returned `EventResult.event_id` identifies the accepted event. The Ledger su
 
 #### `get_block(chain_name: str, index_or_hash: str | int, resolve_cid: bool = False) -> JSONObject`
 
-Get detailed information about a block as a JSON object. `JSONObject` is defined in `hierachain/serialization.py`.
+Get detailed information about a block as a JSON object. `JSONObject` is defined in `hierachain/config/serialization.py`.
 
 *   **resolve_cid**: If `True`, the SDK asks the API to resolve `details_cid`. The API must have IPFS enabled; otherwise the CID remains unresolved.
+
+#### `upload_payload(chain_name: str, details: Mapping[str, object], metadata: Mapping[str, object] | None = None) -> JSONObject`
+
+Ask the API to encrypt `details` and store them on IPFS. The result holds `details_cid`, `details_nonce` and `details_metadata`, ready to include in an event.
 
 #### `get_node_status() -> NodeStatus`
 
@@ -68,28 +72,19 @@ The client checks the artifact digest and sends a fresh challenge to the issuer.
 
 ### Example: Off-chain Storage (IPFS)
 
-This example uploads encrypted JSON and submits its CID, nonce, and metadata to a development node that accepts unsigned events. For production, [sign the request](api-ledger.md#signing-event-requests) before submitting it. Reads with `resolve_cid=True` ask the API server to fetch and decrypt the referenced payload. The uploader and the server must use the same IPFS encryption key.
+This example asks the API to encrypt and store a JSON payload on its IPFS daemon, then submits an event with the returned `details_cid`, `details_nonce` and `details_metadata` to a development node that accepts unsigned events. For production, [sign the request](api-ledger.md#signing-event-requests) before submitting it. Reads with `resolve_cid=True` ask the API server to fetch and decrypt the referenced payload. The API must have IPFS enabled.
 
 ```python
-from hierachain.api.storage import create_ipfs_client_from_env
-
-with create_ipfs_client_from_env() as ipfs:
-    upload = ipfs.upload_json(
-        {"document_id": "LARGE-DOC-001", "pages": 24},
-        metadata={"content_type": "application/json"},
-    )
-
-nonce = upload.get("nonce")
-if nonce is None:
-    raise RuntimeError("Encrypted upload did not return a nonce")
+metadata = {"content_type": "application/json"}
 
 with HieraChainClient(config) as client:
+    reference = client.upload_payload(
+        "supply_chain", {"document_id": "LARGE-DOC-001", "pages": 24}, metadata,
+    )
     result = client.submit_event("supply_chain", {
         "entity_id": "LARGE-DOC-001",
         "event_type": "document_notarization",
-        "details_cid": upload["cid"],
-        "details_nonce": nonce,
-        "details_metadata": dict(upload.get("metadata", {})),
+        **reference,
     })
     print(result.event_id)
 ```

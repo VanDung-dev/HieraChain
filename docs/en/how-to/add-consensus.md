@@ -15,10 +15,9 @@ Use this guide to configure PoA or integrate a block consensus implementation th
     ```dotenv
     # .env (example)
     HRC_MAINCHAIN_CONSENSUS=proof_of_authority
-    HRC_ZK_REQUIRED_MAINCHAIN=false
     ```
 
-Sub-Chains default to PoA. PoF can also be selected as a chain's own consensus type with `config={"consensus_type": "proof_of_federation"}`; this is experimental and rejected in production. See [PoF Linking Layer over PoA](../consensus/pof-linking.md).
+Sub-Chains always use PoA. To let several nodes agree on one MainChain, set `HRC_MAINCHAIN_CONSENSUS=proof_of_federation` and configure the members. See [PoF Linking Layer over PoA](../consensus/pof-linking.md).
 
 2. Start API server and verify basic flow works:
 

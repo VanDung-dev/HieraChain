@@ -19,8 +19,8 @@ Giới hạn tài nguyên và kiểm tra toàn vẹn ledger chạy tại API mid
 Việc nạp và xác minh ledger dùng các cơ chế sau:
 
 * Merkle và chain link trong `hierachain/core/block.py` và `core/merkle_tree.py` (tiền tố phân tách domain `0x01`) và `consensus/ordering/storage.py:_verify_chain_links()` (chuỗi `previous_hash`).
-* Xác minh proof trong `hierachain/hierarchical/main_chain/proofs.py:_verify_proof_in_main_chain` (quét fallback) và `security/verify/block_verifier.py`.
-* Cơ chế toàn vẹn runtime dùng chain link, Merkle root, xác minh proof và consensus validation. Snapshot trạng thái và rollback thuộc trách nhiệm deployment.
+* Xác minh proof trong `ProofLedger.verify_proof()` (`hierachain/hierarchical/main_chain/proof_ledger.py`) và `BlockVerifier` (`hierachain/core/block_verifier.py`).
+* Cơ chế toàn vẹn runtime dùng chain link, Merkle root, xác minh proof và consensus validation. Snapshot projection có chữ ký chỉ giúp khởi động lại nhanh hơn; block vẫn là nguồn dữ liệu gốc. Khôi phục về trạng thái cũ là việc của người vận hành: xem [Khắc phục thảm họa](../how-to/disaster-recovery.md).
 * `BlockVerifier.verify_chain()` kiểm tra chuỗi được truyền vào. Với chuỗi không rỗng, block đầu phải là genesis ở index `0` với `previous_hash` bằng `"0"`, và các liên kết giữa những block đã cung cấp được kiểm tra. Chuỗi rỗng trả `VALID`. API không nhận tip height hoặc hash dự kiến, nên một tiền tố hợp lệ nhưng thiếu các block phía sau vẫn có thể được chấp nhận.
 
 ```mermaid
@@ -33,5 +33,5 @@ graph LR
 
 ## Liên quan
 
-*   [Xử lý lỗi](../modules/journal.md)
+*   [Journal](../modules/journal.md)
 *   [Ghi nhật ký an toàn](./lockdown-logging.md)

@@ -17,9 +17,9 @@ Tài liệu này ánh xạ các khái niệm trong tài liệu kỹ thuật tớ
 | Block Hash Contract | `hierachain/core/block_contract.py` | Header block chuẩn hóa và hash SHA-256 (hợp đồng v1). |
 | Hợp đồng event và proof | `hierachain/core/event_contract.py`, `hierachain/core/proof_contract.py` | Định danh và xác thực event dùng chung, ID xác nhận proof và kiểm tra phạm vi bao phủ của proof neo. |
 | Phân trang event | `hierachain/core/event_query.py` | Đọc event đã chốt theo thứ tự ledger, qua chỉ mục hoặc bộ lọc Arrow. |
-| World State | `hierachain/state/world_state.py` | Chiếu trạng thái entity từ block đã chốt và trả snapshot độc lập. |
-| Main Chain | `hierachain/hierarchical/main_chain/base.py`, `hierachain/hierarchical/main_chain/proofs.py` | Ghi đăng ký Sub-Chain và lượt gửi proof, lập chỉ mục biên nhận proof đã xác minh. |
-| Sub Chain | `hierachain/hierarchical/sub_chain/base.py` | Chuỗi con (Layer 2), xử lý dữ liệu Domain và tạo Proof. |
+| World State | `hierachain/hierarchical/world_state.py` | Chiếu trạng thái entity từ block đã chốt và trả snapshot độc lập. |
+| Main Chain | `hierachain/hierarchical/main_chain/base.py`, `hierachain/hierarchical/main_chain/proof_ledger.py` | Ghi đăng ký Sub-Chain và lượt gửi proof, lập chỉ mục biên nhận proof đã xác minh. |
+| Sub Chain | `hierachain/hierarchical/sub_chain/base.py`, `hierachain/hierarchical/sub_chain/anchoring.py`, `hierachain/hierarchical/sub_chain/snapshot.py` | Xử lý dữ liệu domain, tạo proof và ghi snapshot projection có chữ ký. |
 | Hierarchy Manager | `hierachain/hierarchical/hierarchy_manager/base.py` | Composition root của coordinator, ủy quyền cho các module trong `hierarchy_manager/`. |
 | Đối chiếu sổ cái | `hierachain/hierarchical/hierarchy_manager/reconciliation.py` | Định kỳ neo sang nhân chứng bên ngoài và so sánh block đã lưu, proof trên MainChain và proof ở nhân chứng. |
 | Báo cáo toàn vẹn | `hierachain/hierarchical/hierarchy_manager/system_ops.py`, `hierachain/hierarchical/hierarchy_manager/validation.py` | Lập báo cáo hệ thống và liên chuỗi, gồm tính nhất quán của proof neo và trạng thái chờ proof. |
@@ -33,7 +33,7 @@ Tài liệu này ánh xạ các khái niệm trong tài liệu kỹ thuật tớ
 | Block Manager | `hierachain/consensus/ordering/block_manager.py` | Quản lý vòng đời khối trong hệ thống ordering. |
 | Khôi phục ordering | `hierachain/consensus/ordering/recovery.py`, `hierachain/consensus/ordering/idempotency.py` | Phát lại journal bền vững và đối chiếu nội dung event với bản ghi đã chốt hoặc đang chờ. |
 | Proof of Authority | `hierachain/consensus/proof_of_authority.py` | Cơ chế đồng thuận PoA (Intra-Organization). |
-| Lớp liên kết PoF | `hierachain/consensus/proof_of_federation.py` | Lớp endorsement của leader luân phiên trên các node PoA và bộ xác minh của nó; selector `proof_of_federation` theo từng chain còn là thử nghiệm và bị từ chối ở production. Xem [Lớp liên kết PoF trên PoA](../consensus/pof-linking.md). |
+| Lớp liên kết PoF | `hierachain/consensus/proof_of_federation.py`, `hierachain/consensus/endorsements.py`, `hierachain/consensus/pof_config.py`, `hierachain/consensus/pof_votes.py`, `hierachain/consensus/pof_voter.py`, `hierachain/consensus/pof_client.py`, `hierachain/hierarchical/main_chain/federation.py`, `hierachain/api/internal_pof.py` | Quy tắc block và endorsement, quy tắc phiếu và khóa, request giữa các node, các vòng MainChain có thay leader, và endpoint giữa node. Xem [Lớp liên kết PoF trên PoA](../consensus/pof-linking.md). |
 | Chia sẻ PoF | `hierachain/hierarchical/federation.py`, `hierachain/hierarchical/federation_records.py` | Bên phát hành kiểm soát chia sẻ trên PoA qua publication, grant, revocation, decision và receipt có chữ ký. |
 
 ## API and interfaces
@@ -55,10 +55,10 @@ Tài liệu này ánh xạ các khái niệm trong tài liệu kỹ thuật tớ
 
 | Khái niệm | Đường dẫn File | Vai trò |
 |-----------|----------------|---------|
-| ZK Prover | `hierachain/security/zk_prover.py` | Mock phát triển; backend production chưa triển khai. |
+| API Key File | `hierachain/security/key_file.py` | Scope, nạp và cập nhật file API key. |
 | Key Manager | `hierachain/security/key_manager.py` | Quản lý API key, quyền và thu hồi. |
 | Key Provider | `hierachain/security/key_provider.py` | Cung cấp khóa cho Node. |
-| Block Verifier | `hierachain/security/verify/block_verifier.py` | Kiểm tra tính toàn vẹn của Block. |
+| Block Verifier | `hierachain/core/block_verifier.py` | Kiểm tra tính toàn vẹn của Block. |
 | Signature Verifier | `hierachain/security/verify/signature_verifier.py` | Kiểm tra chữ ký số. |
 
 ## Storage and persistence
@@ -73,15 +73,15 @@ Tài liệu này ánh xạ các khái niệm trong tài liệu kỹ thuật tớ
 
 | Khái niệm | Đường dẫn File | Vai trò |
 |-----------|----------------|---------|
-| Network Client | `hierachain/network/network_client.py` | Giao tiếp & Trao đổi dữ liệu giữa các Node. |
-| ZMQ Transport | `hierachain/network/zmq_transport.py` | Giao thức nhắn tin qua ZeroMQ. |
 | Đồng bộ liên cấp | `hierachain/cluster/cross_level_sync.py`, `hierachain/cluster/cross_level_sync_types.py` | Cursor đồng bộ, proof neo bền vững trên Main Chain, trạng thái và kiểu kết quả. |
+| Neo proof từ xa | `hierachain/network/remote_anchor.py`, `hierachain/api/internal.py` | Gửi proof có chữ ký tới MainChain ở node khác, và các endpoint nhận proof. |
 
 ## CLI and configuration
 
 | Khái niệm | Đường dẫn File | Vai trò |
 |-----------|----------------|---------|
-| CLI Commands | `hierachain/cli/` | Các lệnh admin do `hierachain/cli/__init__.py` điều phối, gồm `key`. |
+| CLI Commands | `hierachain/cli/` | Các lệnh admin do `hierachain/cli/__init__.py` điều phối, gồm các nhóm `chain`, `event`, `key`, `node` và `verify`. |
+| Sao lưu và khôi phục | `hierachain/cli/backup.py` | Sao chép và khôi phục thư mục dữ liệu và file khóa của node đã dừng. |
 | Configuration | `hierachain/config/settings.py` | Quản lý biến môi trường và cấu hình hệ thống. |
 | Logging Config | `hierachain/config/logging.py` | Cấu hình hệ thống logging tập trung. |
 
@@ -89,7 +89,7 @@ Tài liệu này ánh xạ các khái niệm trong tài liệu kỹ thuật tớ
 
 | Khái niệm | Đường dẫn File | Vai trò |
 |-----------|----------------|---------|
-| Error Mitigation | `hierachain/journal/` | Ghi nhật ký bền vững (EventJournal). |
+| Journal | `hierachain/journal/` | Ghi nhật ký bền vững (EventJournal). |
 | Domains | `hierachain/domains/` | Logic nghiệp vụ theo miền (chains, events, utils). |
-| JSON chuẩn hóa | `hierachain/serialization.py` | Kiểu giá trị JSON, kiểm tra số hữu hạn và biểu diễn byte ổn định để tính digest. |
+| JSON chuẩn hóa | `hierachain/config/serialization.py` | Kiểu giá trị JSON, kiểm tra số hữu hạn và biểu diễn byte ổn định để tính digest. |
 | Versioning | `hierachain/config/version.py` | Quản lý phiên bản và semantic versioning. |

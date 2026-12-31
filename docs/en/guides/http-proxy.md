@@ -4,6 +4,8 @@ description: "Explains why HieraChain only supports HTTP/1.1 and how to integrat
 icon: material/web
 ---
 
+# HTTP protocol limits and proxy
+
 ## Overview
 
 HieraChain runs alongside enterprise Web2 infrastructure as a layer for data immutability and verification. This guide describes the transport protocols supported by the core and how to place a proxy in front of it.
@@ -17,7 +19,7 @@ The HieraChain core currently supports HTTP/1.1. It does not serve HTTP/2 or HTT
 HieraChain does not replace existing databases but operates **alongside** them as a supplementary verification layer. Data is routed based on immutability needs:
 
 * **Regular data**: Goes directly to the Web2 database.
-* **Data requiring verification**: Passes through HieraChain to create digital proofs before syncing.
+* **Data requiring verification**: The application also submits an event to HieraChain, which records and signs it.
 
 ```mermaid
 graph TD
@@ -30,7 +32,7 @@ graph TD
         HC --> DB_HC[(HieraChain Private DB<br/>Proof Storage)]
     end
 
-    HC -. "Cross-check & Verify" .-> DB_Web2
+    Web2 -. "Compare record hash with event" .-> HC
 ```
 
 ### 2. "Plugin Layer" Philosophy
@@ -38,8 +40,8 @@ graph TD
 HieraChain runs alongside existing enterprise Web2 systems:
 
 * **Separate data flow**: HieraChain processes events that require immutability; other data can remain in the Web2 system.
-* **Separate database**: HieraChain maintains its own DB (World State/Ledger) for distributed proof storage, completely separate from Web2's business DB.
-* **Cross-check capability**: HieraChain has a mechanism to connect (read-only) to Web2 DB for cross-verifying integrity between business data and on-chain proofs.
+* **Separate database**: HieraChain keeps its ledger in its own database, separate from Web2's business DB.
+* **Cross-check**: HieraChain does not connect to the Web2 database. The application compares its records with the events it reads from the HieraChain API.
 * **HTTP port security**: The Web2 network infrastructure handles security at ports 80 and 443.
 
 ### 3. Why HTTP/1.1

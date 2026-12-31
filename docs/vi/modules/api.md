@@ -12,11 +12,11 @@ Module API xử lý giao tiếp giữa client bên ngoài và lõi HieraChain. N
 
 ### Thành phần cốt lõi
 
-Import helper của API client, như `hierachain.api.storage.ipfs_client`, không tạo ứng dụng server. Các export `app` và `create_app` nạp server khi được yêu cầu; yêu cầu xác thực production vẫn được kiểm tra. Khi lifespan API kết thúc, hierarchy manager được đóng và provider manager/tracer được reset, kể cả khi startup P2P thất bại.
+Import helper của API client, như `hierachain.api.storage.ipfs_client`, không tạo ứng dụng server. Các export `app` và `create_app` nạp server khi được yêu cầu; yêu cầu xác thực production vẫn được kiểm tra. Khi lifespan API kết thúc, hierarchy manager được đóng và provider manager/tracer được reset, kể cả khi khởi động thất bại.
 
 * FastAPI server (`server.py`) là điểm khởi chạy. Nó thiết lập middleware, xác thực và router.
-* REST API có ba nhóm (ledger, business, admin) cho thao tác lõi, tính năng nghiệp vụ và quản trị hệ thống.
-* Gateway WebSocket kiểm tra quyền đọc khi phát dữ liệu cho subscriber. Sub-Chain dùng `broadcast_event()`, channel dùng `broadcast_channel_event()`, và ứng dụng dùng `broadcast_new_block()` để thông báo commit block.
+* REST API có ba nhóm (ledger, business, admin) cho thao tác lõi, tính năng nghiệp vụ và quản trị hệ thống. Các node còn gọi nhau qua `/internal/pof/*` và `/internal/mainchain/anchors`.
+* Gateway WebSocket kiểm tra quyền đọc khi phát dữ liệu cho subscriber. Sub-Chain dùng `broadcast_event()`, còn channel dùng `broadcast_channel_event()`. Server không thông báo khi block được commit.
 * Tích hợp IPFS xử lý dữ liệu off-chain với mã hóa AES-256-GCM. Payload lớn nằm ngoài chain, chỉ CID được lưu trên chain.
 
 ## Kiến trúc và bảo mật
@@ -31,16 +31,16 @@ API dùng middleware theo lớp. Mỗi request đi qua cùng một chuỗi kiể
 
 ### Rate limiting
 
-Rate limiting đếm request theo key và hỗ trợ hai backend:
+Rate limiting đếm request theo địa chỉ IP của client và hỗ trợ hai backend (`HRC_RATE_LIMIT_BACKEND`):
 
 * In-memory cho triển khai đơn node.
 * Redis cho cụm cần đồng bộ bộ đếm.
 
-Mặc định là 100 request mỗi phút, được cấu hình qua `HRC_RATE_LIMIT_RPM`.
+Mặc định chỉ production bật rate limiting; đặt `HRC_RATE_LIMIT=true` cho môi trường khác. Mặc định là 100 request mỗi phút, được cấu hình qua `HRC_RATE_LIMIT_RPM`.
 
 ### Xác thực
 
-`APIKeyVerifier` kiểm tra header `X-API-Key` cho HTTP và WebSocket. Production bắt buộc `HRC_AUTH_ENABLED=true` và file key `HRC_API_KEYS_FILE` đã được cấp; dev/test có thể tắt xác thực. WebSocket truyền cả message block và event, nên kết nối và đăng ký cần `chains` và `events` (hoặc `all`). Trong production và WebSocket từ chối yêu cầu nếu app không có verifier đang bật hoặc verifier không trả auth context.
+`APIKeyVerifier` kiểm tra header `X-API-Key` cho HTTP và WebSocket. Production bắt buộc `HRC_AUTH_ENABLED=true` và file key `HRC_API_KEYS_FILE` đã được cấp; dev/test có thể tắt xác thực. Kết nối và đăng ký WebSocket cần `chains` và `events` (hoặc `all`). Trong production, WebSocket từ chối yêu cầu nếu app không có verifier đang bật hoặc verifier không trả auth context.
 
 ## Tham chiếu REST API
 
@@ -48,15 +48,15 @@ Mặc định là 100 request mỗi phút, được cấu hình qua `HRC_RATE_LI
 
 Các endpoint này tương tác trực tiếp với trạng thái sổ cái:
 
-* `GET /api/ledger/health` kiểm tra sức khỏe node.
+* `GET /api/ledger/health` kiểm tra tiến trình còn phản hồi; `GET /api/ledger/ready` kiểm tra thêm database, ổ đĩa, journal, ordering và phục hồi.
 * `GET /api/ledger/chains` liệt kê Main Chain và Sub-Chain.
 * `POST /api/ledger/chains/{chain_name}/create` khởi tạo một sub-chain mới và yêu cầu user đã xác thực có quyền `chains:manage`.
 * `GET /api/ledger/chains/{chain_name}/stats` lấy số lượng block, event và proof.
-* `POST /api/ledger/chains/{chain_name}/events` gửi event, chuyển tải dữ liệu quá cỡ sang IPFS. `event_id` và `timestamp` tùy chọn cho phép retry tái sử dụng khóa idempotency của ordering thay vì thêm bản ghi trùng. Khi cung cấp `details_cid`, bắt buộc có `details_nonce` khác rỗng gồm 24 ký tự hex; bỏ qua hoặc null trả HTTP 422. Khi có chữ ký, API xác minh trên payload canonical của request, giữ `signature_content` và bảo toàn danh tính ký ở `sender`; `submitted_by` là user của API key đã xác thực. Production từ chối event không ký bằng HTTP 422. Chữ ký kiểu cũ bao phủ `details.payload` khi giá trị này là chuỗi; phản hồi tiếp nhận đến trước certification.
+* `POST /api/ledger/chains/{chain_name}/events` gửi event. Để giữ payload lớn ngoài chain, trước đó hãy gửi nó tới `POST /api/ledger/chains/{chain_name}/payloads`; API mã hóa, lưu lên IPFS và trả các trường CID để đưa vào event. `event_id` và `timestamp` tùy chọn cho phép retry tái sử dụng khóa idempotency của ordering thay vì thêm bản ghi trùng. Khi cung cấp `details_cid`, bắt buộc có `details_nonce` khác rỗng gồm 24 ký tự hex; bỏ qua hoặc null trả HTTP 422. Khi có chữ ký, API xác minh trên payload canonical của request, giữ `signature_content` và bảo toàn danh tính ký ở `sender`; `submitted_by` là user của API key đã xác thực. Production từ chối event không ký bằng HTTP 422. Chữ ký kiểu cũ bao phủ `details.payload` khi giá trị này là chuỗi; phản hồi tiếp nhận đến trước certification.
 * `GET /api/ledger/chains/{chain_name}/events/status?event_id={event_id}` trả `chain_name`, `event_id` và `status`. API yêu cầu scope `chains` và quyền đọc Sub-Chain. `pending`, `processing` và `certified` là các trạng thái trung gian. `ordered` xác nhận block chứa event đã được lưu bền vững. `rejected` cho biết ordering đã từ chối event. API trả HTTP 404 cho event không tìm thấy khi ordering khả dụng, hoặc HTTP 503 khi chưa xác định được trạng thái trong lúc phục hồi hay bảo trì.
 * `GET /api/ledger/channels/{channel_id}/events/status?event_id={event_id}` trả `channel_id`, `event_id` và `status`. API yêu cầu scope `chains` và quyền đọc Channel. `pending` là event đang chờ block đã ký. `ordered` là event đã có trong block được lưu. API gửi event vào Channel trả ID kể cả khi yêu cầu không cung cấp ID.
 * `POST /api/ledger/chains/{chain_name}/submit-proof` trả `proof_id`, `proof_hash`, `main_chain_block_index` và `sub_chain_block_index` của proof đã lưu bền vững nếu có.
-  API trả HTTP 409 khi anchor xung đột trên MainChain ngăn xác nhận tip Sub-Chain đã yêu cầu.
+  API trả HTTP 202 khi MainChain dùng PoF đưa proof vào hàng đợi tới lượt của node này, và HTTP 409 khi anchor xung đột trên MainChain ngăn xác nhận tip Sub-Chain đã yêu cầu.
   Sau khi proof đã lưu bền vững trên MainChain, Sub-Chain có thể ghi lại event xác nhận độc lập với biên nhận HTTP.
 * `GET /api/ledger/chains/{chain_name}/blocks` liệt kê block có phân trang và tùy chọn giải mã CID.
 * `GET /api/ledger/chains/{chain_name}/blocks/{index_or_hash}` lấy thông tin chi tiết một block theo chỉ số hoặc mã băm.
@@ -75,8 +75,10 @@ Các endpoint này hỗ trợ quy trình nghiệp vụ:
 
 Các endpoint này dành cho vận hành node và hệ thống:
 
-* `POST /api/admin/verify-identity` cho phép node ký challenge hex 1–256 ký tự để chứng minh danh tính; mỗi tiến trình API giới hạn 10 lần thử mỗi phút cho mỗi IP client.
-* `GET /api/admin/status` được miễn xác thực API key và trả uptime, số chain, version cùng cờ license được gán cố định.
+* `POST /api/admin/verify-identity` cho phép node ký challenge hex 1–256 ký tự để chứng minh danh tính. Endpoint cần quyền `chains` và `admin`; mỗi IP client được thử 10 lần mỗi phút, tính theo từng tiến trình API nếu không cấu hình kho trạng thái dùng chung.
+* `GET /api/admin/status` cần quyền `admin` và trả trạng thái, version, số Sub-Chain đang hoạt động cùng uptime.
+* `GET /api/admin/reconciliation` cần quyền `admin` và trả kết quả đối soát dữ liệu ledger gần nhất.
+* `POST /api/admin/maintenance/run` cần quyền `chains:manage`, gửi proof đang chờ của mọi Sub-Chain và hoàn tất block MainChain.
 * `POST /api/admin/chains/{chain_name}/secure-events` kiểm tra chữ ký canonical đồng bộ rồi ghi journal và đưa event vào hàng đợi. HTTP 200 trả `status="queued"`, ID event từ ordering trong `event_hash` và thời gian phản hồi trong `timestamp`; client đang chờ `committed` cần cập nhật. Response này không xác nhận block đã commit. Ordering và replay journal xác minh lại `signature_content` gốc cùng ràng buộc với các trường được đưa vào block. Khi hàng đợi quá tải, API trả HTTP 503 với `event_id` và `journaled` trong `detail`.
   Khi orderer xác nhận đã dừng trước khi ghi journal, API giải phóng nonce để client gửi lại cùng yêu cầu đã ký. Nếu journal đã ghi hoặc chưa rõ kết quả, API giữ nonce và trả HTTP 409 khi nonce còn hiệu lực được dùng lại.
   Nếu lượt giữ nonce đã hết hạn hoặc bị mất, ledger vẫn đối chiếu cùng yêu cầu đã ký về ID event ban đầu trong Sub-Chain đó. Dùng lại cùng người ký và nonce với nội dung đã ký khác trả HTTP 409. Orderer có thể tìm lại ID secure event từ trước khi nâng cấp trong journal còn lưu.
@@ -85,7 +87,7 @@ Các endpoint này dành cho vận hành node và hệ thống:
 
 Kết nối tới `/ws`. Để chọn chuỗi ngay khi kết nối, truyền `chain_name`, ví dụ `/ws?chain_name=supply_chain`.
 
-Khi bật xác thực, gửi header `X-API-Key` trong WebSocket handshake. Kết nối và từng subscription cần cả quyền `chains` và `events`. Sub-Chain áp dụng quyền đọc của chain. Mỗi lần phát event của channel, hệ thống đối chiếu tư cách thành viên và vai trò hiện tại của người dùng đã xác thực với chính sách đọc channel. Ứng dụng tích hợp thông báo block qua `broadcast_new_block()`.
+Khi bật xác thực, gửi header `X-API-Key` trong WebSocket handshake. Kết nối và từng subscription cần cả quyền `chains` và `events`. Sub-Chain áp dụng quyền đọc của chain. Mỗi lần phát event của channel, hệ thống đối chiếu tư cách thành viên và vai trò hiện tại của người dùng đã xác thực với chính sách đọc channel.
 
 ### Các loại message chính
 
@@ -93,7 +95,7 @@ Khi bật xác thực, gửi header `X-API-Key` trong WebSocket handshake. Kết
     * `subscribe` đăng ký nhận tin từ một chain cụ thể hoặc theo loại event.
     * `ping` giữ kết nối.
 * Server tới client
-    * `block_added` báo có block mới kèm dữ liệu rút gọn.
+    * `connected` mở đầu luồng và chứa ID kết nối.
     * `event` đẩy chi tiết event tới subscriber.
     * `subscribed` xác nhận đăng ký thành công.
 
@@ -120,7 +122,8 @@ curl -X POST http://localhost:2661/api/ledger/chains/my_chain/events \
 ### Truy vết entity
 
 ```bash
-curl "http://localhost:2661/api/ledger/entities/ITEM-123/trace?resolve_cid=true"
+curl "http://localhost:2661/api/ledger/entities/ITEM-123/trace?resolve_cid=true" \
+  -H "X-API-Key: your_secret_key"
 ```
 
 ## Liên quan

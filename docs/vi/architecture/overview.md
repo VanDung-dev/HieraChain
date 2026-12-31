@@ -32,7 +32,7 @@ graph BT
 
 ### Thành phần chính
 
-* `hierachain/hierarchical/main_chain/base.py` xử lý đăng ký và xác thực proof. `hierachain/hierarchical/main_chain/proofs.py` xác minh dữ liệu đọc lại từ lưu trữ và cập nhật chỉ mục proof.
+* `hierachain/hierarchical/main_chain/base.py` xử lý đăng ký và xác thực proof. `hierachain/hierarchical/main_chain/proof_ledger.py` xác minh dữ liệu đọc lại từ lưu trữ và cập nhật chỉ mục proof.
 * `hierachain/hierarchical/sub_chain/base.py` là Sub-Chain. Nó ghi nhận event theo domain, sắp xếp thành block, tạo proof và gửi lên Main Chain.
 * `hierachain/hierarchical/hierarchy_manager/base.py` là composition root của HierarchyManager. Nó điều phối hệ thống đa chuỗi, quản lý vòng đời Sub-Chain, gửi proof tự động và kiểm tra tính nhất quán liên chuỗi; phần nối storage, vòng đời chuỗi, bootstrap/recovery, trạng thái registry và điều phối liên chuỗi nằm trong các module mixin cùng thư mục `hierarchy_manager/`.
 * `hierachain/api/storage/ipfs_client.py` cung cấp lưu trữ IPFS off-chain. Chi tiết nghiệp vụ lớn hoặc nhạy cảm được giữ ngoài chuỗi; event trong sổ cái lưu `details_cid`, `details_nonce`, `details_metadata` tùy chọn và các trường event thông thường.
@@ -58,8 +58,8 @@ sequenceDiagram
 
 1. Ghi event và tạo block trên Sub-Chain. `SubChain.add_event()` nhận event và đưa qua khâu sắp xếp nội bộ. Event được gom thành block và `finalize_block()` chạy khi đủ điều kiện.
 2. Gửi proof lên Main Chain. `SubChain.submit_proof_to_main()` dùng hash block mới nhất làm `proof_hash` và đưa Merkle root của các event trong block vào metadata proof. Phương thức xác nhận điểm neo bằng cách đọc lại block có chữ ký của Main Chain từ lưu trữ.
-3. Báo cáo toàn cục. `HierarchyManager.get_system_integrity_report()` tổng hợp kết quả xác thực và thống kê của Main Chain cùng các Sub-Chain. `get_main_chain_stats()` trả thống kê của Main Chain.
-4. Điều phối hệ thống. `HierarchyManager` xử lý gửi proof định kỳ bằng `configure_auto_proof_submission`, đồng bộ và kiểm tra tính nhất quán liên chuỗi.
+3. Xác minh toàn cục. `HierarchyManager.validate_cross_chain_consistency()` xác minh block của Main Chain cùng các Sub-Chain và so sánh từng Sub-Chain với proof mới nhất của nó.
+4. Điều phối hệ thống. `HierarchyManager` tự gửi proof đến hạn (`HRC_AUTO_PROOF_SUBMISSION`, mặc định bật), đồng bộ và kiểm tra tính nhất quán liên chuỗi.
 
 ## Liên quan
 

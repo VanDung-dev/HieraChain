@@ -29,15 +29,15 @@ This table lists all workflows for quick lookup:
 | Workflow | Group | Trigger | Output | Key Module |
 |:---------|:------|:--------|:-------|:-----------|
 | [Event Submission](./event-submission.md) | A | `POST /api/ledger/chains/{chain_name}/events` | API returns `event_id`; block is created and finalized asynchronously | `hierarchical/sub_chain/base.py` (`SubChain.add_event`) |
-| [Proof Anchoring](./proof-anchoring.md) | A | Block finalized on Sub-Chain | Proof hash on Main Chain | `hierarchical/main_chain/base.py` + `hierarchical/sub_chain/proof.py` |
+| [Proof Anchoring](./proof-anchoring.md) | A | Block finalized on Sub-Chain | Proof hash on Main Chain | `hierarchical/main_chain/base.py` + `hierarchical/sub_chain/anchoring.py` |
 | [Cross-Chain 2PC](./cross-chain-2pc.md) | A | `HierarchyManager.transaction_manager` | `COMMITTED`, `ROLLED_BACK`, or recoverable `IN_DOUBT` | `hierarchical/hierarchy_manager/transaction_ops.py` + `hierarchical/transaction_manager.py` |
 | [Journal](./error-recovery.md) | C | Validation error / interrupted event | Journal replay | `journal/journal.py` |
 | [Entity Tracing](./entity-tracing.md) | D | `EntityTracer.trace_entity()` | Complete cross-chain audit trail | `domains/utils/entity_tracer.py` |
-| [Chain Rehydration](./chain-rehydration.md) | D | Node restart or hash divergence | In-memory chain synced to DB | `hierarchical/sub_chain/base.py` + `hierarchical/sub_chain/ordering.py` |
-| [Integrity Validation](./integrity-validation.md) | D | Explicit application call | Health summary or block/proof consistency report | `hierarchical/hierarchy_manager/validation.py` |
+| [Chain Rehydration](./chain-rehydration.md) | D | Node restart or hash divergence | In-memory chain synced to DB | `hierarchical/sub_chain/base.py` + `hierarchical/sub_chain/rehydration.py` |
+| [Integrity Validation](./integrity-validation.md) | D | Explicit application call | Block/proof consistency report | `hierarchical/hierarchy_manager/validation.py` |
 | [WebSocket Streaming](./websocket-streaming.md) | E | Client connects to `/ws`, optionally passing `chain_name` as a query parameter | Subscriptions; event submissions broadcast automatically, block broadcasts remain application-driven | `api/websocket/manager.py` |
-| [IPFS Encrypted Storage](./ipfs-storage.md) | E | `IPFSClient.upload_json()` | CID returned; ciphertext on IPFS | `api/storage/ipfs_client.py` |
-| [Key Backup & Restoration](./key-backup.md) | F | Operator-managed file/vault backup | Restored identity/provider files | `cli/key.py` + `security/key_provider.py` (no `key_backup_manager.py`) |
+| [IPFS Encrypted Storage](./ipfs-storage.md) | E | `POST /api/ledger/chains/{chain_name}/payloads`, or an event with `details_cid` read back | Payload encrypted and stored, or downloaded and decrypted | `api/storage/ipfs_client.py` |
+| [Key Backup & Restoration](./key-backup.md) | F | `hrc node backup` or operator-managed copy | Restored identity/provider files | `cli/backup.py` + `cli/key.py` |
 
 ## 3. Functional groups and subsystems
 
@@ -59,8 +59,7 @@ Workflows are grouped by area. Use the dashboard to find the group that matches 
 
     ---
 
-    Block finalization uses PoA in production. See [Consensus Mechanisms](./consensus_mechanisms.md) and [PoF sharing](../consensus/pof.md).
-
+    Sub-Chains finalize blocks with PoA. The MainChain uses PoA, or PoF when several nodes share it. See [Consensus Mechanisms](./consensus_mechanisms.md) and [PoF linking](../consensus/pof-linking.md).
 
 * :material-server-security:{ .lg .middle } __Group C: Cluster management__
 
@@ -108,10 +107,9 @@ flowchart TD
     CLIENT[Client or SDK] -->|Ledger API| WF1[Event submission]
     App[Application integration] -->|add_event| WF1
     WF1 -->|Apply committed block, proof due| WF2[Proof anchoring]
-    App -.->|Upload via IPFSClient.upload_json()| WF12[IPFS storage]
-    WF12 -.->|Return CID to caller| App
-    App -.->|Submit event with details_cid| WF1
-    App -.-> WS[WebSocket broadcast helpers]
+    CLIENT -->|POST payloads| WF12[IPFS storage]
+    WF12 -->|Return CID and nonce| CLIENT
+    WF1 -->|Accepted event| WS[WebSocket broadcast]
     App -.-> Integrity[Integrity reports]
     App -.-> Backup[Identity backup]
     App --> Rehydrate[Explicit sync_chain]

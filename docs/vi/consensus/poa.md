@@ -62,7 +62,7 @@ Với triển khai hiện có, cấu hình tường minh `HRC_BLOCK_INTERVAL=10`
 
 ```python
 from hierachain.consensus import ProofOfAuthority
-from hierachain.security.security_utils import KeyPair
+from hierachain.core.cryptographic import KeyPair
 
 # Generate temporary keys for this library example.
 # Deployments provision stable keys and register approved public keys.

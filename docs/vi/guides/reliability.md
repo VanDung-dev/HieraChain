@@ -12,13 +12,13 @@ icon: material/check-decagram
 
 ## Thành phần liên quan
 
-* Journal/Recovery: `hierachain/journal/journal.py`, `error_classifier.py`
-* Cross-level Sync: `HRC_CROSS_LEVEL_SYNC` qua `hierarchical/hierarchy_manager/bootstrap.py`, `hierachain/cluster/cross_level_sync.py`
+* Journal/Recovery: `hierachain/journal/journal.py`, `hierachain/consensus/ordering/recovery.py`
+* Cross-level Sync: `HRC_CROSS_LEVEL_SYNC` qua `hierachain/hierarchical/hierarchy_manager/base.py`, `hierachain/cluster/cross_level_sync.py`
 
 ## Mẫu hình
 
 * Nhật ký bền vững (Journal): ghi trước khi áp dụng thay đổi.
-* Phục hồi vận hành: backup, snapshot và thay thế node do deployment sở hữu.
+* Phục hồi vận hành: `hrc node backup` sao chép node đã dừng; bản sao ở nơi khác, backup PostgreSQL/Redis và thay thế node do deployment sở hữu. Xem [Độ bền dữ liệu và phục hồi sau sự cố](../how-to/disaster-recovery.md).
 * Idempotency + Retry with backoff: lặp lại hành động mà không gây nhân đôi hiệu ứng.
 * Watchdog ordering: service tự restart processor dừng bất thường với backoff và báo `MAINTENANCE`/`ERROR`; xem [Ordering](../consensus/ordering.md).
 

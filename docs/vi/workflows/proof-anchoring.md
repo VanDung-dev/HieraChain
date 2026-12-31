@@ -8,7 +8,7 @@ icon: material/anchor
 
 ## Tổng quan
 
-Khi gửi proof, Main Chain neo block đã chốt gần nhất của Sub-Chain theo hash của block. Main Chain ghi hash, metadata của điểm neo gồm Merkle root của event và dữ liệu proof ZK nếu có. Event nghiệp vụ nằm trên Sub-Chain. Lệnh gửi thành công sau khi block MainChain có chữ ký hoàn tất và được xác minh lúc đọc lại từ SQLite, PostgreSQL hoặc `RedisLedgerAdapter`. Khi khởi động, hệ thống xác minh chuỗi đã lưu và lập checkpoint. Các lần gửi sau xác minh block tại checkpoint, phần chuỗi mới nối và anchor được yêu cầu nếu anchor cũ hơn checkpoint. SQLite dùng WAL với `synchronous=FULL` cho các lần commit này. Storage thiếu hoặc không hỗ trợ sẽ làm lệnh thất bại.
+Khi gửi proof, Main Chain neo block đã chốt gần nhất của Sub-Chain theo hash của block. Main Chain ghi hash và metadata của điểm neo, gồm Merkle root của event. Event nghiệp vụ nằm trên Sub-Chain. Lệnh gửi thành công sau khi block MainChain có chữ ký hoàn tất và được xác minh lúc đọc lại từ SQLite, PostgreSQL hoặc `RedisLedgerAdapter`. Khi khởi động, hệ thống xác minh chuỗi đã lưu và lập checkpoint. Các lần gửi sau xác minh block tại checkpoint, phần chuỗi mới nối và anchor được yêu cầu nếu anchor cũ hơn checkpoint. SQLite dùng WAL với `synchronous=FULL` cho các lần commit này. Storage thiếu hoặc không hỗ trợ sẽ làm lệnh thất bại.
 
 Luồng tự động chạy sau khi block Sub-Chain hoàn tất, khi đã hết khoảng thời gian cấu hình và có block mới chưa được gửi. Endpoint REST có xác thực cũng có thể kích hoạt gửi proof.
 
@@ -20,24 +20,13 @@ Luồng tự động chạy sau khi block Sub-Chain hoàn tất, khi đã hết 
 sequenceDiagram
     autonumber
     participant SC as 📦 SubChain
-    participant ZKP as 🔐 ZKProver
     participant MC as 🔗 MainChain
 
     SC->>SC: auto_submit_proof_if_needed()
     SC->>SC: Check: chain length > 1 AND block finalized
 
-    alt ZK Proofs Enabled (HRC_ENABLE_ZK_PROOFS=true)
-        SC->>ZKP: generate_proof(old_state_root, new_state_root, block_index, events)
-        ZKP->>ZKP: Compute proof (Mock SHA-256; production backend unavailable)
-        ZKP-->>SC: ProofResult { proof: bytes, success: bool }
-        SC->>SC: Retry up to 3× with exponential backoff on failure
-    else ZK Proofs Disabled
-        SC->>SC: zk_proof = None
-    end
-
-    SC->>SC: _generate_default_proof_metadata()
-    SC->>MC: add_proof(sub_chain_name, proof_hash, metadata, zk_proof)
-    MC->>MC: Verify ZK proof (if enabled)
+    SC->>SC: summary_metadata()
+    SC->>MC: add_proof(sub_chain_name, proof_hash, metadata)
     MC-->>SC: Proof queued
     SC->>MC: Finalize signed proof block, save and read back from storage
     MC-->>SC: Durable proof confirmed
@@ -53,19 +42,9 @@ sequenceDiagram
 | Bước | Mô tả |
 |:-----|:------|
 | **1. Kiểm tra kích hoạt** | `auto_submit_proof_if_needed()` trả về ngay nếu chưa bật gửi tự động, sau đó kiểm tra thời gian đã trôi qua và có block mới đã hoàn tất. |
-| **2. Tạo proof ZK** | Nếu `HRC_ENABLE_ZK_PROOFS=true`: ZKProver tính trên `(old_state_root, new_state_root, events)`. Thử lại tối đa 3 lần nếu lỗi. |
-| **3. Metadata proof** | `_generate_default_proof_metadata()` tạo metadata tóm tắt; MainChain từ chối trường chi tiết bị cấm trong dict hoặc list lồng nhau và lọc đệ quy các container được chấp nhận trước khi ghi. |
-| **4. Ghi lên Main Chain** | `MainChain.add_proof()` xác thực rồi đưa proof vào hàng chờ; đường submit hoàn tất và đọc lại block đã ký từ storage bền vững. |
-| **5. Ghi nhận** | Chỉ sau khi đọc lại thành công, Sub-Chain ghi event `proof_submitted` với ID tất định `proof-submitted:<chain>:<index>:<hash>` và timestamp của block, rồi cập nhật `last_proof_submission`. Ghi nhận lại cùng proof tái sử dụng event đó thay vì lỗi kiểm tra nội dung stable-ID. |
-
----
-
-## Chế độ proof ZK
-
-| Chế độ | Cơ chế | Trường hợp dùng |
-|:-------|:-------|:-------------------|
-| `mock` | Mô phỏng băm SHA-256 | Phát triển / kiểm thử |
-| `production` | Backend tạo/xác minh chưa triển khai | Chưa khả dụng |
+| **2. Metadata proof** | `summary_metadata()` tạo metadata tóm tắt; MainChain từ chối trường chi tiết bị cấm trong dict hoặc list lồng nhau và lọc đệ quy các container được chấp nhận trước khi ghi. |
+| **3. Ghi lên Main Chain** | `MainChain.add_proof()` xác thực rồi đưa proof vào hàng chờ; đường submit hoàn tất và đọc lại block đã ký từ storage bền vững. |
+| **4. Ghi nhận** | Chỉ sau khi đọc lại thành công, Sub-Chain ghi event `proof_submitted` với ID tất định `proof-submitted:<chain>:<index>:<hash>` và timestamp của block, rồi cập nhật `last_proof_submission`. Ghi nhận lại cùng proof tái sử dụng event đó thay vì lỗi kiểm tra nội dung stable-ID. |
 
 ---
 
@@ -73,11 +52,10 @@ sequenceDiagram
 
 | Cài đặt | Mặc định | Mô tả |
 |:--------|:---------|:------|
-| `HRC_ENABLE_ZK_PROOFS` | `false` | Bật/tắt xác thực ZK |
-| `HRC_ZK_MODE` | `mock` | `mock` hoặc `production` |
-| `HRC_ZK_REQUIRED_MAINCHAIN` | `false` | Chặn gửi proof lên Main Chain nếu ZK lỗi |
+| `HRC_AUTO_PROOF_SUBMISSION` | `true` | Tự gửi proof đến hạn |
+| `HRC_PROOF_SUBMISSION_INTERVAL` | `60` | Số giây tối thiểu giữa hai lần gửi tự động |
 
-Gửi tự động là tùy chọn. `SubChain.auto_proof_submission` mặc định `false`; gọi `HierarchyManager.configure_auto_proof_submission(True, interval)` hoặc đặt cờ trên chain. Chain mới thêm vào manager kế thừa cấu hình của manager. Proof vẫn có thể gửi tường minh qua endpoint proof.
+Gửi tự động mặc định bật cho các chain do `HierarchyManager` quản lý và cần storage ledger bền vững. Đặt `HRC_AUTO_PROOF_SUBMISSION=false` hoặc gọi `HierarchyManager.configure_auto_proof_submission(False)` để tắt. `SubChain` dùng độc lập giữ `auto_proof_submission=False` đến khi manager hoặc bên gọi đặt lại. Proof vẫn có thể gửi tường minh qua endpoint proof hoặc `hrc chain submit-proof`.
 
 ---
 
@@ -85,10 +63,9 @@ Gửi tự động là tùy chọn. `SubChain.auto_proof_submission` mặc đị
 
 | Tình huống | Hành vi |
 |:-----------|:--------|
-| Lỗi tạo proof ZK | Thử lại tối đa 3 lần với chờ tăng dần; nếu `HRC_ZK_REQUIRED_MAINCHAIN=true` thì hủy |
 | Ghi lên Main Chain lỗi | Ghi log exception, không cập nhật `last_proof_submission`; thử lại ở khối tiếp theo |
+| MainChain dùng PoF và đang tới lượt node khác | Proof nằm trong hàng đợi và được chốt ở lượt của node này; endpoint trả HTTP 202 |
 | Thiếu storage bền vững, backend chưa hỗ trợ hoặc đọc lại lỗi | Lệnh trả `False`; retry có thể lưu proof đã chờ hoặc đã hoàn tất mà không ghi bản trùng. |
-| Thiếu proof ZK bắt buộc hoặc xác thực thất bại | `MainChain.add_proof()` trả `False`; proof không được ghi |
 
 ---
 
@@ -96,11 +73,9 @@ Gửi tự động là tùy chọn. `SubChain.auto_proof_submission` mặc đị
 
 | Bước | Lớp / Phương thức | Tệp |
 |:-----|:--------------|:-----|
-| Kích hoạt | `SubChain.auto_submit_proof_if_needed()` | `hierarchical/sub_chain/base.py` |
-| Tạo ZK | `ZKProver.generate_proof()` | `security/zk_prover.py` |
-| Metadata proof | `_generate_default_proof_metadata()` | `hierarchical/sub_chain/proof.py` |
+| Kích hoạt | `SubChain.auto_submit_proof_if_needed()` | `hierarchical/sub_chain/anchoring.py` |
+| Metadata proof | `summary_metadata()` | `hierarchical/sub_chain/proof_payload.py` |
 | Neo lên Main | `MainChain.add_proof()` | `hierarchical/main_chain/base.py` |
-| Xác thực ZK | `ZKVerifier.verify()` | `security/verify/zk_verifier.py` |
 
 ---
 

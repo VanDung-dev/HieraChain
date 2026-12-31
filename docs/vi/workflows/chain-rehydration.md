@@ -8,7 +8,7 @@ icon: material/water
 
 ## Tổng quan
 
-`SubChain.sync_chain()` dựng lại ledger cục bộ từ các khối do dịch vụ ordering cung cấp. Quá trình khởi động chạy bước đồng bộ này trước khi đăng ký chuỗi hoặc khởi chạy commit consumer. Quy trình không có bộ hẹn giờ `auto_sync` định kỳ; ứng dụng gọi `sync_chain()` sau đó phải phối hợp với các bên đang ghi dữ liệu.
+`SubChain.sync_chain()` dựng lại ledger cục bộ từ các khối do dịch vụ ordering cung cấp. Quá trình khởi động chạy bước đồng bộ này trước khi đăng ký chuỗi hoặc khởi chạy commit consumer. Quy trình không chạy định kỳ; ứng dụng gọi `sync_chain()` sau đó phải phối hợp với các bên đang ghi dữ liệu.
 
 Orderer cung cấp danh sách khối bootstrap một lần. Sau đó, quá trình đồng bộ đọc toàn bộ khối qua `storage_handler.get_blocks_from_db(start_index=0)`. Nó so sánh khối cuối cục bộ với khối cuối được cung cấp để quyết định có dựng lại hay không. Nó không chỉ lấy phần dữ liệu còn thiếu.
 
@@ -57,6 +57,10 @@ Sub-chain đã lưu mang loại chain (`sub` hoặc `domain`). Khi khởi độn
 
 `WorldState.apply_block()` khử trùng lặp theo `(index, hash)`, và `clear()` đặt lại tập này. Vì vậy áp dụng lại một block đã ingest trong lúc phục hồi không đếm trùng event của entity. Event ID đã commit cũng bị xoá khỏi danh sách shadow `pending_events` của SubChain, vốn bị giới hạn 1000 phần tử; ordering service vẫn là nguồn dữ liệu cho công việc đang chờ.
 
+## Snapshot của projection
+
+Sub-Chain ghi snapshot có chữ ký của projection vào `data/<chain>/snapshot.json` sau mỗi `HRC_SNAPSHOT_INTERVAL_BLOCKS` block (mặc định `1000`; `0` để tắt). Khi khởi động, hệ thống vẫn nạp và xác minh mọi block. Trạng thái entity chỉ được lấy từ snapshot khi hash block và chữ ký node của snapshot khớp với ledger; nếu không, trạng thái được dựng lại từ các block.
+
 ## Lỗi và giới hạn vận hành
 
 Lỗi đọc storage được truyền đến bên gọi. Lịch sử dựng lại không hợp lệ và xung đột hàng đợi cũng gây lỗi. Luồng này không có lịch thử lại, cảnh báo hết thời gian chờ khóa hay tự động chuyển sang chế độ chỉ đọc. Khôi phục quyền truy cập storage và cấu hình danh tính/tin cậy đã được phê duyệt trước khi khởi động lại; kiểm tra lỗi trước khi gửi thêm sự kiện.
@@ -66,10 +70,9 @@ Lỗi đọc storage được truyền đến bên gọi. Lịch sử dựng l�
 | Thao tác | Phương thức | Tệp |
 |:----------|:-------|:-----|
 | Điểm vào công khai | `SubChain.sync_chain()` | `hierachain/hierarchical/sub_chain/base.py` |
-| Đồng bộ | `_sync_chain_for_sub_chain()` | `hierachain/hierarchical/sub_chain/ordering.py` |
-| Nạp và so sánh | `_rehydrate_chain_from_ordering_service()` | `hierachain/hierarchical/sub_chain/ordering.py` |
-| Dựng lại | `_apply_rehydrated_blocks()` | `hierachain/hierarchical/sub_chain/ordering.py` |
-| Đối soát hàng đợi | `_discard_rehydrated_blocks_from_queue()` | `hierachain/hierarchical/sub_chain/ordering.py` |
+| Nạp và so sánh | `needs_rehydration()` | `hierachain/hierarchical/sub_chain/rehydration.py` |
+| Dựng lại | `SubChain._apply_rehydrated_blocks()` | `hierachain/hierarchical/sub_chain/base.py` |
+| Đối soát hàng đợi | `drop_applied_blocks()` | `hierachain/hierarchical/sub_chain/rehydration.py` |
 | Chỉ mục sự kiện | `Blockchain._rebuild_event_indexes()` | `hierachain/core/blockchain.py` |
 
 ## Liên quan

@@ -41,4 +41,4 @@ Channel của bên phát hành lưu quyết định có chữ ký và digest. D�
 
 ## Lớp liên kết PoF
 
-Trang này mô tả luồng chia sẻ. [Lớp liên kết PoF trên PoA](./pof-linking.md) riêng biệt nối các node PoA qua endorsement của leader luân phiên và kiểm tra quorum được thêm trên các block đã ký bằng PoA của từng node. Production dùng PoA làm đồng thuận nội bộ của từng node và bật luồng chia sẻ này trên các Sub-Chain PoA bằng `HRC_FEDERATION_CHANNEL`.
+Trang này mô tả luồng chia sẻ. [Lớp liên kết PoF trên PoA](./pof-linking.md) riêng biệt cho phép nhiều node cùng thống nhất một MainChain. Sub-Chain luôn dùng PoA, và luồng chia sẻ này chạy trên chúng khi đặt `HRC_FEDERATION_CHANNEL`.

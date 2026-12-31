@@ -41,27 +41,26 @@ sequenceDiagram
 
 1. Sub-Chain nhận event và đẩy vào hàng đợi của Ordering Service.
 2. Ordering Service gom sự kiện theo ngưỡng kích thước và thời gian, tạo block, gọi bộ hoàn tất đồng thuận đã cấu hình, ký header và lưu block trước khi đưa vào hàng đợi.
-3. Consumer của Sub-Chain xác minh và áp dụng block đã lưu với index, hash và chữ ký gốc. Production dùng PoA.
+3. Consumer của Sub-Chain xác minh và áp dụng block đã lưu với index, hash và chữ ký gốc. Sub-Chain luôn dùng PoA.
 4. Khi bật neo bằng chứng lên Main Chain, Sub-Chain gửi bằng chứng chứa hash của block mới nhất để Main Chain ghi nhận.
 
 ## Cấu hình
 
 Các biến trong `hierachain/config/settings.py`:
 
-* `HRC_MAINCHAIN_CONSENSUS` chọn đồng thuận MainChain và dùng `HRC_CONSENSUS_TYPE` khi chưa đặt biến chính. Mặc định là `proof_of_authority`. Selector `proof_of_federation` theo từng chain cho loại đồng thuận riêng của chain còn là thử nghiệm và chỉ được chấp nhận ngoài production ([Lớp liên kết PoF trên PoA](../consensus/pof-linking.md)).
+* `HRC_MAINCHAIN_CONSENSUS` chọn đồng thuận MainChain và dùng `HRC_CONSENSUS_TYPE` khi chưa đặt biến chính. Mặc định là `proof_of_authority`. `proof_of_federation` cho phép nhiều node cùng thống nhất một MainChain; Sub-Chain luôn dùng PoA ([Lớp liên kết PoF trên PoA](../consensus/pof-linking.md)).
 * `HRC_BLOCK_INTERVAL` đặt giãn cách bổ sung cho block PoA. Triển khai liên kết PoF có cấu hình riêng trên instance.
 
 Ví dụ môi trường:
 
 ```dotenv
 HRC_CONSENSUS_TYPE=proof_of_authority
-HRC_ZK_REQUIRED_MAINCHAIN=false
 ```
 
 ## Tính năng & hạn chế
 
 * PoA tin cậy các authority đã đăng ký. Throughput phụ thuộc vào gom lô, đồng bộ journal và storage.
-* Xác minh liên kết PoF yêu cầu danh sách validator và khóa công khai khớp nhau tại height của block. Luồng block thông thường xác minh endorsement của leader được thêm trên chữ ký creator PoA; kiểm tra quorum dùng thành viên có hiệu lực tại height đó. Xem [Lớp liên kết PoF trên PoA](../consensus/pof-linking.md).
+* Xác minh liên kết PoF yêu cầu danh sách validator và khóa công khai khớp nhau tại height của block. Block được chốt sau khi đủ quorum endorse và bỏ phiếu hai vòng; thành viên khác sẽ thay khi leader không hoàn tất lượt của mình. Xem [Lớp liên kết PoF trên PoA](../consensus/pof-linking.md).
 * Ordering giữ thứ tự event và việc gom batch ổn định trước khi đóng block.
 
 ## Liên quan

@@ -13,7 +13,7 @@ These concepts describe the ledger's data and hierarchy. See the [Glossary](../g
 * Chain: A sequence of blocks linked by `previous_hash`. HieraChain has a `Main Chain` and domain-specific `Sub-Chains`.
 * Block: A group of events stored in an Arrow table, with a header containing the block index, timestamp, previous hash, nonce, Merkle root and creator identity. See `hierachain/core/block.py`.
 * Event: A business record with `entity_id`, `event` and `timestamp`. Details can describe the operation. `EVENT_SCHEMA` in `hierachain/core/block.py` defines storage columns; canonical event bytes preserve JSON fields and typed details.
-* Proof: An anchor containing a Sub-Chain block hash and summary metadata, including its Merkle root. A ZK proof can be included under the configured proof policy. This anchor is distinct from an individual event inclusion proof.
+* Proof: An anchor containing a Sub-Chain block hash and summary metadata, including its Merkle root. This anchor is distinct from an individual event inclusion proof.
 * Hierarchy: The MainChain and registered SubChains coordinated by `HierarchyManager`.
 
 ```mermaid

@@ -29,15 +29,15 @@ Bảng này liệt kê tất cả luồng để tra cứu nhanh:
 | Luồng công việc | Nhóm | Kích hoạt | Kết quả | Mô-đun chính |
 |:---------|:------|:--------|:-------|:-----------|
 | [Gửi Sự kiện](./event-submission.md) | A | `POST /api/ledger/chains/{chain_name}/events` | API trả `event_id`; block được tạo và finalize ở xử lý nền | `hierarchical/sub_chain/base.py` (`SubChain.add_event`) |
-| [Neo giữ Bằng chứng](./proof-anchoring.md) | A | Khối được hoàn thiện trên Sub-Chain | Mã băm bằng chứng trên Main Chain | `hierarchical/main_chain/base.py` + `hierarchical/sub_chain/proof.py` |
+| [Neo giữ Bằng chứng](./proof-anchoring.md) | A | Khối được hoàn thiện trên Sub-Chain | Mã băm bằng chứng trên Main Chain | `hierarchical/main_chain/base.py` + `hierarchical/sub_chain/anchoring.py` |
 | [Giao dịch Liên chuỗi 2PC](./cross-chain-2pc.md) | A | `HierarchyManager.transaction_manager` | `COMMITTED`, `ROLLED_BACK` hoặc `IN_DOUBT` có thể phục hồi | `hierarchical/hierarchy_manager/transaction_ops.py` + `hierarchical/transaction_manager.py` |
 | [Giảm thiểu Lỗi & Phục hồi](./error-recovery.md) | C | Lỗi xác thực / sự kiện bị gián đoạn | Replay journal | `journal/journal.py` |
 | [Truy vết Thực thể](./entity-tracing.md) | D | `EntityTracer.trace_entity()` | Dấu vết kiểm toán liên chuỗi đầy đủ | `domains/utils/entity_tracer.py` |
-| [Nạp lại Trạng thái Chuỗi](./chain-rehydration.md) | D | Khởi động lại node hoặc lệch mã băm | Chuỗi trong bộ nhớ đồng bộ với DB | `hierarchical/sub_chain/base.py` + `hierarchical/sub_chain/ordering.py` |
-| [Kiểm tra tính toàn vẹn](./integrity-validation.md) | D | Lời gọi chủ động từ ứng dụng | Tổng hợp sức khỏe hoặc báo cáo nhất quán khối/bằng chứng | `hierarchical/hierarchy_manager/validation.py` |
+| [Nạp lại Trạng thái Chuỗi](./chain-rehydration.md) | D | Khởi động lại node hoặc lệch mã băm | Chuỗi trong bộ nhớ đồng bộ với DB | `hierarchical/sub_chain/base.py` + `hierarchical/sub_chain/rehydration.py` |
+| [Kiểm tra tính toàn vẹn](./integrity-validation.md) | D | Lời gọi chủ động từ ứng dụng | Báo cáo nhất quán khối/bằng chứng | `hierarchical/hierarchy_manager/validation.py` |
 | [Truyền WebSocket](./websocket-streaming.md) | E | Client kết nối đến `/ws`, có thể truyền tham số truy vấn `chain_name` | Đăng ký theo dõi; gửi event tự broadcast, thông báo block vẫn do ứng dụng chủ động | `api/websocket/manager.py` |
-| [Lưu trữ Mã hóa IPFS](./ipfs-storage.md) | E | `IPFSClient.upload_json()` | Trả về CID; bản mã trên IPFS | `api/storage/ipfs_client.py` |
-| [Sao lưu và khôi phục khóa](./key-backup.md) | F | Sao lưu tệp/kho khóa do người vận hành quản lý | Các tệp danh tính/provider được khôi phục | `cli/key.py` + `security/key_provider.py` (không có `key_backup_manager.py`) |
+| [Lưu trữ Mã hóa IPFS](./ipfs-storage.md) | E | `POST /api/ledger/chains/{chain_name}/payloads`, hoặc đọc lại event có `details_cid` | Payload được mã hóa và lưu, hoặc được tải xuống và giải mã | `api/storage/ipfs_client.py` |
+| [Sao lưu và khôi phục khóa](./key-backup.md) | F | `hrc node backup` hoặc bản sao do người vận hành quản lý | Các tệp danh tính/provider được khôi phục | `cli/backup.py` + `cli/key.py` |
 
 ## 3. Nhóm chức năng và phân hệ
 
@@ -59,8 +59,7 @@ Các luồng được nhóm theo khu vực. Dùng bảng điều khiển bên d�
 
     ---
 
-    Hoàn tất block dùng PoA trong production. Xem [Cơ chế Đồng thuận](./consensus_mechanisms.md) và [chia sẻ PoF](../consensus/pof.md).
-
+    Sub-Chain hoàn tất block bằng PoA. MainChain dùng PoA, hoặc PoF khi nhiều node dùng chung. Xem [Cơ chế Đồng thuận](./consensus_mechanisms.md) và [liên kết PoF](../consensus/pof-linking.md).
 
 * :material-server-security:{ .lg .middle } __Nhóm C: Quản lý cụm__
 
@@ -108,10 +107,9 @@ flowchart TD
     CLIENT[Client or SDK] -->|Ledger API| WF1[Event submission]
     App[Application integration] -->|add_event| WF1
     WF1 -->|Apply committed block, proof due| WF2[Proof anchoring]
-    App -.->|Upload via IPFSClient.upload_json()| WF12[IPFS storage]
-    WF12 -.->|Return CID to caller| App
-    App -.->|Submit event with details_cid| WF1
-    App -.-> WS[WebSocket broadcast helpers]
+    CLIENT -->|POST payloads| WF12[IPFS storage]
+    WF12 -->|Return CID and nonce| CLIENT
+    WF1 -->|Accepted event| WS[WebSocket broadcast]
     App -.-> Integrity[Integrity reports]
     App -.-> Backup[Identity backup]
     App --> Rehydrate[Explicit sync_chain]

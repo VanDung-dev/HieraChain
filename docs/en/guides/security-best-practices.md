@@ -10,7 +10,7 @@ icon: material/shield-star
 
 Production requires API-key authentication and a provisioned key map. Give each client the scopes needed by its routes. Terminate HTTPS at the enterprise reverse proxy, configure `Strict-Transport-Security` there, and restrict CORS to the intended frontends. HieraChain does not add the HSTS header.
 
-Use API payload/rate limits and ordering event-pool limits for application resource protection. Configure proxy limits as well. There is no `ResourceGuardMiddleware` or `security/resource_guard.py` in the package.
+Use API payload/rate limits and ordering event-pool limits for application resource protection. Configure proxy limits as well. HieraChain does not limit CPU or memory; set those limits on the container or host.
 
 ## Keys and logs
 
@@ -28,9 +28,9 @@ Use structured named fields so `SecureLogger` can redact secrets. It does not de
 
 | Area | Source |
 |:-----|:-------|
-| Keys and identity | `hierachain/security/key_manager.py`, `key_provider.py`, `identity_loader.py` |
+| Keys and identity | `hierachain/security/key_manager.py`, `hierachain/security/key_provider.py`, `hierachain/core/identity_loader.py` |
 | API authentication | `hierachain/security/verify/api_key_verifier.py` |
-| Structured logging | `hierachain/security/secure_logging.py`, `sanitization.py` |
+| Structured logging | `hierachain/config/secure_logging.py`, `hierachain/security/sanitization.py` |
 | API limits | `hierachain/api/middleware.py` |
 
 ## Configuration

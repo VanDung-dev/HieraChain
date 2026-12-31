@@ -115,7 +115,7 @@ event = {
 | Journal và xếp hàng | `OrderingService.receive_event()` | `hierachain/consensus/ordering/service.py` |
 | Chứng thực và gom batch | `OrderingProcessor`; `BlockBuilder.add_event()` | `hierachain/consensus/ordering/processor.py`; `hierachain/consensus/ordering/block_builder.py` |
 | Tạo và commit block Ordering | `OrderingBlockManager.create_block_async()`; `commit_block()` | `hierachain/consensus/ordering/block_manager.py` |
-| Áp dụng khối Sub-Chain đã lưu | `_process_and_finalize_single_block()` | `hierachain/hierarchical/sub_chain/block.py` |
+| Áp dụng khối Sub-Chain đã lưu | `_process_and_finalize_single_block()` | `hierachain/hierarchical/sub_chain/base.py` |
 | Storage adapter | Database adapters | `hierachain/adapters/database/` |
 
 ## Liên quan

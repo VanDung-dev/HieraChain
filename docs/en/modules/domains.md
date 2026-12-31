@@ -20,10 +20,10 @@ Components are organized into three sub-packages under `hierachain/domains/`:
 * `DomainChain`: Concrete implementation supporting domain operations, operation validation, and transaction managers.
 * `chains/metrics.py`: Tracks aggregate operation counts and rates; it does not record execution latency.
 
-### 2.2 Enterprise events (`events/base_event.py`, `events/event_creators.py`)
+### 2.2 Enterprise events (`events/base_event.py`, `events/custom_events.py`)
 
 * `BaseEvent`: Base class for structured business events with schema validation.
-* `event_creators.py`: Helper factories producing event objects for operations: `create_quality_check`, `create_approval`, `create_resource_allocation`, `create_status_update`, and `create_compliance_check`.
+* `custom_events.py`: Event classes for operations: `QualityCheckEvent`, `ApprovalEvent`, `ResourceAllocationEvent`, `StatusUpdateEvent`, and `ComplianceEvent`.
 
 ### 2.3 Integrity utilities (`utils/entity_tracer.py`)
 
@@ -42,7 +42,7 @@ Domain events require a registered entity. `register_entity` stores the supplied
 
 Initial entity data uses standard-library JSON with finite numbers. Python integer values, including values larger than 64 bits, are restored exactly within Python's configured integer conversion limit. Use strings for numeric identifiers that must also pass through clients with smaller integer ranges. Unsupported values make `register_entity` return `False` before appending the registration event.
 
-Operation starts and completions append their event and update the in-memory projection under the chain lock. An accepted start sets `current_operation`, so another start for the same entity is rejected until completion. A domain event returning `False` was rejected before append. A `True` return means the ordering service accepted the event; it does not mean a signed block has been finalized or durably committed. If the post-append handler fails, the event remains accepted, the failure is logged, and `domain_projection_healthy` becomes false. Domain writes then fail closed until `rebuild_domain_state()` succeeds. Rebuild replays deterministic built-in projections only; custom handlers that appear in stored history are reported as unrecoverable automatically, because replaying them could repeat external side effects.
+Domain writes only queue their event; the entity registry and status change when the block with the event is committed. A registered entity therefore accepts domain events after its registration block, and `flush_pending_and_finalize()` waits for that block. While a start is pending or `current_operation` is set, another start for the same entity is rejected. A domain event returning `False` was rejected before append. A `True` return means the ordering service accepted the event; it does not mean a signed block has been finalized or durably committed. If a projection handler fails after the commit, the event stays in the ledger, the failure is logged, and `domain_projection_healthy` becomes false. Domain writes then fail closed until `rebuild_domain_state()` succeeds. Rebuild replays deterministic built-in projections only; custom handlers that appear in stored history are reported as unrecoverable automatically, because replaying them could repeat external side effects.
 
 The completed-operation count is rebuilt from accepted operation events. Detailed `OperationMetricsTracker` counters remain process-local and restart at zero. Participant 2PC prepares keep a deep snapshot of the validated payload. `pending_transactions` returns a detached snapshot, and a repeated prepare succeeds only when both the payload and participant role match. Proof consistency checks report proof events missing `sub_chain_name`, `proof_hash`, or `timestamp` as inconsistent. Malformed event details are reported structurally and skipped by logical consistency analysis instead of raising.
 
@@ -66,11 +66,10 @@ sequenceDiagram
     alt All chains prepared
         Coordinator->>Coordinator: Persist durable COMMIT decision (phase=commit)
         Coordinator->>Source: Commit
-        Source-->>Coordinator: ACK after durable event-pair read-back
+        Source-->>Coordinator: ACK after both events are in durable blocks
         Coordinator->>Target: Commit
-        Target-->>Coordinator: ACK after durable event-pair read-back
+        Target-->>Coordinator: ACK after both events are in durable blocks
         Coordinator->>Coordinator: Persist COMMITTED
-        Note over Source, Target: Block finalization may complete asynchronously
     else Prepare failed before COMMIT decision
         Coordinator->>Source: Rollback
         Source-->>Coordinator: Rollback result
@@ -102,9 +101,9 @@ if trace_results["found"]:
 | Operation Type | Business Role | Required Fields |
 | :--- | :--- | :--- |
 | `quality_check` | Quality inspection | `check_type`, `check_result` |
-| `approval` | Management approval | `approval_type`, `approval_status`, `approver_id` |
+| `approval` | Management approval | `approval_type`, `approver_id` |
 | `resource_allocation` | Resource assignment | `resource_type`, `resource_id` |
-| `compliance_check` | Regulatory verification | `compliance_type`, `compliance_status` |
+| `compliance_check` | Regulatory verification | `compliance_type` |
 
 ## Related
 

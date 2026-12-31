@@ -41,27 +41,26 @@ sequenceDiagram
 
 1. A Sub-Chain receives an event and pushes it to the Ordering Service queue.
 2. The Ordering Service batches events by size and time thresholds, creates a block, runs its configured consensus finalizer, signs the header and persists the block before queueing it.
-3. The Sub-Chain consumer validates and applies the stored block with its original index, hash and signature. Production uses PoA.
+3. The Sub-Chain consumer validates and applies the stored block with its original index, hash and signature. Sub-Chains always use PoA.
 4. If Main Chain anchoring is enabled, the Sub-Chain sends a proof containing the latest Sub-Chain block hash to the Main Chain for recording.
 
 ## Configuration
 
 Variables in `hierachain/config/settings.py`:
 
-* `HRC_MAINCHAIN_CONSENSUS` selects MainChain consensus and falls back to `HRC_CONSENSUS_TYPE`. `proof_of_authority` is the default. The per-chain `proof_of_federation` selector for a chain's own consensus type is experimental and accepted only outside production ([PoF Linking Layer over PoA](../consensus/pof-linking.md)).
+* `HRC_MAINCHAIN_CONSENSUS` selects MainChain consensus and falls back to `HRC_CONSENSUS_TYPE`. `proof_of_authority` is the default. `proof_of_federation` lets several nodes agree on one MainChain; Sub-Chains always use PoA ([PoF Linking Layer over PoA](../consensus/pof-linking.md)).
 * `HRC_BLOCK_INTERVAL` sets additional PoA block spacing. The PoF linking implementation keeps its own instance configuration.
 
 Environment example:
 
 ```dotenv
 HRC_CONSENSUS_TYPE=proof_of_authority
-HRC_ZK_REQUIRED_MAINCHAIN=false
 ```
 
 ## Features and limitations
 
 * PoA trusts registered authorities. Throughput depends on batching, journal synchronization and storage.
-* PoF linking verification requires matching validator membership and public keys for the block height. The normal block path verifies the leader endorsement added on top of the PoA creator signature; quorum checks use the membership effective at that height. See [PoF Linking Layer over PoA](../consensus/pof-linking.md).
+* PoF linking verification requires matching validator membership and public keys for the block height. A block is final after a quorum has endorsed it and voted twice for it; another member takes over when the leader does not finish its slot. See [PoF Linking Layer over PoA](../consensus/pof-linking.md).
 * Ordering keeps event order and batching stable before a block is finalized.
 
 ## Related

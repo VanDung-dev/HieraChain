@@ -18,7 +18,7 @@ Lưu ý quan trọng về phạm vi:
 
 ## Phạm vi triển khai hiện tại
 
-HieraChain dùng block ký Ed25519 và lưu bền vững trên SQLite, PostgreSQL hoặc Redis với cấu hình AOF bắt buộc. Production chạy PoA. [PoF](consensus/pof.md) cho phép bên phát hành công bố phiên bản, cấp quyền có thời hạn cho đối tác và thu hồi quyền. Private collection do manager quản lý lưu dữ liệu mã hóa và khóa đã bọc trong hierarchy registry. Xem [phạm vi tính năng](modules/hierarchical.md) và [bắt đầu nhanh](getting-started/quickstart.md).
+HieraChain dùng block ký Ed25519 và lưu bền vững trên SQLite, PostgreSQL hoặc Redis với cấu hình AOF bắt buộc. Mỗi Sub-Chain chạy PoA trên một node; MainChain chạy PoA, hoặc PoF khi [nhiều node dùng chung](consensus/pof-linking.md). [Quy trình chia sẻ PoF](consensus/pof.md) cho phép bên phát hành công bố phiên bản, cấp quyền có thời hạn cho đối tác và thu hồi quyền. Private collection do manager quản lý lưu dữ liệu mã hóa và khóa đã bọc trong hierarchy registry. Xem [phạm vi tính năng](modules/hierarchical.md) và [bắt đầu nhanh](getting-started/quickstart.md).
 
 ## Điều hướng theo chủ đề
 
@@ -41,7 +41,6 @@ HieraChain dùng block ký Ed25519 và lưu bền vững trên SQLite, PostgreSQ
     * [Phân cấp (chi tiết)](architecture/hierarchy.md)
     * [Bảo mật (chuyên sâu)](architecture/security.md)
     * [Triển khai (Deployment)](architecture/deployment.md)
-    * [ZK Proofs](architecture/zk-proofs.md)
 
 * :material-routes:{ .lg .middle } __Luồng công việc__
 
@@ -76,7 +75,6 @@ HieraChain dùng block ký Ed25519 và lưu bền vững trên SQLite, PostgreSQ
     * [Fault-tolerance & Integrity](security/fault-tolerance-integrity.md)
     * [Làm sạch Input](security/risk-analyzer.md)
     * [Encryption & Keys](security/encryption-keys.md)
-    * [Decentralized ZKP (Bằng chứng không tri thức phân tán)](security/decentralized-zkp.md)
 
 * :material-shield-check:{ .lg .middle } __Cơ chế đồng thuận__
 
@@ -84,7 +82,7 @@ HieraChain dùng block ký Ed25519 và lưu bền vững trên SQLite, PostgreSQ
 
     * [Base Consensus](consensus/base_consensus.md)
     * [Ordering](consensus/ordering.md)
-    * [PoA](consensus/poa.md) · [PoF](consensus/pof.md)
+    * [PoA](consensus/poa.md) · [PoF](consensus/pof.md) · [PoF linking](consensus/pof-linking.md)
 
 * :material-book-open-variant:{ .lg .middle } __Tham chiếu__
 
@@ -108,7 +106,6 @@ HieraChain dùng block ký Ed25519 và lưu bền vững trên SQLite, PostgreSQ
     * [Sử dụng WebSocket](how-to/add-websocket.md) · [Tích hợp Web2](how-to/integrate-web2.md)
     * [Triển khai an toàn](how-to/secure-deployment.md) · [Xử lý sự cố](how-to/troubleshooting.md)
     * [Khôi phục sau thảm họa (Disaster Recovery)](how-to/disaster-recovery.md)
-    * [Hướng dẫn chạy Demo](how-to/use-demos.md)
 
 * :material-rocket-launch:{ .lg .middle } __Hướng dẫn chung__
 

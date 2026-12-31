@@ -22,7 +22,7 @@ HieraChain splits storage into layers to balance durability and query speed:
 
     ---
 
-    __File__: `hierachain/state/world_state.py` (`WorldState.get_entity_state()`)
+    __File__: `hierachain/hierarchical/world_state.py` (`WorldState.get_entity_state()`)
 
     * Holds current entity state derived from finalized blocks.
     * Updates when finalized blocks are applied. Reapplying a block with the same index and hash leaves the projection unchanged. Its Merkle root summarizes the projection for diagnostics.
@@ -32,17 +32,17 @@ HieraChain splits storage into layers to balance durability and query speed:
 
     ---
 
-    __File__: `hierachain/adapters/database/sqlite_adapter.py`, `postgres_adapter.py`, `redis_adapter.py`, `sqlite_schema.py`/`postgres_schema.py`
+    __File__: `hierachain/adapters/database/sqlite_adapter.py`, `postgres_adapter.py`, `redis_ledger.py`, `sqlite_schema.py`/`postgres_schema.py`
 
-    * **SQLite/Postgres** via `SQLBase` + `init_database_schema()` (`chains`, `blocks`, `events`, `proofs`, `chain_state` tables; composite indexes).
+    * **SQLite/Postgres** via `SQLBase` + `init_database_schema()` (raw SQL tables and composite indexes).
     * **Redis**: `RedisLedgerAdapter` in `hierachain/adapters/database/redis_ledger.py` stores signed hierarchy blocks in append-only lists. `HierarchyManager` and Sub-Chain orderers select it with `HRC_STORAGE_BACKEND=redis` after checking persistence. `RedisStorageAdapter` remains available for auxiliary indexing and registry helpers.
-    * **Memory**: `HRC_STORAGE_BACKEND=memory` for tests. There is no built-in File Adapter. Parquet logs publish durable active snapshots of up to 1,024 records; sealed segments remain immutable under `<path>.segments` and read with `read_parquet_log()` (including legacy single-file logs); the event journal uses append-only Arrow IPC (`journal/journal.py`), not chain storage.
+    * **Memory**: `HRC_STORAGE_BACKEND=memory` for tests. Parquet logs publish durable active snapshots of up to 1,024 records; sealed segments remain immutable under `<path>.segments` and read with `read_parquet_log()` (including legacy single-file logs); the event journal uses append-only Arrow IPC (`hierachain/journal/journal.py`), not chain storage.
 
 *   :material-cloud-sync:{ .lg .middle } __Off-chain Storage (IPFS)__
 
     ---
 
-    __File__: `api/storage/ipfs_client.py`
+    __File__: `hierachain/api/storage/ipfs_client.py`
 
     * Holds large payloads such as documents and detailed event data.
     * Stores the CID, encryption nonce, and optional authenticated metadata in the on-chain event so the server can retrieve and decrypt the off-chain details.
@@ -66,7 +66,7 @@ graph TD
 
 ## Core data models
 
-There is no `models.py` or SQLAlchemy `BlockModel`/`EventModel`. Tables are created with raw SQL in `sqlite_schema.py`/`postgres_schema.py:init_database_schema()` with `chains`, `blocks`, `events`, `proofs`, `chain_state`. `Block` and `Blockchain` are plain Python classes in `hierachain/core/`.
+`init_database_schema()` in `sqlite_schema.py` and `postgres_schema.py` creates the tables with raw SQL: `chains`, `blocks`, `events`, `proofs`, `chain_state`, `channel_ledger_heads` and `channel_ledger_records`. `Block` and `Blockchain` are plain Python classes in `hierachain/core/`.
 
 ---
 

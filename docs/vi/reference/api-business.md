@@ -41,6 +41,13 @@ sequenceDiagram
 * `POST /api/business/organizations`: đăng ký tổ chức. Cần quyền `chains` và `organizations:manage`; user ID đã xác thực từ API key trở thành quản trị viên đầu tiên.
 * `POST /api/business/organizations/{org_id}/members`: quản trị viên tổ chức đăng ký member với role `admin` hoặc `member`. Member ID phải trùng user ID trong API key của member đó.
 * `GET  /api/business/organizations/{org_id}`: lấy thông tin tổ chức.
+* `GET  /api/business/channels/{channel_id}/proposals`: liệt kê các thay đổi channel đang chờ.
+* `POST /api/business/channels/{channel_id}/organizations/{org_id}/proposals`: đề xuất thay đổi channel.
+* `POST /api/business/channels/{channel_id}/organizations/{org_id}/proposals/{proposal_id}/endorsements`: xác nhận một thay đổi.
+* `DELETE /api/business/channels/{channel_id}/organizations/{org_id}/proposals/{proposal_id}`: rút lại một thay đổi.
+* `PUT  /api/business/channels/{channel_id}/organizations/{org_id}/private-collections/{collection}/data/{key}`: ghi giá trị riêng tư.
+* `POST /api/business/channels/{channel_id}/organizations/{org_id}/private-collections/{collection}/data/{key}/endorsements`: xác nhận giá trị đang chờ.
+* `GET  /api/business/channels/{channel_id}/organizations/{org_id}/private-collections/{collection}/data/{key}`: đọc giá trị riêng tư.
 
 ## Cấp tài nguyên và quyền
 
@@ -72,6 +79,39 @@ curl -s -X POST http://localhost:2661/api/business/channels \
 ```
 
 Gửi event cũng cần API key có quyền `events`.
+
+## Thay đổi channel
+
+Mọi route trong mục này và mục sau cần scope `chains` và tư cách thành viên của channel; bên gọi khác nhận `404`. Chỉ quản trị viên của tổ chức được nêu mới có thể đề xuất, xác nhận hoặc rút lại.
+
+| `action` | `parameters` |
+| --- | --- |
+| `update_policy` | một hoặc nhiều trường `read`, `write`, `endorsement` |
+| `suspend` | `reason` (tùy chọn) |
+| `resume` | không có |
+| `add_organization`, `remove_organization` | `organization_id` |
+
+Tổ chức đề xuất được tính là endorsement đầu tiên. Thay đổi được áp dụng ngay khi đạt chính sách `endorsement` của channel và `status` trong phản hồi thành `applied`; trước đó là `pending`. Endorsement chỉ được tính khi user đó vẫn là quản trị viên, và tổ chức đang bị loại không có quyền biểu quyết về việc loại chính mình. Trường không xác định trả về `422`; đề xuất trùng hoặc không phù hợp với trạng thái channel trả về `409`.
+
+```bash
+curl -s -X POST http://localhost:2661/api/business/channels/test_channel/organizations/orgA/proposals \
+  -H 'X-API-Key: '"$ORG_ADMIN_KEY" -H 'Content-Type: application/json' \
+  -d '{"action": "suspend", "parameters": {"reason": "audit"}}'
+```
+
+## Dữ liệu riêng tư {#private-data}
+
+Ghi và xác nhận theo chính sách ghi của channel, đọc theo chính sách đọc, và tổ chức phải thuộc collection. Giá trị mới nằm trong `pending` đến khi đạt `endorsement_policy` của collection rồi trở thành `committed`; trong lúc đó giá trị đã commit trước vẫn đọc được. Xác nhận bằng `value_hash` lấy từ phản hồi ghi hoặc đọc, nên mỗi tổ chức chỉ duyệt đúng giá trị mình đã thấy. Phản hồi có `Cache-Control: no-store`.
+
+```bash
+curl -s -X PUT http://localhost:2661/api/business/channels/test_channel/organizations/orgA/private-collections/sensitive_docs/data/doc-1 \
+  -H 'X-API-Key: '"$ORG_ADMIN_KEY" -H 'Content-Type: application/json' \
+  -d '{"value": {"terms": "net-30"}}'
+
+curl -s -X POST http://localhost:2661/api/business/channels/test_channel/organizations/orgB/private-collections/sensitive_docs/data/doc-1/endorsements \
+  -H 'X-API-Key: '"$ORG_B_ADMIN_KEY" -H 'Content-Type: application/json' \
+  -d '{"value_hash": "'"$VALUE_HASH"'"}'
+```
 
 ## Federation API
 
@@ -120,7 +160,7 @@ Nếu bật xác thực bằng API key (trong môi trường production), hãy t
 ## Bảo mật & Cấu hình
 
 * Xác thực API key qua `security/verify/api_key_verifier.py` (khi `AUTH_ENABLED=true`).
-* Hành vi định danh/khóa/chứng chỉ: xem trang Hướng dẫn Bảo mật và Mô-đun Bảo mật.
+* Khóa, chữ ký và kiểm soát truy cập: [Module Security](../modules/security.md).
 * Cấu hình host/port và bảo mật trong `hierachain/config/settings.py`.
 
 ## Liên quan

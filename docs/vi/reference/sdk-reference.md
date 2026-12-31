@@ -36,9 +36,13 @@ Gửi event mới vào một Sub-Chain. Dictionary có thể chứa các trườ
 
 #### `get_block(chain_name: str, index_or_hash: str | int, resolve_cid: bool = False) -> JSONObject`
 
-Lấy chi tiết một block dưới dạng đối tượng JSON. `JSONObject` được định nghĩa trong `hierachain/serialization.py`.
+Lấy chi tiết một block dưới dạng đối tượng JSON. `JSONObject` được định nghĩa trong `hierachain/config/serialization.py`.
 
 *   **resolve_cid**: Nếu `True`, SDK yêu cầu API giải quyết `details_cid`. API cần bật IPFS; nếu không, CID vẫn ở trạng thái chưa được giải quyết.
+
+#### `upload_payload(chain_name: str, details: Mapping[str, object], metadata: Mapping[str, object] | None = None) -> JSONObject`
+
+Yêu cầu API mã hóa `details` và lưu lên IPFS. Kết quả gồm `details_cid`, `details_nonce` và `details_metadata`, sẵn sàng đưa vào event.
 
 #### `get_node_status() -> NodeStatus`
 
@@ -68,28 +72,19 @@ Client kiểm tra digest của artifact và gửi challenge mới đến bên ph
 
 ### Ví dụ: Lưu trữ Off-chain (IPFS)
 
-Ví dụ này tải JSON đã mã hóa lên IPFS rồi gửi CID, nonce và metadata tới node phát triển chấp nhận event chưa ký. Trong production, hãy [ký request](api-ledger.md#signing-event-requests) trước khi gửi. Khi đọc với `resolve_cid=True`, API server tải và giải mã dữ liệu được tham chiếu. Bên tải lên và server phải dùng cùng khóa mã hóa IPFS.
+Ví dụ này yêu cầu API mã hóa và lưu payload JSON vào IPFS daemon của nó, rồi gửi event kèm `details_cid`, `details_nonce` và `details_metadata` nhận được tới node phát triển chấp nhận event chưa ký. Trong production, hãy [ký request](api-ledger.md#signing-event-requests) trước khi gửi. Khi đọc với `resolve_cid=True`, API server tải và giải mã dữ liệu được tham chiếu. API cần bật IPFS.
 
 ```python
-from hierachain.api.storage import create_ipfs_client_from_env
-
-with create_ipfs_client_from_env() as ipfs:
-    upload = ipfs.upload_json(
-        {"document_id": "LARGE-DOC-001", "pages": 24},
-        metadata={"content_type": "application/json"},
-    )
-
-nonce = upload.get("nonce")
-if nonce is None:
-    raise RuntimeError("Encrypted upload did not return a nonce")
+metadata = {"content_type": "application/json"}
 
 with HieraChainClient(config) as client:
+    reference = client.upload_payload(
+        "supply_chain", {"document_id": "LARGE-DOC-001", "pages": 24}, metadata,
+    )
     result = client.submit_event("supply_chain", {
         "entity_id": "LARGE-DOC-001",
         "event_type": "document_notarization",
-        "details_cid": upload["cid"],
-        "details_nonce": nonce,
-        "details_metadata": dict(upload.get("metadata", {})),
+        **reference,
     })
     print(result.event_id)
 ```

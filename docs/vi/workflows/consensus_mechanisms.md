@@ -8,18 +8,18 @@ icon: material/sync
 
 ## Lựa chọn runtime
 
-MainChain chọn `HRC_MAINCHAIN_CONSENSUS` và dùng `HRC_CONSENSUS_TYPE` khi chưa đặt biến chính. MainChain và Sub-Chain mặc định dùng PoA, đồng thuận nội bộ của từng node và chain. Chọn `proof_of_federation` làm loại đồng thuận riêng của chain còn là thử nghiệm và bị từ chối ở production ([Lớp liên kết PoF trên PoA](../consensus/pof-linking.md)). [Luồng chia sẻ PoF](../consensus/pof.md) chạy trên các Sub-Chain PoA.
+MainChain chọn `HRC_MAINCHAIN_CONSENSUS` và dùng `HRC_CONSENSUS_TYPE` khi chưa đặt biến chính. MainChain mặc định dùng PoA. Chọn `proof_of_federation` cho phép nhiều node cùng thống nhất một MainChain ([Lớp liên kết PoF trên PoA](../consensus/pof-linking.md)). Sub-Chain luôn dùng PoA. [Luồng chia sẻ PoF](../consensus/pof.md) chạy trên các Sub-Chain PoA.
 
 ## So sánh triển khai
 
 | Thuộc tính | PoA | Lớp liên kết PoF trên PoA |
 |------------|-----|-----|
-| Runtime hierarchy | Mặc định MainChain/Sub-Chain | Chọn federation rõ ràng |
-| Signer finalization | Authority đã đăng ký | Validator đã đăng ký; validation buộc đúng leader nếu bật rotation |
+| Nơi dùng | MainChain (mặc định) và mọi Sub-Chain | MainChain, khi được chọn |
+| Leader không hoạt động | Một writer duy nhất; người vận hành thay thế | Thành viên kế tiếp thay sau lượt 10 giây |
+| Signer finalization | Authority đã đăng ký | Thành viên đang tới lượt; quorum bỏ phiếu trước khi block được chốt |
 | Interval mặc định | 0.0 giây | 5.0 giây |
 | Kiểm tra giãn cách timestamp | Ít nhất nửa interval dương | Ít nhất 80% interval (mặc định 4 giây) |
-| Thành viên | Ít nhất một authority | `min_validators=3` để tạo block |
-| ZK | Xác minh tùy chọn dùng chung | Xác minh tùy chọn dùng chung |
+| Thành viên | Ít nhất một authority | Ít nhất ba thành viên; từ bốn trở lên để chịu được một node dừng |
 
 ## Ordering và độ bền dữ liệu
 
@@ -31,21 +31,15 @@ Khi dừng Ordering, bước chờ giãn cách block kết thúc và event đã 
 
 ## Xác minh liên kết PoF
 
-`get_current_leader(index)` dùng danh sách validator đã sắp xếp và `index % count`. `validate_block()` kiểm tra cấu trúc, liên kết previous-hash, tính liên tục của height, giãn cách timestamp với khoảng cách tối đa giữa các timestamp của block (mặc định 3600 giây), số validator tối thiểu, identity leader, chữ ký leader trên payload dựng lại trước finalization, và bước ZK tùy chọn dùng chung. Kiểm tra quorum đếm các endorsement hợp lệ khác nhau với ngưỡng `floor(2n/3)+1` trên thành viên có hiệu lực tại height của block, và endorsement đầu tiên phải đến từ leader của height. Một endorsement không hợp lệ không còn làm mất hiệu lực một quorum hợp lệ khác; endorsement giả bị loại trong lúc thu thập, và endorsement thứ hai cho một block khác ở cùng height bị từ chối. Finalize thiếu đường leader/khóa/quorum hợp lệ sẽ gây lỗi thay vì tạo block chưa ký. Chữ ký endorsement dùng định dạng thông điệp có phiên bản, còn chữ ký định dạng cũ chỉ được chấp nhận khi đặt `HRC_POF_ALLOW_LEGACY_SIGNATURES=true` cho các block lịch sử. Class này chưa triển khai failover leader tự động.
+`get_current_leader(index, view)` dùng danh sách validator đã sắp xếp và `(index + view) % count`, với view là số lượt 10 giây đã qua kể từ block trước. `validate_block()` kiểm tra cấu trúc, liên kết previous-hash, tính liên tục của height, giãn cách timestamp, timestamp không vượt đồng hồ cục bộ quá 300 giây (`max_clock_drift_seconds`), số validator tối thiểu, identity leader và chữ ký leader trên payload dựng lại trước finalization. Kiểm tra quorum đếm các endorsement hợp lệ khác nhau với ngưỡng `floor(2n/3)+1` trên thành viên có hiệu lực tại height của block, và endorsement đầu tiên phải đến từ leader của lượt đó. Một endorsement không hợp lệ không còn làm mất hiệu lực một quorum hợp lệ khác, và endorsement giả bị loại trong lúc thu thập. Block đã niêm phong còn cần hai vòng phiếu đủ quorum mới được chốt. Finalize thiếu đường leader/khóa/quorum hợp lệ sẽ gây lỗi thay vì tạo block chưa ký. Chữ ký endorsement dùng định dạng thông điệp có phiên bản, còn chữ ký định dạng cũ chỉ được chấp nhận khi đặt `HRC_POF_ALLOW_LEGACY_SIGNATURES=true` cho các block lịch sử.
 
 Đăng ký khóa công khai Ed25519 hợp lệ cho từng validator. Khóa là bắt buộc và phải duy nhất trong federation; thay đổi thành viên áp dụng từ một height tường minh và không ghi lại các height trước đó. Xem [Lớp liên kết PoF trên PoA](../consensus/pof-linking.md) để biết cấu hình selector và validator.
-
-## Giới hạn ZK
-
-`HRC_ENABLE_ZK_PROOFS=false` tắt kiểm tra ZK dùng chung. Nếu bật, xử lý proof thiếu còn phụ thuộc `HRC_ZK_REQUIRED_MAINCHAIN`. Bộ xác minh liên kết PoF dùng cùng cấu hình ZK. Mock proof là fixture phát triển có thể tự tạo; tạo/xác minh `production` chưa triển khai. Block có chữ ký và Merkle anchor vẫn là các cơ chế toàn vẹn riêng.
 
 ## Cấu hình
 
 ```dotenv
 HRC_MAINCHAIN_CONSENSUS=proof_of_authority
 HRC_BLOCK_INTERVAL=0.0
-HRC_ENABLE_ZK_PROOFS=false
-HRC_ZK_REQUIRED_MAINCHAIN=false
 ```
 
 Triển khai liên kết PoF mặc định dùng `block_interval` 5 giây trên instance. `HRC_BLOCK_INTERVAL` điều khiển giãn cách PoA.

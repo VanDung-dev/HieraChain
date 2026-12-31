@@ -10,7 +10,7 @@ This page describes security mechanisms at the architectural level and how they 
 
 ## Main security pillars
 
-The defense is organized into six coordinated areas:
+The defense is organized into five coordinated areas:
 
 * Authorization and access control:
 
@@ -19,11 +19,12 @@ The defense is organized into six coordinated areas:
 
 * Logging and integrity:
 
-    * `hierachain/security/secure_logging.py` writes structured JSON logs and masks sensitive named fields; it has no tamper-verification mechanism.
+    * `hierachain/config/secure_logging.py` writes structured JSON logs and masks sensitive named fields; it has no tamper-verification mechanism.
 
 * Fault tolerance and integrity:
 
-    * Journal durability and chain rehydration are covered by the journal and hierarchical modules. There is no `security/resource_guard.py` or `security/integrity.py`; those paths were removed or never existed.
+    * `hierachain/core/block_verifier.py` checks block hashes, links and trusted signatures when the ledger loads and commits.
+    * `hierachain/journal/` keeps accepted events durable, and `hierachain/hierarchical/hierarchy_manager/recovery.py` restores and verifies the stored history at startup.
 
 * Input sanitization:
 
@@ -31,19 +32,17 @@ The defense is organized into six coordinated areas:
 
 * Encryption and keys:
 
-    * `hierachain/security/{key_provider.py, identity_loader.py}` provide Ed25519 key provisioning and node identity loading, `key_manager.py` manages API-key lifecycle and revocation, and `FileVaultProvider` (Fernet/PBKDF2, dev only) lives in `key_provider.py`. There is no `key_backup_manager.py` or `certificate.py` and no mTLS.
+    * `hierachain/core/identity_loader.py` loads the node identity and the trusted block keys.
+    * `hierachain/security/key_provider.py` holds the Ed25519 key providers, including `FileVaultProvider` (Fernet/PBKDF2, development only).
+    * `hierachain/security/key_manager.py` manages API-key lifecycle and revocation.
 
-* Decentralized zero-knowledge proofs:
-
-    * `hierachain/security/zk_prover.py` and `hierachain/security/verify/zk_verifier.py` provide development mocks. Production ZK proving/verifying is unimplemented.
-
-Authentication, CORS and rate limits are configured in `hierachain/config/settings.py`. HieraChain does not add an HSTS header; configure it at the HTTPS reverse proxy.
+Authentication, CORS and rate limits are configured in `hierachain/config/settings.py`. HieraChain does not add an HSTS header and does not do mutual TLS; configure TLS and HSTS at the HTTPS reverse proxy.
 
 ## System integration
 
 * API Server (`hierachain/api/server.py`) uses payload/rate-limit middleware, `CORSMiddleware` and `APIKeyVerifier` when authentication is enabled. There is no CPU/RAM guard on every request.
 * API-key authentication and scopes apply at HTTP handlers. Direct Python calls require a trusted caller and do not pass through HTTP middleware.
-* Secure logging: `security/secure_logging.py` and `security/sanitization.py` reduce leakage of sensitive data.
+* Secure logging: `hierachain/config/secure_logging.py` and `hierachain/security/sanitization.py` reduce leakage of sensitive data.
 
 ## Related configuration (excerpt)
 
@@ -70,7 +69,7 @@ sequenceDiagram
 ```
 
 1. Payload/rate limits and API-key verification run at the API; scope/role checks depend on the route. Redis rate-limit errors return 503 for non-exempt requests.
-2. Signed blocks are verified against trusted keys. ZK checks apply when enabled; mocks do not prove business correctness.
+2. Signed blocks are verified against trusted keys.
 
 ## Related
 

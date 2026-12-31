@@ -125,7 +125,7 @@ Crypto fixtures sign events and blocks and provide a trusted public key. Their b
 STRESS_TIMEOUT=120 bash docker/hierachain.sh stress docker --reuse --duration 15
 ```
 
-An HTTP 200 from `/api/ledger/health` confirms liveness; `/api/ledger/ready` checks hierarchy recovery. Stress readiness uses `/api/ledger/ready` without falling back to liveness; node polling shares its timeout across requests, without automatic HTTP retries. Chain setup requires every configured node, and poison setup probes each node once. Failed hierarchy bootstrap closes its storage pool, coordinator journal, and any started sub-chains. Concurrent bootstrap requests receive HTTP 503 immediately; failed attempts have a five-second retry cooldown. The signed event envelope permits its top-level `sender` field while business content still follows terminology checks; signature validation remains required by the admin API. Ordering startup validates persisted block links before replaying the journal. A `Chain link BROKEN` error requires recovery from trusted data or an explicitly approved reset of disposable test data. Rebuilding an image does not repair persisted blocks. Sub-chain startup waits for journal replay to finish, without cancelling a valid backlog after ten seconds; processor failure or shutdown still aborts bootstrap. Sub-chain rehydration updates local state without rewinding the active orderer's block index or cache.
+An HTTP 200 from `/api/ledger/health` confirms liveness; `/api/ledger/ready` checks the database, disk, journals, ordering and recovery. Stress readiness uses `/api/ledger/ready` without falling back to liveness; node polling shares its timeout across requests, without automatic HTTP retries. Chain setup requires every configured node, and poison setup probes each node once. Failed hierarchy bootstrap closes its storage pool, coordinator journal, and any started sub-chains. Concurrent bootstrap requests receive HTTP 503 immediately; failed attempts have a five-second retry cooldown. The signed event envelope permits its top-level `sender` field while business content still follows terminology checks; signature validation remains required by the admin API. Ordering startup validates persisted block links before replaying the journal. A `Chain link BROKEN` error requires recovery from trusted data or an explicitly approved reset of disposable test data. Rebuilding an image does not repair persisted blocks. Sub-chain startup waits for journal replay to finish, without cancelling a valid backlog after ten seconds; processor failure or shutdown still aborts bootstrap. Sub-chain rehydration updates local state without rewinding the active orderer's block index or cache.
 
 Sub-chain blocks complete consensus, respect its minimum block interval, and receive the trusted header signature before the orderer saves them. The consumer validates and applies these committed blocks without changing their index, hash, events or signature, and never writes them again. Consensus or storage failure cannot advance the commit queue or block index. Concurrent consumer and flush calls drain the queue in order. HTTP consensus throughput checks wait up to 120 seconds for every accepted business event to commit, excluding the PoA consensus event in each new block. Throughput includes this drain time, so subsequent restart tests inherit no backlog from a passing throughput test. Recovery still requires the restarted node to become ledger-ready within 60 seconds; they exercise independent PoA ledgers and do not prove replicated consensus or automatic failover.
 
@@ -199,7 +199,7 @@ The `scripts/` directory contains utility tools.
 python -m scripts.static_analysis
 
 # Export results to file
-python -m scripts.static_analysis --output analysis_report.json
+python -m scripts.static_analysis --format json --output analysis_report.json
 ```
 
 ### Security Auditing & Code Scanning
@@ -226,13 +226,7 @@ Automated security checks across codebase and dependencies:
     uv run pip-audit --strict
     ```
 
-* **Bandit CI gate** (high-severity findings block the job):
-
-    ```bash
-    uv run --frozen --extra dev bandit -r hierachain/ -lll
-    ```
-
-The Bandit CI job also stores a full JSON report, including medium- and low-severity findings. The existing [CodeQL workflow](../../../.github/workflows/codeql.yml) provides additional Python security analysis. Bandit replaces the local Semgrep dependency; its rules do not provide identical coverage. Review findings against the source before treating them as confirmed vulnerabilities.
+Run both tools yourself; CI does not. The CodeQL workflow (`.github/workflows/codeql.yml`) analyzes the Python code in CI. Review findings against the source before treating them as confirmed vulnerabilities.
 
 ### Benchmarking
 
@@ -256,16 +250,16 @@ The Bandit CI job also stores a full JSON report, including medium- and low-seve
     python -m scripts.verify_storage
     ```
 
-## Pytest Configuration (excerpt from `pyproject.toml`)
+## Pytest Configuration (excerpt from `pytest.ini`)
 
-* `testpaths = ["tests/unit", "tests/integration", "tests/scenarios"]`
-* `python_files = "test_*.py"`
-* `python_classes = "Test*"`
-* `python_functions = "test_*"`
+* `testpaths`: `tests/unit`, `tests/integration`, `tests/scenarios`
+* `asyncio_mode = auto`
+* `addopts = --import-mode=importlib`
 * Markers:
 
     * `critical`, `high`, `medium`, `low`
-    * `integration`, `recovery`, `stress`
+    * `integration`, `recovery`, `stress`, `slow`
+    * `security`, `advanced`, `docker`
 
 ## Running by Marker Example
 

@@ -16,7 +16,7 @@ This module provides PoA consensus and local event ordering. It also provides th
 |:----------|:---------|:----------|
 | Ordering Service | Journals, queues, certifies and batches local events; signs and persists blocks before queueing them for the consumer | [Ordering](../consensus/ordering.md) |
 | PoA | Checks registered authority membership, block signatures and optional timestamp spacing | [PoA](../consensus/poa.md) |
-| PoF linking | Checks membership effective at the block height, the scheduled leader and its endorsement; quorum counts distinct valid endorsements over that membership. | [PoF Linking Layer over PoA](../consensus/pof-linking.md) |
+| PoF linking | Replaces an unavailable leader after its slot and makes a block final only after a quorum has voted. Checks membership effective at the block height, the scheduled leader and its endorsement; quorum counts distinct valid endorsements over that membership. | [PoF Linking Layer over PoA](../consensus/pof-linking.md) |
 
 Ordering recovery uses a local durable journal. It does not elect a replicated orderer cluster or provide automatic service failover.
 
@@ -36,12 +36,12 @@ The submission ID acknowledges journal/queue acceptance. The consumer validates 
 
 ## Hierarchy configuration
 
-MainChain and Sub-Chains default to PoA. Set `HRC_MAINCHAIN_CONSENSUS` or its fallback `HRC_CONSENSUS_TYPE` for MainChain. PoF can also be selected as a chain's own consensus type through `proof_of_federation`, including through a Sub-Chain's Python `config`; this is experimental and rejected in production.
+MainChain defaults to PoA, and Sub-Chains always use it. Set `HRC_MAINCHAIN_CONSENSUS` or its fallback `HRC_CONSENSUS_TYPE` to `proof_of_federation` when several nodes must agree on one MainChain.
 
 Provision a complete signing identity and trusted block keys before creating chains. PoF linking verification also needs a mandatory, unique public key per validator, with membership effective from its configured height. See [PoF Linking Layer over PoA](../consensus/pof-linking.md), [Consensus mechanisms](../workflows/consensus_mechanisms.md) and [Quickstart](../getting-started/quickstart.md).
 
 ## Related
 
 * [Hierarchical module](./hierarchical.md)
-* [Network](./network.md)
+* [Remote proof anchor](../workflows/proof-anchoring.md)
 * [Error mitigation](./journal.md)

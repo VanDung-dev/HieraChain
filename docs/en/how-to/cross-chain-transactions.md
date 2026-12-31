@@ -15,7 +15,7 @@ icon: material/swap-horizontal
 - **`PENDING`**: The coordinator has created the transaction.
 - **`PREPARED`**: Both participants accepted the prepare request; no commit decision has been made yet.
 - **`IN_DOUBT`**: The coordinator cannot confirm completion. Before a durable COMMIT decision it retries abort; after that decision it retries commit.
-- **`COMMITTED`**: Both participants acknowledged that their operation events were fsynced to their ordering journals. Block finalization may still be running asynchronously.
+- **`COMMITTED`**: Both participants found their start and completion events in durable blocks.
 - **`ROLLED_BACK`**: Both participants acknowledged abort before any durable COMMIT decision.
 - **`FAILED`**: The transaction could not start, for example because a named chain is missing or does not support 2PC.
 
@@ -24,12 +24,14 @@ icon: material/swap-horizontal
 1. The coordinator fsyncs a `begin` record before preparing either participant.
 2. It prepares the source and destination, then fsyncs a `prepared` record.
 3. It fsyncs the COMMIT decision before calling either participant's `commit_transaction()`.
-4. Each participant acknowledges only after its transaction-tagged start and completion events have been accepted by its ordering journal.
+4. Each participant submits its transaction-tagged start and completion events and acknowledges only after durable blocks contain both. Until then the transaction is `IN_DOUBT` and the coordinator keeps retrying.
 5. After both acknowledgments, the coordinator fsyncs `committed` and exposes `COMMITTED`.
 
 If prepare fails, the coordinator attempts abort on both participants. It reports `ROLLED_BACK` only if both return `True`; otherwise it records `IN_DOUBT` and retries abort later. After a durable COMMIT decision, it never calls rollback. A failed commit remains `IN_DOUBT` and is retried forward.
 
 ## Initiate an operation
+
+REST clients use [`POST /api/ledger/cross-chain-operations`](../reference/api-ledger.md#cross-chain-operations). In Python:
 
 Use the `HierarchyManager` coordinator so its durable journal and recovery state remain shared:
 
@@ -57,6 +59,6 @@ The coordinator retries durable decisions at startup and when participants are r
 hierarchy_manager.transaction_manager.retry_pending()
 ```
 
-Persisted chains named by unresolved 2PC records are restored as `DomainChain` participants. Other persisted chains remain generic `SubChain` instances. Registration is single-shot: calling `create_sub_chain()` for an existing generic chain returns `False` instead of promoting it, so a domain participant must be created under its final name and kind from the start.
+Chains stored as domain chains come back as `DomainChain` participants after a restart, and so does any chain named by an unresolved 2PC record. A chain that was registered as generic stays a generic `SubChain`: `create_sub_chain()` returns `False` for an existing name instead of promoting it, so create a participant as a domain chain from the start.
 
 After a durable COMMIT, the coordinator's `prepared` record confirms both participants validated the payload before the decision. Recovery restores participant input from that payload and skips operation events already marked in the ordering journal, so it does not depend on volatile entity registries being restored.

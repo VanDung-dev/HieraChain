@@ -22,7 +22,7 @@ HieraChain chia storage thành các lớp để cân bằng giữa độ bền v
 
     ---
 
-    __File__: `hierachain/state/world_state.py` (`WorldState.get_entity_state()`)
+    __File__: `hierachain/hierarchical/world_state.py` (`WorldState.get_entity_state()`)
 
     * Lưu trạng thái hiện tại của entity suy ra từ block đã finalize.
     * Cập nhật khi áp dụng các block đã chốt. Áp dụng lại block có cùng chỉ số và hash giữ nguyên trạng thái chiếu. Merkle root của trạng thái chiếu dùng để chẩn đoán.
@@ -32,17 +32,17 @@ HieraChain chia storage thành các lớp để cân bằng giữa độ bền v
 
     ---
 
-    __File__: `hierachain/adapters/database/sqlite_adapter.py`, `postgres_adapter.py`, `redis_adapter.py`, `sqlite_schema.py`/`postgres_schema.py`
+    __File__: `hierachain/adapters/database/sqlite_adapter.py`, `postgres_adapter.py`, `redis_ledger.py`, `sqlite_schema.py`/`postgres_schema.py`
 
-    * **SQLite/Postgres** qua `SQLBase` + `init_database_schema()` (các bảng `chains`, `blocks`, `events`, `proofs`, `chain_state`; index composite).
+    * **SQLite/Postgres** qua `SQLBase` + `init_database_schema()` (bảng SQL thuần và index composite).
     * **Redis**: `RedisLedgerAdapter` trong `hierachain/adapters/database/redis_ledger.py` lưu block hierarchy đã ký trong list append-only. `HierarchyManager` và orderer Sub-Chain chọn adapter này với `HRC_STORAGE_BACKEND=redis` sau khi kiểm tra persistence. `RedisStorageAdapter` vẫn phục vụ indexing phụ trợ và các helper registry.
-    * **Memory**: `HRC_STORAGE_BACKEND=memory` cho test. Không có File Adapter tích hợp sẵn. Log Parquet công bố snapshot active bền dữ liệu tối đa 1.024 bản ghi; segment đã đóng giữ bất biến trong `<path>.segments` và đọc bằng `read_parquet_log()` (bao gồm log legacy chỉ có một tệp); event journal dùng Arrow IPC append-only (`journal/journal.py`), không dùng để lưu chain.
+    * **Memory**: `HRC_STORAGE_BACKEND=memory` cho test. Log Parquet công bố snapshot active bền dữ liệu tối đa 1.024 bản ghi; segment đã đóng giữ bất biến trong `<path>.segments` và đọc bằng `read_parquet_log()` (bao gồm log legacy chỉ có một tệp); event journal dùng Arrow IPC append-only (`hierachain/journal/journal.py`), không dùng để lưu chain.
 
 *   :material-cloud-sync:{ .lg .middle } __Off-chain Storage (IPFS)__
 
     ---
 
-    __File__: `api/storage/ipfs_client.py`
+    __File__: `hierachain/api/storage/ipfs_client.py`
 
     * Lưu payload lớn như tài liệu và chi tiết event.
     * Lưu CID, nonce mã hóa và metadata xác thực tùy chọn trong event trên chuỗi để server có thể tải và giải mã chi tiết ngoài chuỗi.
@@ -66,7 +66,7 @@ graph TD
 
 ## Mô hình dữ liệu cốt lõi
 
-Không có `models.py` hay `BlockModel`/`EventModel` kiểu SQLAlchemy. Bảng được tạo bằng SQL thuần trong `sqlite_schema.py`/`postgres_schema.py:init_database_schema()` với `chains`, `blocks`, `events`, `proofs`, `chain_state`. `Block` và `Blockchain` là class Python thuần trong `hierachain/core/`.
+`init_database_schema()` trong `sqlite_schema.py` và `postgres_schema.py` tạo bảng bằng SQL thuần: `chains`, `blocks`, `events`, `proofs`, `chain_state`, `channel_ledger_heads` và `channel_ledger_records`. `Block` và `Blockchain` là class Python thuần trong `hierachain/core/`.
 
 ---
 

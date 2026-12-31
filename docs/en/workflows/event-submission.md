@@ -115,7 +115,7 @@ event = {
 | Journal, queue, and order | `OrderingService.receive_event()` | `hierachain/consensus/ordering/service.py` |
 | Certify and batch events | `OrderingProcessor` and `BlockBuilder.add_event()` | `hierachain/consensus/ordering/processor.py`, `hierachain/consensus/ordering/block_builder.py` |
 | Build and commit ordering block | `OrderingBlockManager.create_block_async()` / `commit_block()` | `hierachain/consensus/ordering/block_manager.py` |
-| Apply persisted Sub-Chain block | `_process_and_finalize_single_block()` | `hierachain/hierarchical/sub_chain/block.py` |
+| Apply persisted Sub-Chain block | `_process_and_finalize_single_block()` | `hierachain/hierarchical/sub_chain/base.py` |
 | Storage adapters | Database adapters | `hierachain/adapters/database/` |
 
 ## Related

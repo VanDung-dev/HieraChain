@@ -41,4 +41,4 @@ The issuer channel stores signed control records and their digests. Clinical dat
 
 ## PoF linking layer
 
-This page covers the sharing workflow. The separate [PoF Linking Layer over PoA](./pof-linking.md) connects PoA nodes through rotating-leader endorsements and quorum checks added on top of each node's PoA-signed blocks. Production uses PoA as the internal chain consensus of each node and enables this sharing workflow over PoA Sub-Chains through `HRC_FEDERATION_CHANNEL`.
+This page covers the sharing workflow. The separate [PoF Linking Layer over PoA](./pof-linking.md) lets several nodes agree on one MainChain. Sub-Chains always use PoA, and this sharing workflow runs over them when `HRC_FEDERATION_CHANNEL` is set.

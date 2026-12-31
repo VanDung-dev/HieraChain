@@ -21,7 +21,7 @@ This page provides a checklist and quick diagnostic steps for common errors when
 
 ## 401/403 when calling API
 
-* Production requires `settings.AUTH_ENABLED=True`. Protected routes need an API key with the required scope; health/status routes may be exempt. Check a protected route:
+* Production requires `settings.AUTH_ENABLED=True`. Protected routes need an API key with the required scope; only the health and ready routes work without a key. Check a protected route:
 
     ```bash
     curl -H "X-API-Key: <your-key>" http://localhost:2661/api/ledger/chains
@@ -42,7 +42,8 @@ This page provides a checklist and quick diagnostic steps for common errors when
     ```
 
 * REST `details` is a JSON object and preserves supported typed values in the canonical event payload. Arrow's `details` metadata column is a string projection; it does not replace the original payload.
-* The API request model has no timestamp field, and the event builder sets the timestamp from server time. A client-supplied timestamp is not used.
+* `timestamp` and `event_id` are optional. The server uses its own time when `timestamp` is absent, and creates an ID when `event_id` is absent. Send both to make a retry safe.
+* Production also requires `sender` and `signature`; an unsigned event returns HTTP 422.
 
 ## Cannot create a Sub-Chain
 
@@ -66,7 +67,8 @@ This page provides a checklist and quick diagnostic steps for common errors when
 
 ## Poor performance / 503 Service Unavailable
 
-* Inspect API payload/rate limits, Redis failures, ordering event-pool limits and storage error logs. The API has no CPU/RAM `ResourceGuardMiddleware`.
+* Call `/api/ledger/ready` and read `checks` to see which of the database, disk, journals, ordering or recovery is failing.
+* Inspect API payload/rate limits, Redis failures, ordering event-pool limits and storage error logs.
 * Check API rate limits and CORS in `settings.py`; configure HSTS at the HTTPS proxy.
 * Reduce event batch sizes; tune existing cache instances only after profiling their usage.
 
@@ -75,9 +77,9 @@ This page provides a checklist and quick diagnostic steps for common errors when
 * Check environment variables:
 
   * `DATABASE_URL` (SQLite/PostgreSQL)
-  * `REDIS_HOST`, `REDIS_PORT`, `REDIS_DB`
+  * `HRC_REDIS_HOST`, `HRC_REDIS_PORT` (`REDIS_HOST`, `REDIS_PORT`), `REDIS_DB`
 
-* Set `HRC_STORAGE_BACKEND=memory` only for isolated tests; it does not retain ledger data. Use `sqlite` or `postgres` for durable signed-block storage.
+* Set `HRC_STORAGE_BACKEND=memory` only for isolated tests; it does not retain ledger data. Use `sqlite`, `postgres` or `redis` for durable signed-block storage. The Redis server needs AOF with fsync on every write and the `noeviction` policy; startup fails otherwise.
 
 ## business endpoints return errors
 
@@ -90,10 +92,10 @@ This page provides a checklist and quick diagnostic steps for common errors when
 
 ## Signatures/keys
 
-* Check the public key is 64‑hex (Ed25519) when configuring node identity (`security/identity_loader.py`).
-* Use `security/security_utils.py` to generate test key pairs.
+* Check the public key is 64‑hex (Ed25519) when configuring node identity (`hierachain/core/identity_loader.py`).
+* Use `hrc key generate` to generate test key pairs.
 
 ## Logging and auditing
 
-* Set the appropriate log level, see `settings.LOG_LEVEL`.
-* Logging and auditing are provided by `security/secure_logging.py`; no separate audit archive exists.
+* The environment decides the log level: `DEBUG` in development and test, `WARNING` in production. `HRC_LOG_FORMAT=json` selects JSON lines.
+* Logging and auditing are provided by `hierachain/config/secure_logging.py`; no separate audit archive exists.

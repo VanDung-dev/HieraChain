@@ -19,7 +19,7 @@ Chúng tôi sử dụng quy trình Fork & Pull tiêu chuẩn:
 2. Clone bản fork về máy cá nhân:
 
     ```bash
-    git clone https://github.com/VanDung-dev/HieraChain.git
+    git clone https://github.com/<your-username>/HieraChain.git
     cd HieraChain
     ```
 

@@ -36,18 +36,22 @@ print(settings.AUTH_ENABLED)
 
 * `HRC_API_HOST` (mặc định: `localhost` ở dev, `127.0.0.1` ở production)
 * `HRC_API_PORT` (mặc định: `2661`)
+* `HRC_API_TIMEOUT_KEEP_ALIVE` (mặc định: `15` giây): thời gian giữ một kết nối nhàn rỗi.
+* `HRC_API_LIMIT_CONCURRENCY` (mặc định: `500`): số kết nối đồng thời tối đa; kết nối vượt mức nhận HTTP 503.
+* `HRC_API_SSL_CERTFILE`, `HRC_API_SSL_KEYFILE` (mặc định: rỗng): phục vụ HTTPS trực tiếp, ví dụ giữa các thành viên PoF trong mạng riêng. Endpoint công khai nên kết thúc TLS tại reverse proxy.
 * `API_VERSION` (hằng số: `ledger`; các route business/admin có tiền tố riêng)
 
 ### Đồng thuận và blockchain
 
-* `HRC_CONSENSUS_TYPE` / `HRC_MAINCHAIN_CONSENSUS` (alias, mặc định: `proof_of_authority`). `proof_of_federation` là loại đồng thuận riêng của chain còn thử nghiệm và bị từ chối ở production. [Lớp liên kết PoF trên PoA](../consensus/pof-linking.md)
+* `HRC_MAINCHAIN_CONSENSUS` (mặc định: `proof_of_authority`; đọc `HRC_CONSENSUS_TYPE` khi biến này không được đặt). `proof_of_federation` chỉ áp dụng cho MainChain và cho phép nhiều node cùng thống nhất chain này, ở mọi môi trường. [Lớp liên kết PoF trên PoA](../consensus/pof-linking.md)
 * `HRC_FEDERATION_CHANNEL` (mặc định: rỗng). Đặt ID của channel lưu bền vững dành riêng cho bên phát hành để bật công bố và cấp quyền PoF. Luồng chia sẻ sử dụng các Sub-Chain PoA. [Thiết lập PoF](../consensus/pof.md)
-* `HRC_POF_VALIDATORS` (chỉ liên kết PoF): đối tượng JSON lấy validator ID làm khóa; mỗi mục yêu cầu một `public_key` Ed25519 duy nhất dạng hex và có thể đặt `base_url` cùng trường `transport_token` tùy chọn riêng theo peer. Khóa công khai thiếu hoặc trùng bị từ chối. [Lớp liên kết PoF trên PoA](../consensus/pof-linking.md)
+* `HRC_POF_VALIDATORS` (chỉ liên kết PoF): đối tượng JSON lấy validator ID làm khóa; mỗi mục yêu cầu một `public_key` Ed25519 duy nhất dạng hex và có thể đặt `base_url` cùng trường `transport_token` tùy chọn riêng theo peer. Khóa công khai thiếu hoặc trùng bị từ chối. Production yêu cầu ít nhất ba thành viên và `base_url` cho từng thành viên khác. ID các thành viên được lưu cùng ledger, và node có danh sách khác sẽ từ chối khởi động. [Lớp liên kết PoF trên PoA](../consensus/pof-linking.md)
 * `HRC_POF_TRANSPORT_TOKEN` (chỉ liên kết PoF): credential truyền tải dự phòng dùng khi mục validator không có `transport_token`; credential riêng theo peer chỉ có phạm vi cho mục leader của node nhận hoặc mục leader đang yêu cầu. URL peer dùng HTTP thường bị từ chối trừ loopback.
+* `HRC_POF_TLS_CA_FILE` (chỉ liên kết PoF, tùy chọn): file chứng chỉ CA dùng để xác minh chứng chỉ HTTPS của các thành viên khác. Khi không đặt, dùng bộ CA mặc định.
 * `HRC_POF_ALLOW_LEGACY_SIGNATURES` (mặc định: `false`). Khi là `true`, xác minh PoF chấp nhận chữ ký thô cũ trên block hash cho dữ liệu lịch sử và ghi log cảnh báo; chỉ dùng khi chuyển đổi, vì chữ ký endorsement có phiên bản là định dạng mặc định.
 * `HRC_BLOCK_INTERVAL` (mặc định `0.0` giây) đặt giãn cách bổ sung cho PoA. Khi interval dương, bước xác minh yêu cầu ít nhất nửa khoảng giãn cách này. Ordering của Sub-Chain mặc định dùng `block_size=50` và `batch_timeout=1.0` giây.
-* Gọi `HierarchyManager.configure_auto_proof_submission(enabled, interval=60.0)` để cấu hình gửi proof tự động. Tính năng mặc định tắt.
-* `HRC_VALIDATOR_IDENTITY`: đường dẫn tệp danh tính nút đầy đủ (mặc định: `validator_key.json`). Tệp phải có ID nút/MSP, khóa ký riêng/công khai và khóa truyền tải riêng/công khai; đầu ra hai trường của `hrc key generate` chưa đủ. Xem [Khởi động nhanh](../getting-started/quickstart.md).
+* Gọi `HierarchyManager.configure_auto_proof_submission(enabled, interval=60.0)` để thay đổi việc gửi proof tự động khi đang chạy. `HRC_AUTO_PROOF_SUBMISSION` đặt trạng thái ban đầu.
+* `HRC_VALIDATOR_IDENTITY`: đường dẫn tệp danh tính nút (mặc định: `validator_key.json`) gồm ID nút, ID MSP và khóa ký riêng/công khai. `hrc key generate --node-id <id>` ghi tệp này; đầu ra hai trường khi không có `--node-id` là chưa đủ. Xem [Khởi động nhanh](../getting-started/quickstart.md).
 * `HRC_BLOCK_TRUSTED_KEYS_FILE`: file JSON bắt buộc ánh xạ `creator_id` tới public key Ed25519 dạng hex. Khóa ký block trong `HRC_VALIDATOR_IDENTITY` phải khớp mục tương ứng. Thiếu file hoặc khóa không khớp sẽ chặn chain/API khởi động. Mọi block, kể cả genesis, đều cần chữ ký tin cậy. Chain cũ có block không ký cần được di chuyển dữ liệu trước khi khởi động.
 * Để xoay khóa ký block định kỳ, đặt cả `block_signing_key_id` và `block_signing_key` trong tệp danh tính. Trường sau chứa khóa riêng Ed25519 dạng hex. Thêm ID mới và khóa công khai tương ứng vào tệp trust trước khi xoay khóa. Giữ các khóa công khai của block lịch sử để xác thực toàn bộ khi khởi động. Block mới dùng ID đã cấu hình làm `creator_id`, còn node và federation giữ danh tính và khóa ký hiện có. Tệp thiếu cả hai trường tiếp tục dùng `node_id` và khóa ký hiện có cho block.
 
@@ -60,7 +64,8 @@ print(settings.AUTH_ENABLED)
   Khi không cấu hình URL cơ sở dữ liệu, MainChain dùng `hierachain.db` và orderer của mỗi Sub-Chain dùng `data/<chain>/hierachain.db`. Backend SQL được chọn và URL cơ sở dữ liệu phải khớp nhau khi cấu hình cả hai.
 * Với `HRC_STORAGE_BACKEND=memory`, hierarchy giữ registry trong bộ nhớ và mỗi orderer dùng một SQLite trong bộ nhớ riêng để lưu block. Ordering journal vẫn dùng tệp cục bộ. Dùng backend ledger bền vững để phục hồi sau khi tiến trình khởi động lại.
 * Cache theo instance: `AdvancedCache(max_size=10000, eviction_policy="lru")` nhận cấu hình riêng; `set(key, value, ttl=...)` đặt TTL cho entry. `KeyManager` dùng cache khóa/quyền riêng và `cache_ttl` (mặc định: `300` giây). `block_cache_size` của Ordering vẫn là key cấu hình service (mặc định: `100`), không phải thuộc tính `Settings`.
-* Cấu hình không dùng đã bỏ: `ADVANCED_CACHING_ENABLED`, `BLOCK_CACHE_SIZE`, `EVENT_CACHE_SIZE`, `ENTITY_CACHE_SIZE`, `BLOCK_CACHE_POLICY`, `EVENT_CACHE_POLICY`, `ENTITY_CACHE_POLICY`, `ENTITY_TTL` và `hierachain.core.cache.DEFAULT_CACHE_CONFIG`. Các tên này chưa từng điều khiển cache runtime; bỏ import/truy cập trực tiếp và cấu hình instance cache hoặc service thực sự sử dụng chúng.
+* `HRC_SNAPSHOT_INTERVAL_BLOCKS` (mặc định: `1000`): số block giữa hai snapshot projection có chữ ký của một Sub-Chain; `0` để tắt. Xem [Nạp lại trạng thái chuỗi](../workflows/chain-rehydration.md).
+* `HRC_MIN_FREE_DISK_MB` (mặc định: `100`): `/api/ledger/ready` báo lỗi khi thư mục dữ liệu còn ít chỗ trống hơn mức này.
 * DB: `DATABASE_URL` (fallback khi development: `postgresql://localhost:5432/hierachain`, không nhúng credential; không dựa vào fallback này trong production)
 * Redis: `HRC_REDIS_HOST` hoặc `REDIS_HOST` (`localhost`), `HRC_REDIS_PORT` hoặc `REDIS_PORT` (`6379`), `REDIS_DB` (`0`). Tên có tiền tố HRC được ưu tiên.
 
@@ -68,25 +73,24 @@ print(settings.AUTH_ENABLED)
 
 * `HRC_IPFS_ENABLED` (mặc định: `false`). Bật hoặc tắt IPFS cho dữ liệu lớn.
 * `HRC_IPFS_HOST` (mặc định: `/ip4/127.0.0.1/tcp/5001`). Địa chỉ daemon IPFS.
-* `HRC_IPFS_AUTO_PIN` (mặc định: `true`). Pin dữ liệu sau khi upload để không bị garbage collect.
 * `HRC_IPFS_TIMEOUT` (mặc định: `120` giây). Thời gian chờ tối đa cho thao tác IPFS.
 * `HRC_IPFS_ENCRYPTION_KEY`: bắt buộc với factory IPFS từ môi trường, gồm đúng 64 ký tự hex (32 byte). Giá trị thiếu hoặc không hợp lệ gây `IPFSError`. Các nút đọc cùng đối tượng đã mã hóa cần cùng khóa, nonce và metadata AAD; phải giữ khóa qua các lần khởi động lại.
 
-### Xử lý song song và tài nguyên
+### Tài nguyên của ordering
 
 * `HRC_EVENT_POOL_MAX_SIZE` (mặc định: `10000`) giới hạn hàng đợi event của ordering.
 
 ### Bảo mật và authentication
 
 * Authentication: `HRC_AUTH_ENABLED` (mặc định `false` ở dev/test và bắt buộc `true` ở production; đặt tường minh thành `false` sẽ chặn production khởi động)
-* `HRC_API_KEYS_FILE`: bắt buộc trong production. Đường dẫn tới file JSON chứa key không rỗng, đọc được; mỗi key dài ít nhất 32 ký tự và có `user_id` cùng danh sách `permissions` không rỗng. File được đọc khi tạo API app; thay đổi map key vẫn cần tạo lại từng node hoặc khởi động lại từng tiến trình chạy trực tiếp.
+* `HRC_API_KEYS_FILE`: bắt buộc trong production và được nạp ở mọi môi trường khi `HRC_AUTH_ENABLED=true`; ngoài production, thiếu file chỉ ghi cảnh báo. Tạo key bằng `hrc key create-api-key`. Đường dẫn tới file JSON chứa key không rỗng, đọc được; mỗi key dài ít nhất 32 ký tự và có `user_id` cùng danh sách `permissions` không rỗng. Server đang chạy tự đọc lại file khi file thay đổi, nên key được thêm, sửa hoặc xóa có hiệu lực từ request kế tiếp. Nếu file sau khi sửa bị thiếu, không hợp lệ hoặc không còn key nào hoạt động, server ghi log lỗi và giữ các key trước đó.
 * `HRC_API_KEY_REVOCATIONS_DB` (mặc định: `data/api_key_revocations.sqlite3`): lưu bền vững API key đã thu hồi và brute-force lockout cục bộ cho API production. Mọi worker trên một host phải dùng chung file ghi được và bền vững này.
 * `HRC_AUTH_STATE_REDIS_URL` (tùy chọn): khi đặt, API key revocation, brute-force lockout, chống replay nonce của secure-event và rate limit verify-identity dùng cùng Redis giữa các host. Cần cấu hình Redis persistence nếu trạng thái này phải tồn tại sau khi Redis khởi động lại. Lỗi backend sẽ từ chối request thay vì dùng trạng thái cục bộ.
 * `HRC_API_STATE_DB` (tùy chọn, mặc định: rỗng): khi đặt và `HRC_AUTH_STATE_REDIS_URL` rỗng, chống replay nonce của secure-event và rate limit verify-identity dùng file SQLite dùng chung này. Đây là lựa chọn nhiều worker trên một host; để rỗng sẽ dùng fallback bộ nhớ trong tiến trình.
   Profile Compose một writer đặt giá trị này thành `/app/data/api-state.sqlite3` trên volume của writer.
 * `HRC_API_KEY_LOCATION` (`header`), `HRC_API_KEY_NAME` (`X-API-Key`)
 * `HRC_PRIVATE_COLLECTION_KEY`: khóa bọc 32 byte dạng hex, bắt buộc cho private collection lưu bền vững. Giữ khóa ngoài cơ sở dữ liệu ledger và dùng chung cho các process mở cùng registry. Khi mở registry cũ, HieraChain tạo khóa collection mới và mã hóa lại các mục hiện có trước khi lưu registry đã chuyển đổi. Bản sao lưu trước khi chuyển đổi vẫn có thể chứa khóa cũ.
-* `HRC_MASTER_KEY_SOURCE=env` vẫn được chấp nhận như alias tương thích cho hành vi secret qua biến môi trường hiện có. Giá trị khác của `HRC_MASTER_KEY_SOURCE` và mọi `HRC_MASTER_KEY_FILE` không rỗng sẽ khiến cấu hình dừng với lỗi vì chưa có master-key provider thay thế. Điều này không thay đổi API `FileVaultProvider` riêng biệt.
+* Không có master-key provider: `HRC_MASTER_KEY_FILE` khác rỗng, hoặc `HRC_MASTER_KEY_SOURCE` khác `env`, khiến ứng dụng dừng khởi động với lỗi.
 * Bảo vệ brute-force:
     * `HRC_BF_MAX_FAILURES` (mặc định: `5`)
     * `HRC_BF_LOCKOUT_SECONDS` (mặc định: `900` = 15 phút)
@@ -112,7 +116,7 @@ HieraChain không thêm `Strict-Transport-Security`. Hãy cấu hình HSTS tại
 
 * `HRC_RATE_LIMIT` (`false` ở dev/test; `true` ở production)
 * `HRC_RATE_LIMIT_RPM` (mặc định: `100` requests/phút)
-* `HRC_RATE_LIMIT_BACKEND`: `memory` (đơn node) hoặc `redis` (đa node hoặc cluster).
+* `HRC_RATE_LIMIT_BACKEND` (mặc định: `memory`): `memory` đếm theo từng tiến trình; `redis` dùng chung bộ đếm giữa các tiến trình và node. Giới hạn áp dụng theo IP của client.
 * Với backend `redis`, lỗi và timeout Redis từ chối request không thuộc diện miễn trừ bằng HTTP 503 (fail-closed). Kiểm tra Redis chạy ngoài event loop của API.
 * Store replay/rate-limit của admin tách khỏi `HRC_RATE_LIMIT_BACKEND`: cấu hình `HRC_API_STATE_DB` hoặc `HRC_AUTH_STATE_REDIS_URL`. Nếu store đã cấu hình không khả dụng, secure-event và verify-identity trả HTTP 503 thay vì fallback về trạng thái cục bộ trong tiến trình.
 
@@ -123,21 +127,12 @@ HieraChain không thêm `Strict-Transport-Security`. Hãy cấu hình HSTS tại
 
 ### Zero-knowledge (ZK)
 
-* `HRC_ENABLE_ZK_PROOFS` (mặc định: `false`)
-* `HRC_ZK_MODE` (`mock` hoặc `production`, mặc định `mock`)
-* `HRC_ZK_VERIFICATION_KEY`, `HRC_ZK_PROVING_KEY`, `HRC_ZK_CIRCUIT` (đường dẫn file)
-* `HRC_ZK_REQUIRED_MAINCHAIN` (mặc định: `false`)
-
-Production từ chối khởi động khi `HRC_ENABLE_ZK_PROOFS=true` hoặc `HRC_ZK_REQUIRED_MAINCHAIN=true`. Chức năng tạo và xác minh proof production chưa khả dụng.
-
-Mock chỉ phục vụ phát triển. Khi `HRC_ENV=production`, khởi tạo `ZKProver` với `mode="mock"` gây `ZKProvingError`; tạo/xác minh `production` vẫn chưa triển khai. Bật flag hoặc cấu hình key/circuit không cung cấp backend production.
+Không có hệ thống zero-knowledge proof. `HRC_ENABLE_ZK_PROOFS=true` và `HRC_ZK_REQUIRED_MAINCHAIN=true` gây lỗi khi khởi động ở mọi môi trường; các biến `HRC_ZK_*` cũ khác bị bỏ qua.
 
 ### Đồng bộ trạng thái cross-level
 
-* `HRC_CROSS_LEVEL_SYNC` (mặc định: `true`)
-* `HRC_CROSS_LEVEL_BATCH` (mặc định: `100`)
-* `HRC_CROSS_LEVEL_TIMEOUT` (mặc định: `30.0` giây)
-* `HRC_AUTO_PROOF_SUBMISSION` (runtime mặc định `false`) cho phép Sub-Chain do `HierarchyManager` quản lý gửi proof đến hạn lên MainChain trong thời gian rảnh. Cấu hình Compose một writer bật chế độ này theo mặc định.
+* `HRC_CROSS_LEVEL_SYNC` (mặc định: `true`): neo proof của Sub-Chain lên MainChain của cùng node.
+* `HRC_AUTO_PROOF_SUBMISSION` (mặc định `true`) cho phép Sub-Chain do `HierarchyManager` quản lý gửi proof đến hạn lên MainChain trong thời gian rảnh. Đặt `false` để chỉ gửi proof khi được yêu cầu.
 * `HRC_PROOF_SUBMISSION_INTERVAL` (mặc định `60` giây) đặt khoảng cách tối thiểu giữa các lần tự gửi proof, đồng thời là chu kỳ đối chiếu sổ cái và neo sang nhân chứng. Dùng số nguyên dương. Block chỉ chứa xác nhận của anchor trước và metadata đồng thuận sẽ không kích hoạt thêm một anchor.
 * `HRC_REMOTE_MAINCHAIN_URL` (mặc định rỗng): URL gốc của MainChain bên ngoài dùng làm nhân chứng. Khi được đặt, mọi Sub-Chain do manager quản lý sẽ tự động neo sang đó, độc lập với `HRC_AUTO_PROOF_SUBMISSION`. Dùng HTTPS khi đi ra ngoài mạng tin cậy. Xem [Nhân chứng tự động và đối chiếu](../modules/cluster.md).
 * `HRC_REMOTE_MAINCHAIN_API_KEY` (mặc định rỗng): API key gửi tới nhân chứng; key cần quyền `proofs`.
@@ -147,15 +142,12 @@ Mock chỉ phục vụ phát triển. Khi `HRC_ENV=production`, khởi tạo `ZK
 
 Ứng dụng quản lý đồng bộ ERP và gửi event nghiệp vụ qua REST hoặc SDK. Xem [tích hợp Web2](../how-to/integrate-web2.md).
 
-### Thuộc tính không có hỗ trợ runtime
-
-`HRC_BLOCK_CREATION_MODE`, `HRC_BLOCK_MAX_WAIT_SEC`, `HRC_PARQUET_ROLL_INTERVAL`, `HRC_POSTGRES_SYNC_MODE` và `HRC_SQL_RETENTION_DAYS` không được `hierachain/config/settings.py` đọc; đặt chúng không có tác dụng. HieraChain không đổi batching, xoay Parquet, bật batch worker SQL hoặc xóa event cũ từ các tên này. Cấu hình batching trực tiếp trên ordering service/Sub-Chain.
-
 ### Logging
 
 * `LOG_LEVEL`: lớp môi trường được chọn cố định thuộc tính này ở `DEBUG` trong dev/test và `WARNING` trong production. Đặt biến môi trường `LOG_LEVEL` không ghi đè các giá trị của lớp.
 * `HRC_LOG_FORMAT`: `text` (mặc định) hoặc `json` (cho log tập trung như ELK/Loki).
-* `HRC_LOG_SQL_DETAIL` (mặc định: `false`; bật tường minh qua biến môi trường nếu cần)
+* `HRC_LOG_FILE` (mặc định: rỗng): ghi thêm log vào file xoay vòng này (10 MB mỗi file, giữ năm file cũ). Trong container, thiết lập này bị bỏ qua; log đi ra standard output.
+* `HRC_LOG_SQL_DETAIL` (mặc định: `false`)
 
 Các lệnh khởi động cấu hình Uvicorn riêng: `python -m hierachain` chọn `debug` khi settings có mức DEBUG và `info` trong các trường hợp còn lại; `hrc node start` dùng `info`. `HRC_LOG_FORMAT` điều khiển formatter của ứng dụng.
 
@@ -171,7 +163,7 @@ Thêm identity ký và bản đồ trusted key theo [Bắt đầu nhanh](../gett
 HRC_ENV=dev
 HRC_API_HOST=0.0.0.0
 HRC_API_PORT=2661
-HRC_CONSENSUS_TYPE=proof_of_authority
+HRC_MAINCHAIN_CONSENSUS=proof_of_authority
 HRC_AUTH_ENABLED=false
 HRC_CORS_ALLOW_ALL=true
 DATABASE_URL=postgresql://localhost:5432/hierachain

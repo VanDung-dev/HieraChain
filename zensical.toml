@@ -90,7 +90,6 @@ nav = [
     { "Use WebSocket" = "how-to/add-websocket.md" },
     { "Add/Customize Consensus" = "how-to/add-consensus.md" },
     { "Write Domain Contracts" = "how-to/write-domain-contracts.md" },
-    { "Run Demos" = "how-to/use-demos.md" },
     { "Secure Deployment" = "how-to/secure-deployment.md" },
     { Troubleshooting = "how-to/troubleshooting.md" },
     { "Disaster Recovery" = "how-to/disaster-recovery.md" },

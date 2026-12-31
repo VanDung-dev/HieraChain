@@ -12,7 +12,7 @@ The coordinator prepares both `DomainChain` participants, then fsyncs and reads 
 
 Before COMMIT is durable, the coordinator asks both participants to abort. It reports `ROLLED_BACK` after both acknowledge and it reads back the terminal rollback record. If either acknowledgement or the journal write cannot be confirmed, the transaction remains `IN_DOUBT` and the coordinator retries the rollback.
 
-On startup, unresolved coordinator records identify which persisted chains need `DomainChain` participants. Other persisted chains remain generic `SubChain` instances with their signed history and pending events intact. Registration is single-shot: `register_chain(name, kind, ...)` and `create_sub_chain()` reject an already-registered name instead of replacing the existing chain, and a restored generic chain stays generic until it is recreated as a domain chain under a new name.
+On startup, chains stored as domain chains and chains named by unresolved coordinator records are restored as `DomainChain` participants. Other persisted chains remain generic `SubChain` instances with their signed history and pending events intact. Registration is single-shot: `register_chain(name, kind, ...)` and `create_sub_chain()` reject an already-registered name instead of replacing the existing chain, and a restored generic chain stays generic until it is recreated as a domain chain under a new name.
 
 ## Successful flow
 
@@ -86,6 +86,7 @@ flowchart TD
 
 | Action | Method | File |
 |:-------|:-------|:-----|
+| Initiate over REST | `POST /api/ledger/cross-chain-operations` | `hierachain/api/ledger/operations/cross_chain.py` |
 | Initiate | `HierarchyManager.initiate_cross_chain_transaction()` | `hierachain/hierarchical/hierarchy_manager/transaction_ops.py` |
 | Coordinate and recover | `CrossChainTransactionManager.initiate_transaction()` / `retry_pending()` | `hierachain/hierarchical/transaction_manager.py` |
 | Prepare, commit, or abort | `DomainChain.prepare_transaction()` / `commit_transaction()` / `rollback_transaction()` | `hierachain/domains/chains/domain_chain.py` |

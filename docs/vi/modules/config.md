@@ -22,7 +22,7 @@ Module Config quản lý các tham số vận hành, khóa bí mật và cấu h
 
     * Hệ thống cấu hình dựa trên môi trường (`HRC_ENV`).
     * Các helper cần gọi trực tiếp để kiểm tra tham số và lấy cảnh báo bảo mật.
-    * Phân tách cấu hình theo nhóm: Blockchain, Consensus, Storage, P2P, v.v.
+    * Phân tách cấu hình theo nhóm: API, đồng thuận, lưu trữ, bảo mật, log và các nhóm khác.
 
 *   :material-format-list-bulleted-type:{ .lg .middle } __Ghi log có cấu trúc__
 
@@ -43,8 +43,8 @@ HieraChain dùng `HRC_ENV` để chọn cấu hình và dùng `ENV` khi `HRC_ENV
 | Môi trường | Giá trị được chấp nhận | Đặc điểm chính |
 | :--- | :--- | :--- |
 | Development | `dev`, `development` (mặc định) | Log level DEBUG, mặc định lưu trữ PostgreSQL, cho phép CORS từ mọi nơi. |
-| Production | `production`, `prod`, `product` | Bắt buộc xác thực; mặc định lưu trữ PostgreSQL. |
-| Testing | `test`, `testing` | Cấu hình cực nhanh, block size nhỏ, mặc định lưu trữ Memory. |
+| Production | `production`, `prod`, `product` | Log level WARNING, bắt buộc xác thực, bật rate limit, đóng CORS; mặc định lưu trữ PostgreSQL. |
+| Testing | `test`, `testing` | Log level DEBUG, tắt xác thực và rate limit, mặc định lưu trữ trong bộ nhớ. |
 
 Giá trị môi trường khác, không rỗng, sẽ gây lỗi thay vì chọn development.
 
@@ -52,7 +52,7 @@ Module settings nạp `.env` trước khi định nghĩa các thiết lập đ�
 
 ## Bí mật (Secrets)
 
-Secret được cung cấp qua biến môi trường hoặc hệ thống quản lý secret của nền tảng (Kubernetes Secret, Vault, cloud secret manager). Package đọc `HRC_MASTER_KEY_SOURCE`; chỉ chấp nhận `env`. Giá trị nguồn khác, hoặc `HRC_MASTER_KEY_FILE` khác rỗng, sẽ gây lỗi cấu hình vì runtime không có master-key provider thay thế. Hãy xóa các thiết lập không được hỗ trợ trước khi khởi động.
+Secret được cung cấp qua biến môi trường hoặc hệ thống quản lý secret của nền tảng (Kubernetes Secret, Vault, cloud secret manager). Không có master-key provider: ứng dụng từ chối khởi động khi `HRC_MASTER_KEY_FILE` khác rỗng hoặc `HRC_MASTER_KEY_SOURCE` khác `env`.
 
 ## Ghi log chuẩn hóa (Observability)
 
@@ -70,10 +70,10 @@ Bạn có thể thay đổi định dạng log thông qua biến môi trường 
 
 ## Kiểm chứng cấu hình (Validation)
 
-Luồng khởi động API và CLI tự thực hiện kiểm tra. Khởi động từ chối môi trường không hợp lệ, nguồn master key chưa được hỗ trợ và cấu hình xác thực hoặc lưu trữ production không hợp lệ.
+Luồng khởi động API và CLI tự thực hiện kiểm tra. Khởi động từ chối môi trường không hợp lệ và cấu hình xác thực, CORS, identity hoặc lưu trữ production không hợp lệ; xem [Triển khai an toàn](../how-to/secure-deployment.md).
 
 ## Liên quan
 
 *   [Biến môi trường (Reference)](../reference/config.md)
 *   [Kiến trúc Bảo mật](../architecture/security.md)
-*   [Network](./network.md)
+*   [Neo proof từ xa](../workflows/proof-anchoring.md)

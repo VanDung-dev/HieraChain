@@ -8,7 +8,7 @@ icon: material/numeric
 
 ## 1. Tổng quan
 
-Module quản lý phiên bản xác định phiên bản phát hành cho HieraChain. Hệ thống định dạng tuple phiên bản có cấu trúc thành chuỗi chuẩn theo đặc tả PEP 440, đảm bảo các thành phần Core, API, SDK và CLI đồng bộ thông tin phiên bản phát hành.
+Module quản lý phiên bản xác định phiên bản phát hành cho HieraChain. Hệ thống định dạng tuple phiên bản có cấu trúc thành chuỗi chuẩn, đảm bảo các thành phần Core, API, SDK và CLI đồng bộ thông tin phiên bản phát hành.
 
 ## 2. Cấu trúc tuple phiên bản
 
@@ -31,7 +31,7 @@ VERSION: tuple[int, int, int, str, int] = (0, 2, 0, "final", 0)
 Module cung cấp hàm chuyển đổi tuple thành chuỗi phiên bản tiêu chuẩn:
 
 * Bản phát hành `final` bỏ hậu tố, cho chuỗi version như `0.2.0`.
-* Các cấp thử nghiệm thêm hậu tố chuẩn PEP 440 như `-alpha1` hoặc `-beta2`.
+* Các cấp thử nghiệm thêm hậu tố như `-alpha1` hoặc `-beta2`.
 * Mức `dev` dùng `.devN` khi serial dương, hoặc `.dev` khi serial bằng 0.
 
 ## 4. Sử dụng trong mã nguồn

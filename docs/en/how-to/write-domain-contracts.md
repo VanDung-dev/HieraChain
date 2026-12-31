@@ -48,17 +48,18 @@ assert is_valid is True
 
 ## 3. Recording domain operations
 
-You record business operations using helper factories from `hierachain/domains/events/event_creators.py`:
+You record business operations using the event classes in `hierachain/domains/events/custom_events.py`:
 
 ```python
 from hierachain.domains.chains.domain_chain import DomainChain
-from hierachain.domains.events.event_creators import create_quality_check
+from hierachain.domains.events.custom_events import QualityCheckEvent
 
 chain = DomainChain(name="logistics_chain", domain_type="logistics")
-chain.register_entity("CONTAINER-409", {"origin": "Port A"})
+assert chain.register_entity("CONTAINER-409", {"origin": "Port A"})
+chain.flush_pending_and_finalize(timeout=10.0)
 
 # Create a validated quality check event
-event = create_quality_check(
+event = QualityCheckEvent(
     entity_id="CONTAINER-409",
     check_type="temperature_compliance",
     check_result="passed",
@@ -66,10 +67,12 @@ event = create_quality_check(
 )
 
 # Append event to the domain chain
-chain.add_domain_event(event)
+assert chain.add_domain_event(event)
 ```
 
 ## 4. Entity lifecycle management
+
+A new entity accepts events once the block with its registration is committed. The examples call `flush_pending_and_finalize()` to wait for that block.
 
 `DomainChain` tracks entity state across operations:
 
@@ -79,14 +82,15 @@ chain.add_domain_event(event)
 
 ```python
 # Register an entity
-chain.register_entity(
-    entity_id="CONTAINER-409",
+assert chain.register_entity(
+    entity_id="CONTAINER-410",
     entity_data={"origin": "Port A", "destination": "Port B"}
 )
+chain.flush_pending_and_finalize(timeout=10.0)
 
 # Update entity status
-chain.update_entity_status(
-    entity_id="CONTAINER-409",
+assert chain.update_entity_status(
+    entity_id="CONTAINER-410",
     status="in_transit",
     reason="Departed facility"
 )

@@ -8,40 +8,22 @@ icon: material/check-decagram
 
 ## Overview
 
-`HierarchyManager` exposes two Python methods with different results. `get_system_integrity_report()` summarizes chain validity and system statistics. `validate_cross_chain_consistency()` verifies blocks with trusted signing keys and compares each Sub-Chain tip with its latest MainChain proof.
+`HierarchyManager.validate_cross_chain_consistency()` verifies blocks with trusted signing keys and compares each Sub-Chain tip with its latest MainChain proof.
 
-Both methods inspect registered chains sequentially. The caller decides when to run them and how to handle failures. Neither method schedules recovery or sends alerts. The API has no `/api/ledger/system/integrity` endpoint.
+The method inspects registered chains sequentially. The caller decides when to run it and how to handle failures. It does not schedule recovery or send alerts.
+
+Two other checks need no application code. The manager compares stored blocks, MainChain proofs and the external witness on a schedule, and `GET /api/admin/reconciliation` returns the last result; see [Automatic witness and reconciliation](../modules/cluster.md). `hrc verify chain` checks a stored ledger offline.
 
 ## Flow diagram
 
 ```mermaid
 flowchart TD
-    Caller[Operator or application] --> Health[get_system_integrity_report]
-    Health --> Validity[MainChain and SubChain is_chain_valid checks]
-    Validity --> Summary[Health summary and statistics]
-    Caller --> Consistency[validate_cross_chain_consistency]
+    Caller[Operator or application] --> Consistency[validate_cross_chain_consistency]
     Consistency --> Verify[BlockVerifier with trusted keys, sequentially]
     Verify --> Proofs[Compare current tips with latest MainChain proofs]
     Proofs --> Report[Block and proof consistency report]
-    Summary --> Handle[Caller handles results]
-    Report --> Handle
+    Report --> Handle[Caller handles results]
 ```
-
-## Health report
-
-`get_system_integrity_report()` returns a `SystemIntegrityReport`.
-
-| Field | Meaning |
-|:------|:--------|
-| `timestamp` | Report time |
-| `overall_status`, `integrity_status` | `HEALTHY` or `DEGRADED` based on chain validity |
-| `system_overview` | Sub-Chain totals and system uptime |
-| `main_chain` | MainChain validity and height |
-| `sub_chains` | Per-chain validity and height |
-| `sub_chain_details` | Domain type, blocks, events, entities, operations and validity |
-| `issues` | Chain validation failure descriptions |
-
-This result has no `proof_consistency` field. A healthy chain report does not establish that every current Sub-Chain tip has a matching MainChain anchor.
 
 ## Cross-chain consistency report
 
@@ -53,7 +35,6 @@ Each `ProofConsistency` record contains `consistent`, `tip_anchored`, `pending`,
 
 ```python
 # manager is the application's configured HierarchyManager.
-health = manager.get_system_integrity_report()
 consistency = manager.validate_cross_chain_consistency()
 
 for chain_name, proof in consistency["proof_consistency"].items():
@@ -69,10 +50,9 @@ Connect report handling to the application's monitoring or operational recovery 
 
 | Operation | Method | File |
 |:----------|:-------|:-----|
-| Public methods | `HierarchyManager.get_system_integrity_report()` / `validate_cross_chain_consistency()` | `hierachain/hierarchical/hierarchy_manager/system_ops.py` |
-| Report implementation | `_compute_system_integrity_report()` | `hierachain/hierarchical/hierarchy_manager/validation.py` |
+| Public methods | `HierarchyManager.validate_cross_chain_consistency()` | `hierachain/hierarchical/hierarchy_manager/system_ops.py` |
 | Consistency implementation | `_validate_cross_chain_consistency()` | `hierachain/hierarchical/hierarchy_manager/validation.py` |
-| Signature/hash verification | `BlockVerifier.verify_chain()` | `hierachain/security/verify/block_verifier.py` |
+| Signature/hash verification | `BlockVerifier.verify_chain()` | `hierachain/core/block_verifier.py` |
 
 ## Related
 

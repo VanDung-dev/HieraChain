@@ -57,7 +57,7 @@ crypto_terms = [
 When users ask about "Consensus":
 
 * **Don't think of**: Proof of Work (Bitcoin), Proof of Stake (Ethereum).
-* **Runtime**: PoA finalizes blocks in production. PoF sharing manages issuer-signed grants separately.
+* **Runtime**: PoA finalizes Sub-Chain blocks and, by default, MainChain blocks. PoF can finalize the MainChain across several nodes. PoF sharing manages issuer-signed grants separately.
 
 When users ask about "Ledger":
 

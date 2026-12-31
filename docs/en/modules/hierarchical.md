@@ -19,8 +19,7 @@ Components reside in dedicated packages under `hierachain/hierarchical/`.
 * Stores Sub-Chain registrations and cryptographic block proofs. Sub-Chains store business events.
 * Recursively sanitizes Sub-Chain registration metadata before storing it in the registry, consensus authority, or registration event; summaries expose only the sanitized copy.
 * Serializes `register_sub_chain()`: if appending the registration event fails, it removes the membership, metadata and authority entry, returns `False`, and leaves no partial registration.
-* Exposes a ZK verification hook; production proving and verification are not implemented.
-* Validates cross-chain anchors under consortium or authority consensus.
+* Validates cross-chain anchors under PoA, or under PoF when several nodes share the MainChain.
 
 ### 2.2 Sub-Chain (`sub_chain/base.py`)
 
@@ -36,11 +35,11 @@ Startup loads block headers and ordered events with one SQL range query, while r
 
 * Coordinates chain lifecycles, cross-chain verification, and multi-organization setups.
 * Manages communication channels, private data collections, and two-phase commit (2PC) transactions.
-* Compiles system-wide integrity reports across all registered chains.
+* Checks block validity and proof consistency across all registered chains.
 
-`HierarchyManager` remains the public coordinator and owns resources, shared state, and locks. `base.py` is a composition root for `ChainOperationsMixin`, `OrganizationOperationsMixin`, `StateOperationsMixin`, `SystemOperationsMixin` and `TransactionCoordinationMixin`. `storage_factory.py` selects the storage backend, `chain_ops.py` owns Sub-Chain creation/registration, `bootstrap.py` wires cross-level sync, storage and startup recovery, `state_ops.py` exposes registry/recovery delegates, and `transaction_ops.py` owns the lazy cross-chain coordinator lifecycle. `recovery.py` replays and verifies durable chain history; `registry.py` handles access snapshots, migration, conditional persistence, refresh, and rollback. `organization.py` builds member/channel views, and `validation.py` produces integrity reports. These helpers share the coordinator's state without creating another registry or storage owner.
+`HierarchyManager` remains the public coordinator and owns resources, shared state, and locks. `base.py` wires cross-level sync, storage and startup recovery, and is a composition root for `ChainOperationsMixin`, `OrganizationOperationsMixin`, `StateOperationsMixin`, `SystemOperationsMixin` and `TransactionCoordinationMixin`. `storage_factory.py` selects the storage backend, `chain_ops.py` owns Sub-Chain creation/registration, `state_ops.py` exposes registry/recovery delegates, and `transaction_ops.py` owns the lazy cross-chain coordinator lifecycle. `recovery.py` replays and verifies durable chain history; `registry.py` handles access snapshots, migration, conditional persistence, refresh, and rollback. `organization.py` builds member/channel views, and `validation.py` checks cross-chain consistency. These helpers share the coordinator's state without creating another registry or storage owner.
 
-`get_system_integrity_report()` returns a `SystemIntegrityReport` with overall status, chain heights, Sub-Chain health, and issues. `validate_cross_chain_consistency()` returns `CrossChainConsistency`, with block verification and per-Sub-Chain `ProofConsistency` records. The report types are defined in `hierarchy_manager/validation.py`.
+`validate_cross_chain_consistency()` returns `CrossChainConsistency`, with block verification and per-Sub-Chain `ProofConsistency` records. The report types are defined in `hierarchy_manager/validation.py`.
 
 `reconcile_ledger()` compares stored blocks, MainChain proofs and the external witness immediately; `latest_reconciliation()` returns the last result of the periodic run. See [Automatic witness and reconciliation](./cluster.md).
 
@@ -52,9 +51,8 @@ Startup loads block headers and ordered events with one SQL range query, while r
 | Organization-to-chain assignment | Persistent SubChain grants for `read`, `write`, and `proofs`; enforced by REST and WebSocket APIs. Channel membership remains separate. |
 | Private collections | The registry persists configuration, encrypted entries, statistics and wrapped collection keys. Restart requires the same `HRC_PRIVATE_COLLECTION_KEY` to unwrap the keys. Explicit memory-only collections are ephemeral. |
 | Federation sharing | An issuer publishes a scoped artifact from its PoA Sub-Chain and grants `view` or `import` to a named recipient. The signed issuer control ledger governs expiry, revocation and withdrawal. |
-| ZK proofs | Mock hashes are development fixtures. Production proving/verification are unimplemented; see [ZK scope](../security/decentralized-zkp.md). |
 
-`get_cross_chain_statistics()["cross_chain_operations"]` is a reserved field that currently returns `0`, not a measured completed-operation count. A facade method or configuration option alone does not establish end-to-end feature support.
+A facade method or configuration option alone does not establish end-to-end feature support.
 
 Organization/member/channel access metadata is persisted with an internal `_revision` and `_channel_ledger_version: 1`. Registry snapshots omit channel ledger history. SQLite and PostgreSQL use atomic conditional writes. `RedisLedgerAdapter` supports signed hierarchy blocks and reuses Redis channel-record helpers after checking durable AOF configuration; see [Redis ledger requirements](./storage.md#redis-ledger). Manager provisioning reloads and retries up to three times on an unsuccessful write. REST member provisioning rechecks the authenticated administrator on every retry. Channel configuration conflicts return failure and roll back the local change, requiring fresh endorsement before retry. Reads and channel access checks refresh shared metadata and consume only unseen records for the requested channel while retaining the channel object; unavailable or missing persisted state fails closed. Memory-only managers retain local state.
 
@@ -62,7 +60,7 @@ Legacy registry snapshots containing embedded ledgers are validated and migrated
 
 Channel submission appends one durable event record before returning success; a storage failure returns HTTP 503 and leaves pending events and counters unchanged. Each append atomically checks both the registry access revision and the channel sequence, so stale workers cannot overwrite history or append using a revoked access snapshot. Finalization appends a signed block record that consumes the current pending batch. Channel submission auto-finalizes at `configuration["block_size"]` (default `500`) or `configuration["batch_timeout"]` (default `2` seconds from the oldest pending event). Restart resumes the timer for pending events. Call `finalize_block()` to flush early. SQL adapters store the channel head and records in `channel_ledger_heads` and `channel_ledger_records`; Redis helpers use a per-channel list with WATCH/MULTI checks. Event writes leave registry metadata unchanged and do not serialize earlier blocks or other channels. Finalization writes only the new block batch.
 
-Restart replays channel records, restores pending events, verifies every finalized block against trusted keys and its pending batch, and rebuilds submission counters. Subsequent refreshes apply only the new suffix and update counters incrementally. Invalid suffixes leave local ledger state unchanged. Queries still return finalized blocks; an acceptance ACK does not mean finalization has occurred. Direct channels and explicit memory-only managers remain ephemeral. Full startup verification, ledger memory usage and retained record storage still grow with history; this change adds no retention/compaction. Local access operations retain the manager registry lock.
+Restart replays channel records, restores pending events, verifies every finalized block against trusted keys and its pending batch, and rebuilds submission counters. Subsequent refreshes apply only the new suffix and update counters incrementally. Invalid suffixes leave local ledger state unchanged. Queries still return finalized blocks; an acceptance ACK does not mean finalization has occurred. Direct channels and explicit memory-only managers remain ephemeral. Full startup verification, ledger memory usage and retained record storage still grow with history; there is no retention or compaction. Local access operations retain the manager registry lock.
 
 ### 2.4 Multi-organization, channels, and private data
 
@@ -116,13 +114,13 @@ This is API authorization, not a separate encrypted ledger per organization. Mai
 
 Omit `--context orbstack` to use the current Docker context. The runner builds a production wheel and both Docker image stages from a disposable copy of the current checkout, including local changes. It generates temporary identities and API keys, starts three authenticated production API containers with SQLite/PostgreSQL/Redis, and calls their real HTTP/WebSocket endpoints from a separate test container. No API dependencies are replaced in the live tests.
 
-Checks cover management scopes, selected organization permissions, REST writes and reads, signed secure events, proof submission, entity traces, WebSocket admission/subscription revocation, and two application-container recreations with retained volumes. They also run the Docker runtime suite and 18 regression files individually inside Linux containers, including shared-registry backend tests with skips treated as failures. Broadcast filtering is exercised by the regression tests; the live suite does not introduce an automatic ledger-to-WebSocket publisher. This is scoped organization–chain verification, not a P2P consensus or stress/soak test.
+Checks cover management scopes, selected organization permissions, REST writes and reads, signed secure events, proof submission, entity traces, WebSocket admission/subscription revocation, and two application-container recreations with retained volumes. They also run the Docker runtime suite and 16 regression files individually inside Linux containers, including shared-registry backend tests with skips treated as failures. Broadcast filtering is exercised by the regression tests; the live suite covers subscription and revocation only. This is scoped organization–chain verification, not a consensus or stress/soak test.
 
 Logs and JUnit XML remain in the printed temporary reports directory. The runner removes its own containers, networks, volumes and generated credentials even on failure. Existing deployments and repository data directories are not mounted into the test stack. See `docker/docker-compose.chain-access.yml` for the isolated services.
 
 ## 3. Data flow
 
-Detailed data remains on Sub-Chains. Merkle roots and signed block proofs anchor to the Main Chain. The optional ZK branch in this design flow has only a mock implementation:
+Detailed data remains on Sub-Chains. Merkle roots and signed block proofs anchor to the Main Chain.
 
 ```mermaid
 graph TD
@@ -130,15 +128,15 @@ graph TD
         A[Business Events] --> B[Ordering Service]
         B --> C[Block Builder]
         C --> D[(Local DB)]
-        C --> E[Merkle Tree / ZK Prover]
+        C --> E[Merkle Tree]
     end
 
     subgraph "Main Chain (Root Authority)"
-        F[ZK Verifier] --> G[Proof Storage]
+        F[Signature & Anchor Checks] --> G[Proof Storage]
         G --> H[(Global Integrity State)]
     end
 
-    E -- "Submit Proof (Hash + ZKP)" --> F
+    E -- "Submit Proof (Hash + Merkle root)" --> F
 
     subgraph "Hierarchy Manager"
         I[Transaction Manager 2PC]
@@ -164,14 +162,14 @@ manager = HierarchyManager()
 tx_id = manager.initiate_cross_chain_transaction(
     source_chain_name="supply_chain",
     dest_chain_name="finance_chain",
-    payload={"asset_id": "INV-100", "action": "settle_payment"}
+    payload={"entity_id": "INV-100", "operation_type": "settle_invoice"}
 )
 ```
 
-## 5. Privacy and zero-knowledge verification
+## 5. Integrity and private data
 
-* Main Chain verification: Signed block proofs and Merkle anchors provide the implemented integrity path. Mock ZK proofs do not establish state-transition correctness or zero-knowledge privacy; production ZK is unavailable.
-* Private data collections: The library offers encrypted in-memory payloads and organization checks. Applications must integrate durable storage and hash anchoring; REST writes remain unimplemented.
+* Main Chain verification: signed block proofs and Merkle anchors provide integrity. There is no zero-knowledge proof system.
+* Private data collections: the Business API writes, endorses and reads encrypted entries. A value takes effect once the collection's endorsement policy is met. See [API Business](../reference/api-business.md#private-data).
 
 ## Related
 
@@ -183,4 +181,4 @@ tx_id = manager.initiate_cross_chain_transaction(
 
 A Sub-Chain initializes `WorldState` from its local genesis before startup synchronization. Rehydration clears the projection and applies the persisted history once; repeated synchronization with an unchanged tip does not increment entity event counts.
 
-`WorldState.get_state_root()` hashes the current entity projection for diagnostics. Cross-level proof metadata and ZK public inputs use block event Merkle roots: the previous block root and the latest block root (or the existing genesis/hash fallback where applicable). Anchoring therefore commits the block event history contract, not the entity projection root. Changing that commitment would require a separate proof schema and verifier migration.
+`WorldState.get_state_root()` hashes the current entity projection for diagnostics. Cross-level proof metadata uses block event Merkle roots: the previous block root and the latest block root (or the existing genesis/hash fallback where applicable). Anchoring therefore commits the block event history contract, not the entity projection root. Changing that commitment would require a separate proof schema and verifier migration.

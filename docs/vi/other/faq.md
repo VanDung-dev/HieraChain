@@ -8,11 +8,11 @@ icon: material/frequently-asked-questions
 
 ## Khởi động node thế nào?
 
-Cấp identity, bản đồ trusted key và database theo [Bắt đầu nhanh](../getting-started/quickstart.md), rồi chạy `python -m hierachain` hoặc `hrc node start`. Port API mặc định là 2661. `/api/ledger/health` kiểm tra liveness; `/api/ledger/ready` kiểm tra phục hồi hierarchy.
+Cấp identity, bản đồ trusted key và database theo [Bắt đầu nhanh](../getting-started/quickstart.md), rồi chạy `python -m hierachain` hoặc `hrc node start`. Port API mặc định là 2661. `/api/ledger/health` kiểm tra liveness; `/api/ledger/ready` kiểm tra database, ổ đĩa, journal, ordering và phục hồi.
 
 ## Bật xác thực thế nào?
 
-Đặt `HRC_AUTH_ENABLED=true` trước khi khởi động và dùng `X-API-Key` (hoặc `HRC_API_KEY_NAME`). Production yêu cầu `HRC_API_KEYS_FILE` đọc được, không rỗng, có key đã cấp, user ID và quyền. Xem [Cấu hình](../reference/config.md).
+Đặt `HRC_AUTH_ENABLED=true` trước khi khởi động và dùng `X-API-Key` (hoặc `HRC_API_KEY_NAME`). Production yêu cầu `HRC_API_KEYS_FILE` đọc được, không rỗng, có key đã cấp, user ID và quyền; tạo file bằng `hrc key create-api-key`. Xem [Cấu hình](../reference/config.md).
 
 ## Có event ID nghĩa là block đã commit chưa?
 
@@ -24,7 +24,7 @@ Sub-Chain lưu event nghiệp vụ. MainChain neo proof block của chúng. Root
 
 ## Event dùng định dạng nào?
 
-Request REST/SDK dùng `entity_id`, `event_type` và object JSON `details`. Event nội bộ dùng `event`. API cấp timestamp. Arrow biểu diễn cột detail bằng chuỗi, còn byte event canonical giữ payload phục vụ phục hồi.
+Request REST/SDK dùng `entity_id`, `event_type` và object JSON `details`. Event nội bộ dùng `event`. API đặt timestamp khi request không có. Arrow biểu diễn cột detail bằng chuỗi, còn byte event canonical giữ payload phục vụ phục hồi.
 
 ## Dùng Redis làm backend ledger được không?
 
@@ -32,11 +32,11 @@ Storage hierarchy bền vững hỗ trợ SQLite, PostgreSQL hoặc `RedisLedger
 
 ## Có những tính năng dữ liệu riêng tư nào?
 
-Business API tạo private collection. Caller Python đáng tin cậy có thể đọc và ghi mục dữ liệu, còn collection do manager quản lý khôi phục dữ liệu mã hóa từ storage bền vững. [API PoF](../consensus/pof.md) quản lý công bố, truy cập và thu hồi giữa các tổ chức. Ứng dụng đảm nhiệm truyền gói dữ liệu và tích hợp ERP. ZK production và thực thi contract chưa khả dụng.
+[Business API](../reference/api-business.md) tạo private collection và cho các tổ chức thành viên ghi, xác nhận và đọc dữ liệu; storage bền vững giữ dữ liệu ở dạng mã hóa. [API PoF](../consensus/pof.md) quản lý công bố, truy cập và thu hồi giữa các tổ chức. Ứng dụng đảm nhiệm truyền gói dữ liệu và tích hợp ERP. Không có zero-knowledge proof và thực thi contract.
 
 ## Điều tra latency hoặc lỗi 503 thế nào?
 
-Kiểm tra rate/payload limit API, Redis, giới hạn event pool/RAM ordering và log storage. PoA mặc định không thêm giãn cách, nhưng batching và I/O bền vững vẫn mất thời gian. Xem [Hiệu năng](../guides/performance.md).
+Kiểm tra rate/payload limit API, Redis, giới hạn event pool của ordering và log storage. PoA mặc định không thêm giãn cách, nhưng batching và I/O bền vững vẫn mất thời gian. Xem [Hiệu năng](../guides/performance.md).
 
 ## Kiểm thử và phát hành thế nào?
 

@@ -22,7 +22,7 @@ The Config module manages HieraChain's operational settings, secret keys, and lo
 
     * Environment-based configuration system (`HRC_ENV`).
     * Explicit helpers for parameter validation and security warnings.
-    * Configuration separated by group: Blockchain, Consensus, Storage, P2P, etc.
+    * Configuration separated by group: API, consensus, storage, security, logging and others.
 
 *   :material-format-list-bulleted-type:{ .lg .middle } __Structured Logging__
 
@@ -43,8 +43,8 @@ HieraChain uses `HRC_ENV` to switch configurations and falls back to `ENV` when 
 | Environment | Accepted values | Key Characteristics |
 | :--- | :--- | :--- |
 | Development | `dev`, `development` (default) | DEBUG log level, PostgreSQL storage by default, CORS allowed from everywhere. |
-| Production | `production`, `prod`, `product` | Authentication required; PostgreSQL storage by default. |
-| Testing | `test`, `testing` | Fast configuration, small block size, Memory storage by default. |
+| Production | `production`, `prod`, `product` | WARNING log level, authentication required, rate limiting on, CORS closed; PostgreSQL storage by default. |
+| Testing | `test`, `testing` | DEBUG log level, authentication and rate limiting off, memory storage by default. |
 
 An unknown nonblank environment value raises an error instead of selecting development.
 
@@ -52,7 +52,7 @@ The settings module loads `.env` before it defines environment-backed settings. 
 
 ## Secrets
 
-Secrets are supplied by environment variables or by the platform's secret system (Kubernetes Secret, Vault, cloud secret manager). The package reads `HRC_MASTER_KEY_SOURCE`; only `env` is accepted. Any other source value, or a nonempty `HRC_MASTER_KEY_FILE`, raises a configuration error because the runtime has no alternate master-key provider. Remove those unsupported settings before startup.
+Secrets are supplied by environment variables or by the platform's secret system (Kubernetes Secret, Vault, cloud secret manager). There is no master-key provider: startup rejects a nonempty `HRC_MASTER_KEY_FILE` and any `HRC_MASTER_KEY_SOURCE` other than `env`.
 
 ## Standardized Logging (Observability)
 
@@ -70,10 +70,10 @@ You can change the log format via the `HRC_LOG_FORMAT` environment variable:
 
 ## Configuration Validation
 
-The API and CLI startup paths perform their own validation. Startup rejects unknown environments, unsupported master-key sources and invalid production authentication or storage configuration.
+The API and CLI startup paths perform their own validation. Startup rejects unknown environments and invalid production authentication, CORS, identity or storage configuration; see [Secure deployment](../how-to/secure-deployment.md).
 
 ## Related
 
 *   [Environment Variables (Reference)](../reference/config.md)
 *   [Security Architecture](../architecture/security.md)
-*   [Network](./network.md)
+*   [Remote proof anchor](../workflows/proof-anchoring.md)

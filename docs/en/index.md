@@ -18,7 +18,7 @@ Important scope notes:
 
 ## Current implementation scope
 
-HieraChain uses Ed25519-signed blocks and durable SQLite, PostgreSQL, or Redis with the required AOF settings. Production runs PoA. [PoF](consensus/pof.md) lets an issuer publish a version, grant a partner time-limited access, and revoke that access. Managed private collections store encrypted data and wrapped keys in the hierarchy registry. See [feature support](modules/hierarchical.md) and the [quickstart](getting-started/quickstart.md).
+HieraChain uses Ed25519-signed blocks and durable SQLite, PostgreSQL, or Redis with the required AOF settings. Every Sub-Chain runs PoA on one node; the MainChain runs PoA, or PoF when [several nodes share it](consensus/pof-linking.md). The [PoF sharing workflow](consensus/pof.md) lets an issuer publish a version, grant a partner time-limited access, and revoke that access. Managed private collections store encrypted data and wrapped keys in the hierarchy registry. See [feature support](modules/hierarchical.md) and the [quickstart](getting-started/quickstart.md).
 
 ## Navigation by Topic
 
@@ -41,7 +41,6 @@ HieraChain uses Ed25519-signed blocks and durable SQLite, PostgreSQL, or Redis w
     * [Hierarchy (detailed)](architecture/hierarchy.md)
     * [Security (in-depth)](architecture/security.md)
     * [Deployment](architecture/deployment.md)
-    * [ZK Proofs](architecture/zk-proofs.md)
 
 * :material-routes:{ .lg .middle } __Workflows__
 
@@ -76,7 +75,6 @@ HieraChain uses Ed25519-signed blocks and durable SQLite, PostgreSQL, or Redis w
     * [Fault-tolerance & Integrity](security/fault-tolerance-integrity.md)
     * [Input Sanitization](security/risk-analyzer.md)
     * [Encryption & Keys](security/encryption-keys.md)
-    * [Decentralized ZKP](security/decentralized-zkp.md)
 
 * :material-shield-check:{ .lg .middle } __Consensus__
 
@@ -84,7 +82,7 @@ HieraChain uses Ed25519-signed blocks and durable SQLite, PostgreSQL, or Redis w
 
     * [Base Consensus](consensus/base_consensus.md)
     * [Ordering](consensus/ordering.md)
-    * [PoA](consensus/poa.md) · [PoF](consensus/pof.md)
+    * [PoA](consensus/poa.md) · [PoF](consensus/pof.md) · [PoF linking](consensus/pof-linking.md)
 
 * :material-book-open-variant:{ .lg .middle } __Reference__
 
@@ -108,7 +106,6 @@ HieraChain uses Ed25519-signed blocks and durable SQLite, PostgreSQL, or Redis w
     * [Use WebSocket](how-to/add-websocket.md) · [Web2 Integration](how-to/integrate-web2.md)
     * [Secure Deployment](how-to/secure-deployment.md) · [Troubleshooting](how-to/troubleshooting.md)
     * [Disaster Recovery](how-to/disaster-recovery.md)
-    * [Demo Guide](how-to/use-demos.md)
 
 * :material-rocket-launch:{ .lg .middle } __Guides__
 

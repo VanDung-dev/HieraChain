@@ -30,18 +30,14 @@ import json
 import os
 from pathlib import Path
 
-import zmq
-from hierachain.security.security_utils import KeyPair
+from hierachain.core.cryptographic import KeyPair
 
 signing = KeyPair.generate()
-transport_public, transport_secret = zmq.curve_keypair()
 identity = {
     "node_id": "local-node",
     "msp_id": "LocalMSP",
     "signing_key": signing.private_key,
     "signing_public_key": signing.public_key,
-    "transport_public_key": transport_public.decode(),
-    "transport_secret_key": transport_secret.decode(),
 }
 for filename, data in (
     ("identity.json", identity),
@@ -52,7 +48,7 @@ for filename, data in (
         json.dump(data, output)
 ```
 
-Đặt các biến sau trong cùng terminal **trước khi import HieraChain**. Ví dụ shell POSIX này tắt dotenv, P2P và xác thực API chỉ cho demo cục bộ biệt lập:
+Đặt các biến sau trong cùng terminal **trước khi import HieraChain**. Ví dụ shell POSIX này tắt dotenv và xác thực API chỉ cho demo cục bộ biệt lập:
 
 ```bash
 export HRC_ENV=dev
@@ -63,7 +59,6 @@ export HRC_VALIDATOR_IDENTITY="$PWD/identity.json"
 export HRC_BLOCK_TRUSTED_KEYS_FILE="$PWD/trusted_block_keys.json"
 export HRC_NODE_ID=local-node
 export HRC_AUTH_ENABLED=false
-export HRC_ENABLE_ZK_PROOFS=false
 export HRC_MAINCHAIN_CONSENSUS=proof_of_authority
 export HRC_BLOCK_INTERVAL=0
 ```
@@ -80,6 +75,7 @@ try:
     assert manager.create_sub_chain("supply_chain", "supply_chain")
     chain = manager.get_sub_chain("supply_chain")
     assert chain.register_entity("PROD-001", {"product": "sample"})
+    chain.flush_pending_and_finalize(timeout=10.0)
     assert manager.start_operation(
         "supply_chain", "PROD-001", "production_start", {"quantity": 100}
     )
@@ -93,7 +89,7 @@ finally:
     manager.close()
 ```
 
-`start_operation()` xác nhận gửi vào ordering. `flush_pending_and_finalize()` xử lý công việc đang chờ; truy vấn entity kiểm tra event nghiệp vụ đã vào block hoàn tất. Gửi proof phải thành công sau khi MainChain lưu bền vững và đọc lại. `close()` đóng orderer và storage do manager sở hữu. Dùng tên chain khác khi mở rộng ledger có sẵn.
+Entity mới chỉ dùng được sau khi block chứa event đăng ký được commit, nên ví dụ flush trước khi gọi `start_operation()`. `start_operation()` xác nhận gửi vào ordering. `flush_pending_and_finalize()` xử lý công việc đang chờ; truy vấn entity kiểm tra event nghiệp vụ đã vào block hoàn tất. Gửi proof phải thành công sau khi MainChain lưu bền vững và đọc lại. `close()` đóng orderer và storage do manager sở hữu. Dùng tên chain khác khi mở rộng ledger có sẵn.
 
 PoA mặc định có giãn cách block bổ sung bằng 0 (`HRC_BLOCK_INTERVAL=0`). Ordering của Sub-Chain mặc định gom lô 50 event với thời gian chờ 1 giây. Để chia sẻ theo phiên bản giữa các tổ chức, cấu hình [PoF](../consensus/pof.md) trên PoA.
 

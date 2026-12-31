@@ -32,7 +32,7 @@ graph BT
 
 ### Key Components
 
-* `hierachain/hierarchical/main_chain/base.py` handles registrations and proof validation. `hierachain/hierarchical/main_chain/proofs.py` verifies durable read-back and updates the proof index.
+* `hierachain/hierarchical/main_chain/base.py` handles registrations and proof validation. `hierachain/hierarchical/main_chain/proof_ledger.py` verifies durable read-back and updates the proof index.
 * `hierachain/hierarchical/sub_chain/base.py` is the Sub-Chain. It records domain events, orders them into blocks, generates proofs and sends them to the Main Chain.
 * `hierachain/hierarchical/hierarchy_manager/base.py` is the HierarchyManager composition root. It coordinates the multi-chain system, manages the Sub-Chain lifecycle, handles automatic proof submission and cross-chain verification; storage wiring, chain lifecycle, bootstrap/recovery, registry state and cross-chain coordination live in sibling mixin modules under `hierarchy_manager/`.
 * `hierachain/api/storage/ipfs_client.py` provides off-chain IPFS storage. Large or sensitive business details stay off chain; the ledger event stores `details_cid`, `details_nonce`, optional `details_metadata`, and its normal event fields.
@@ -58,8 +58,8 @@ sequenceDiagram
 
 1. Record event and create block on the Sub-Chain. `SubChain.add_event()` receives the event and passes it through internal ordering. Events are batched into a block and `finalize_block()` runs when conditions are met.
 2. Submit proof to the Main Chain. `SubChain.submit_proof_to_main()` uses the latest block hash as `proof_hash` and includes the block's event Merkle root in the proof metadata. It confirms the anchor by reading back the signed Main Chain block from storage.
-3. Global reporting. `HierarchyManager.get_system_integrity_report()` combines validation results and statistics from the Main Chain and its Sub-Chains. `get_main_chain_stats()` reports Main Chain statistics.
-4. System coordination. `HierarchyManager` handles periodic proof submission with `configure_auto_proof_submission`, plus synchronization and cross-chain consistency checks.
+3. Global verification. `HierarchyManager.validate_cross_chain_consistency()` verifies the blocks of the Main Chain and its Sub-Chains and compares each Sub-Chain with its latest proof.
+4. System coordination. `HierarchyManager` submits due proofs automatically (`HRC_AUTO_PROOF_SUBMISSION`, on by default), plus synchronization and cross-chain consistency checks.
 
 ## Related
 

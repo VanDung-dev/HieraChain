@@ -8,7 +8,7 @@ icon: material/water
 
 ## Overview
 
-`SubChain.sync_chain()` rebuilds the local ledger from blocks supplied by its ordering service. Startup runs this synchronization before registering the chain or starting the commit consumer. There is no periodic `auto_sync` timer in this workflow; applications that call `sync_chain()` later must coordinate with active writers.
+`SubChain.sync_chain()` rebuilds the local ledger from blocks supplied by its ordering service. Startup runs this synchronization before registering the chain or starting the commit consumer. It does not run periodically; applications that call `sync_chain()` later must coordinate with active writers.
 
 The orderer supplies its bootstrap block list once. After that, synchronization reads all blocks through `storage_handler.get_blocks_from_db(start_index=0)`. It compares the local tip with the last supplied block before deciding whether to rebuild. It does not fetch only the missing delta.
 
@@ -57,6 +57,10 @@ Persisted sub-chains carry a chain kind (`sub` or `domain`). Startup restores a 
 
 `WorldState.apply_block()` deduplicates by `(index, hash)`, and `clear()` resets that set. Reapplying an already ingested block during recovery therefore does not double-count entity events. Committed event IDs are also removed from the SubChain shadow `pending_events` list, which is capped at 1000 entries; the ordering service remains the source of queued work.
 
+## Projection snapshots
+
+A Sub-Chain writes a signed snapshot of its projection to `data/<chain>/snapshot.json` every `HRC_SNAPSHOT_INTERVAL_BLOCKS` blocks (default `1000`; `0` disables it). Startup still loads and verifies every block. It then takes entity state from the snapshot only when the snapshot's block hash and node signature match the ledger; otherwise it rebuilds the state from the blocks.
+
 ## Errors and operational limits
 
 Storage read errors propagate to the caller. Invalid rebuilt history and queue conflicts also raise errors. This path has no scheduled retry, lock-timeout alert or automatic read-only fallback. Restore storage access and the approved identity/trust configuration before restarting; inspect the failure before submitting more events.
@@ -66,10 +70,9 @@ Storage read errors propagate to the caller. Invalid rebuilt history and queue c
 | Operation | Method | File |
 |:----------|:-------|:-----|
 | Public entry | `SubChain.sync_chain()` | `hierachain/hierarchical/sub_chain/base.py` |
-| Synchronization | `_sync_chain_for_sub_chain()` | `hierachain/hierarchical/sub_chain/ordering.py` |
-| Load and compare | `_rehydrate_chain_from_ordering_service()` | `hierachain/hierarchical/sub_chain/ordering.py` |
-| Rebuild | `_apply_rehydrated_blocks()` | `hierachain/hierarchical/sub_chain/ordering.py` |
-| Queue reconciliation | `_discard_rehydrated_blocks_from_queue()` | `hierachain/hierarchical/sub_chain/ordering.py` |
+| Load and compare | `needs_rehydration()` | `hierachain/hierarchical/sub_chain/rehydration.py` |
+| Rebuild | `SubChain._apply_rehydrated_blocks()` | `hierachain/hierarchical/sub_chain/base.py` |
+| Queue reconciliation | `drop_applied_blocks()` | `hierachain/hierarchical/sub_chain/rehydration.py` |
 | Event indexes | `Blockchain._rebuild_event_indexes()` | `hierachain/core/blockchain.py` |
 
 ## Related

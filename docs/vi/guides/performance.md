@@ -1,6 +1,6 @@
 ---
 title: "Hướng dẫn hiệu năng"
-description: "Hướng dẫn tối ưu hiệu năng: cache L1/L2, Apache Arrow, batch size, song song hoá, mẹo benchmark."
+description: "Hướng dẫn tối ưu hiệu năng: batch của ordering, cache, payload ngoài chuỗi và mẹo benchmark."
 icon: material/speedometer
 ---
 
@@ -12,20 +12,19 @@ icon: material/speedometer
 
 ## Nguyên tắc
 
-* Tối ưu cấu trúc dữ liệu: sử dụng Arrow cho lưu trữ cột.
-* Giảm chi phí IO/serialize: nhóm sự kiện theo lô, tránh payload nhị phân lớn trong `data`.
-* Dùng cache hợp lý: L1 trong bộ nhớ, L2 bền vững nếu cần.
+* Giảm chi phí IO/serialize: nhóm sự kiện theo lô và lưu payload lớn ngoài chuỗi qua IPFS.
+* Block đã giữ event trong bảng Arrow; tránh chuyển đổi qua lại nhiều lần.
 
 ## Cấu hình liên quan
 
-* `AdvancedCache(max_size=..., eviction_policy=...)`: dung lượng và chính sách LRU/LFU/FIFO/TTL theo instance; TTL entry được truyền vào `set()`. Không có công tắc cache toàn cục hoặc tầng cache block/event/entity tự nối vào runtime.
+* `AdvancedCache(max_size=..., eviction_policy=...)`: dung lượng và chính sách LRU/LFU/FIFO/TTL theo instance; TTL entry được truyền vào `set()`. Bộ quản lý API key dùng cache này; block và event không đi qua nó.
 * `block_cache_size` của Ordering điều khiển deque lịch sử block cục bộ (mặc định: `100`).
 * Ordering batches: `OrderingService` khởi tạo trực tiếp mặc định 100 event và 2.0 giây; cấu hình SubChain mặc định dùng 50 event và 1.0 giây.
 
 ## Khuyến nghị
 
 * Điều chỉnh `batch_size` hoặc `block_size` và `batch_timeout` theo tải đo được và cấu hình service đang dùng.
-* Dùng Arrow để giảm overhead chuyển đổi; tránh chuyển đổi qua lại nhiều lần.
+* Gửi event từ nhiều client cùng lúc; các lần ghi journal đồng thời dùng chung một lần đồng bộ đĩa.
 
 ## Benchmark tối thiểu
 
@@ -43,5 +42,6 @@ Cấu hình danh tính ký của node và khóa tin cậy, đồng thời dùng 
 
 ## Quan sát hệ thống
 
-* Dùng công cụ giám sát của host/ứng dụng để thu thập metrics CPU và RAM.
-* Kiểm tra payload/rate limit của API, lỗi Redis, giới hạn event pool trong ordering và log lỗi storage. Không có `ResourceGuardMiddleware` CPU/RAM ở API.
+* Thu thập `/metrics` bằng API key có quyền `admin` để theo dõi event đang chờ, block đã tạo, dung lượng journal và chỗ trống của đĩa.
+* Dùng công cụ giám sát của host để thu thập metrics CPU và RAM.
+* Kiểm tra payload/rate limit của API, lỗi Redis, giới hạn event pool trong ordering và log lỗi storage.

@@ -16,7 +16,7 @@ Module cung cấp đồng thuận PoA và ordering event cục bộ. Module cũn
 |:-----------|:--------|:-----------|
 | Ordering Service | Ghi nhật ký, xếp hàng, chứng nhận và gom lô sự kiện cục bộ; ký và lưu khối trước khi xếp hàng cho consumer | [Ordering](../consensus/ordering.md) |
 | PoA | Kiểm tra thành viên authority đã đăng ký, chữ ký khối và giãn cách timestamp tùy chọn | [PoA](../consensus/poa.md) |
-| Liên kết PoF | Kiểm tra thành viên có hiệu lực tại height của block, leader theo lịch và endorsement của leader; quorum đếm các endorsement hợp lệ khác nhau trên thành viên đó. | [Lớp liên kết PoF trên PoA](../consensus/pof-linking.md) |
+| Liên kết PoF | Thay leader không hoạt động sau lượt của nó và chỉ chốt block khi đủ quorum bỏ phiếu. Kiểm tra thành viên có hiệu lực tại height của block, leader theo lịch và endorsement của leader; quorum đếm các endorsement hợp lệ khác nhau trên thành viên đó. | [Lớp liên kết PoF trên PoA](../consensus/pof-linking.md) |
 
 Khôi phục ordering dùng nhật ký cục bộ bền vững. Nó không bầu chọn cụm orderer nhân bản hay tự động chuyển dịch vụ khi lỗi.
 
@@ -36,12 +36,12 @@ ID lần gửi xác nhận nhật ký/hàng đợi đã tiếp nhận. Consumer 
 
 ## Cấu hình phân cấp
 
-MainChain và Sub-Chain mặc định dùng PoA. Cấu hình MainChain bằng `HRC_MAINCHAIN_CONSENSUS` hoặc biến dự phòng `HRC_CONSENSUS_TYPE`. PoF cũng có thể được chọn làm loại đồng thuận riêng của chain qua `proof_of_federation`, kể cả qua `config` Python của Sub-Chain; lựa chọn này còn là thử nghiệm và bị từ chối ở production.
+MainChain mặc định dùng PoA, còn Sub-Chain luôn dùng PoA. Đặt `HRC_MAINCHAIN_CONSENSUS` hoặc biến dự phòng `HRC_CONSENSUS_TYPE` thành `proof_of_federation` khi nhiều node phải cùng thống nhất một MainChain.
 
 Cấp danh tính ký đầy đủ và khóa block tin cậy trước khi tạo chain. Xác minh liên kết PoF cũng cần khóa công khai bắt buộc, duy nhất cho từng validator, với thành viên có hiệu lực từ height đã cấu hình. Xem [Lớp liên kết PoF trên PoA](../consensus/pof-linking.md), [Cơ chế đồng thuận](../workflows/consensus_mechanisms.md) và [Bắt đầu nhanh](../getting-started/quickstart.md).
 
 ## Liên quan
 
 * [Module phân cấp](./hierarchical.md)
-* [Mạng](./network.md)
+* [Neo proof từ xa](../workflows/proof-anchoring.md)
 * [Giảm thiểu lỗi](./journal.md)

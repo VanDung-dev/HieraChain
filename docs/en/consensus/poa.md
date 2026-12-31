@@ -62,7 +62,7 @@ For an existing deployment, an explicit `HRC_BLOCK_INTERVAL=10` retains the prev
 
 ```python
 from hierachain.consensus import ProofOfAuthority
-from hierachain.security.security_utils import KeyPair
+from hierachain.core.cryptographic import KeyPair
 
 # Generate temporary keys for this library example.
 # Deployments provision stable keys and register approved public keys.

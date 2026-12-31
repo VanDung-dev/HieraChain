@@ -12,11 +12,11 @@ Describes the REST endpoints in API Ledger used to interact with HieraChain: cha
 
 The unsigned `curl` event examples are for development. Both event submission routes require a signed payload in production. See [Signing event requests](#signing-event-requests).
 
-#### Appendix: Event Submission with IPFS Example
+## Submitting an event with IPFS details
 
-When enterprises need to store large files (PDF contracts, product images) without bloating the blockchain:
+To keep a large JSON payload out of the ledger:
 
-1. Encrypt and upload the content with the configured IPFS integration, then retain the `cid`, `nonce` and any AAD metadata it returns.
+1. Send the content to `POST /api/ledger/chains/{chain_name}/payloads` as `{"details": {...}, "metadata": {...}}`. The API encrypts it, stores it on IPFS and returns `details_cid`, `details_nonce` and `details_metadata` with HTTP 201.
 2. Submit the reference as `details_cid`, `details_nonce` and, if used, `details_metadata`. Use `details` only for inline storage. A request with both `details` and `details_cid` returns HTTP 422.
 
 ```bash
@@ -60,18 +60,27 @@ sequenceDiagram
 ```
 
 * GET `/api/ledger/health`: Liveness.
-* GET `/api/ledger/ready`: Hierarchy initialization/recovery readiness; HTTP 503 while unavailable.
+* GET `/api/ledger/ready`: Readiness of the database, disk, journals, ordering and recovery; HTTP 503 while any check fails.
 * GET `/api/ledger/chains`: List Main Chain and the Sub-Chains the requester may read.
 * POST `/api/ledger/chains/{chain_name}/create`: Create a Sub-Chain with optional query parameter `chain_type` (default `generic`). With authentication enabled, the key requires `chains` and `chains:manage`. Returns `201` on creation or `200` if the chain already exists.
 * POST `/api/ledger/chains/{chain_name}/events`: Add an event to a Sub-Chain. Requires `events` access; the authenticated API-key `user_id` becomes `submitted_by`, and a supplied `sender`/`signature` pair is verified against the canonical request payload. Production rejects unsigned events with HTTP 422.
+* POST `/api/ledger/chains/{chain_name}/payloads`: Encrypt a JSON payload and store it on IPFS for a later event. Requires `events` access and write access on the Sub-Chain. Returns HTTP 503 when IPFS is disabled or unavailable.
 * GET `/api/ledger/chains/{chain_name}/events/status?event_id={event_id}`. Read the ordering status of a Sub-Chain event. Requires the `chains` API scope and read access on the Sub-Chain.
 * POST `/api/ledger/channels/{channel_id}/organizations/{org_id}/events`: Add an event to a channel using the authenticated API-key user and the organization's registered write role.
 * GET `/api/ledger/channels/{channel_id}/events/status?event_id={event_id}`. Read the status of a channel event. Requires the `chains` API scope and channel read access.
-* POST `/api/ledger/chains/{chain_name}/submit-proof`: Submit proof from Sub-Chain to Main Chain.
+* POST `/api/ledger/chains/{chain_name}/submit-proof`: Submit proof from Sub-Chain to Main Chain. When the MainChain uses PoF and it is another node's turn, returns HTTP 202 without `main_chain_block_index`; the queued proof is finalized later.
 * GET `/api/ledger/chains/{chain_name}/stats`: Get chain statistics.
 * GET `/api/ledger/chains/{chain_name}/blocks?limit=10&offset=0&resolve_cid=false`: Get block list (paginated). If `resolve_cid=true`, automatically load detailed data from IPFS.
 * GET `/api/ledger/chains/{chain_name}/blocks/{index_or_hash}`: Get details of a specific block.
 * GET `/api/ledger/entities/{entity_id}/trace[?chain_name=...&resolve_cid=false]`: Trace events from readable Sub-Chains. Each event includes its source `chain`, and `chains` lists the Sub-Chains with matching events. If `resolve_cid=true`, decrypt event details from IPFS.
+* POST `/api/ledger/chains/{chain_name}/entities`: Register an entity on a Sub-Chain (`202`).
+* GET `/api/ledger/chains/{chain_name}/entities/{entity_id}`: Read the current state of an entity.
+* POST `/api/ledger/chains/{chain_name}/entities/{entity_id}/actions`: Submit a rule-checked operation (`202`).
+* POST `/api/ledger/cross-chain-operations`: Record one operation on two Sub-Chains through 2PC (`202`).
+* GET `/api/ledger/cross-chain-operations/{operation_id}`: Read the state of a cross-chain operation.
+* GET `/api/ledger/chains/{chain_name}/organizations`: List the organizations assigned to a Sub-Chain. This route and the next two need an authenticated key with `chains` and `chains:manage`.
+* PUT `/api/ledger/chains/{chain_name}/organizations/{org_id}`: Assign an organization with `{"permissions": ["read", "write", "proofs"]}` (one or more). The first assignment limits the Sub-Chain to assigned organizations.
+* DELETE `/api/ledger/chains/{chain_name}/organizations/{org_id}`: Remove an assignment.
 
 ## Channel Event Submission
 
@@ -153,6 +162,41 @@ A successful proof submission returns the anchored Sub-Chain block hash (`proof_
     * `proof_count: int | None`
     * `registered_sub_chains: int | None`
 
+## Entity operations {#entity-operations}
+
+These endpoints check the entity's state and the domain rules before they queue an event. Writes need the `events` scope and write access to the Sub-Chain; reads need `chains` and read access. A Sub-Chain stored by an old version without entity support returns `409`.
+
+| `action` | Fields |
+| --- | --- |
+| `start_operation` | `operation_type` |
+| `complete_operation` | `operation_type`; the operation must be running |
+| `allocate_resource` | `resource_type`, `resource_id`, `allocation_type` (`assigned`, `reserved`, `released`, `transferred`), `target_entity_id` |
+| `quality_check` | `check_type`, `check_result` (`passed`, `failed`, `pending`) |
+| `update_status` | `status`, `reason` |
+| `approve` | `approval_type`, `approval_status` (`approved`, `rejected`, `pending`) |
+
+Every action also accepts `details`. The inspector or approver is the authenticated user. A `202` means the event is in the ordering journal; the entity state changes once its block is committed.
+
+## Cross-chain operations {#cross-chain-operations}
+
+The entity must be registered on both chains, and the caller needs write access to both. Choose an `operation_id` (UUID) yourself so that a repeated request returns the first operation instead of starting another; the same ID with different content returns `409`. `state` is `committed`, `rolled_back`, `failed`, or `in_doubt` while both chains confirm their blocks. Poll the GET endpoint until it leaves `in_doubt`. See [Cross-Chain 2PC](../workflows/cross-chain-2pc.md).
+
+```bash
+curl -s -X POST http://localhost:2661/api/ledger/chains/production/entities \
+  -H 'X-API-Key: '"$HRC_API_KEY" -H 'Content-Type: application/json' \
+  -d '{"entity_id": "PROD-001", "data": {"product": "sample"}}'
+
+curl -s -X POST http://localhost:2661/api/ledger/chains/production/entities/PROD-001/actions \
+  -H 'X-API-Key: '"$HRC_API_KEY" -H 'Content-Type: application/json' \
+  -d '{"action": "start_operation", "operation_type": "assembly", "details": {"line": "A1"}}'
+
+curl -s -X POST http://localhost:2661/api/ledger/cross-chain-operations \
+  -H 'X-API-Key: '"$HRC_API_KEY" -H 'Content-Type: application/json' \
+  -d '{"operation_id": "5f1c2a34-6b7d-4e8f-9a0b-1c2d3e4f5a6b", "source_chain": "production", "destination_chain": "storage", "entity_id": "PROD-001", "operation_type": "transfer", "details": {"quantity": 5}}'
+```
+
+In production these writes must be signed by a key in `HRC_BLOCK_TRUSTED_KEYS_FILE`. Sign the canonical bytes of the submitted fields, including `sender` and excluding `signature`, plus the path identifiers: `chain_name` for registration, `chain_name` and `entity_id` for actions, nothing extra for cross-chain operations. Send the path identifiers only in the URL. The ledger keeps the signed content with the event.
+
 ## Signing event requests {#signing-event-requests}
 
 Pass an application-owned Ed25519 `KeyPair` to build the request. Sign the validated request body, including `sender` and excluding `signature`. Submit the result with an API key that has the applicable write access.
@@ -162,7 +206,7 @@ from time import time
 from uuid import uuid4
 
 from hierachain.api.ledger.schemas import EventRequest
-from hierachain.security.security_utils import KeyPair
+from hierachain.core.cryptographic import KeyPair
 from hierachain.security.verify.signature_verifier import SignatureVerifier
 
 
@@ -300,10 +344,11 @@ curl -s "http://localhost:2661/api/ledger/chains/supply_chain/blocks?limit=5&off
 
 * 200 OK: Success for most GET/POST cases.
 * 201 Created: Sub-Chain created successfully.
+* 202 Accepted: An entity or cross-chain operation was accepted; its blocks are committed later.
 * 400 Bad Request: Invalid `chain_name` when creating (only allows `[a-zA-Z0-9_\-]`).
 * 403 Forbidden. The caller lacks the required resource or organization permission.
 * 404 Not Found. The requested chain, channel, or event is missing.
-* 409 Conflict. An event ID was reused with different content, or the durable proof anchor conflicts with the requested Sub-Chain tip.
+* 409 Conflict. An event ID was reused with different content, or the durable proof anchor conflicts with the requested Sub-Chain tip. Also returned when an entity operation does not fit the entity's state or the domain rules.
 * 422 Unprocessable Entity. An event failed request validation or signature verification.
 * 503 Service Unavailable. Ordering or channel persistence could not accept the request.
 * 500 Internal Server Error: Internal processing error (e.g., error when listing chains, adding events, submitting proofs, statistics, or retrieving blocks).

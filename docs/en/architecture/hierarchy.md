@@ -12,9 +12,9 @@ icon: material/sitemap
 
 ## Components and concepts
 
-* The Main Chain records Sub-Chain registrations and accepts proof submissions in `hierachain/hierarchical/main_chain/base.py`. `main_chain/proofs.py` indexes the confirmed proof receipts.
+* The Main Chain records Sub-Chain registrations and accepts proof submissions in `hierachain/hierarchical/main_chain/base.py`. `main_chain/proof_ledger.py` indexes the confirmed proof receipts.
 * Sub-Chain (Domain Chain): `hierachain/hierarchical/sub_chain/base.py` processes domain events, orders and closes blocks, and generates proofs.
-* Hierarchy Manager: `hierachain/hierarchical/hierarchy_manager/base.py` is the composition root that coordinates the chain system, manages Sub-Chain lifecycle, cross-chain transactions and system statistics; responsibility modules such as `chain_ops.py`, `storage_factory.py`, `bootstrap.py`, `state_ops.py` and `transaction_ops.py` sit beside it.
+* Hierarchy Manager: `hierachain/hierarchical/hierarchy_manager/base.py` is the composition root that coordinates the chain system, manages Sub-Chain lifecycle, cross-chain transactions and system statistics; responsibility modules such as `chain_ops.py`, `storage_factory.py`, `state_ops.py` and `transaction_ops.py` sit beside it.
 * Channel: `hierachain/hierarchical/channel/channel.py` provides a private communication space for groups of organizations and holds channel creation policies.
 * Multi-Org: `hierachain/hierarchical/multi_org.py` handles organization initialization, the multi-org network, and the relationship between channels and organizations.
 * Private data: `hierachain/hierarchical/private_data.py` implements encrypted collections and access checks. Durable registries store collection entries and a key wrapped with `HRC_PRIVATE_COLLECTION_KEY`.
@@ -39,7 +39,7 @@ graph TD
 2. Submit an event with `SubChain.add_event()`. It acknowledges journal/queue acceptance; ordering later finalizes, signs and persists a block before the consumer applies it.
 3. Anchor the proof to the Main Chain with `SubChain.submit_proof_to_main(main_chain, ...)` or `HierarchyManager.submit_proof_to_main_chain(name)`.
 4. Run cross-chain transactions (2PC) with `HierarchyManager.transaction_manager.initiate_transaction(src, dst, payload)`, which handles prepare, commit and rollback.
-5. Create a channel through the Business API or `HierarchyManager`. The Business API can provision private collections, and trusted Python callers can operate on their entries.
+5. Create a channel through the Business API or `HierarchyManager`. The Business API also provisions private collections, handles their entries, and applies endorsed channel changes.
 6. Use [PoF](../consensus/pof.md) to share an encrypted artifact linked to a PoA Sub-Chain block. The issuer channel records grants and revocations.
 
 ## Related configuration (settings.py, actual `HRC_*`)
@@ -50,7 +50,7 @@ graph TD
 ## Features and limitations
 
 * Features: domain data separation, signed proof anchoring, durable 2PC journal decisions, and channel/multi-org registries on supported storage backends.
-* Limitations: direct Python channel/private-data calls require a trusted caller; private-data storage is not supplied by the REST API. 2PC journal acknowledgement is separate from asynchronous block commitment. See [Hierarchical module](../modules/hierarchical.md).
+* Limitations: direct Python channel/private-data calls require a trusted caller. 2PC journal acknowledgement is separate from asynchronous block commitment. See [Hierarchical module](../modules/hierarchical.md).
 
 ## Related
 

@@ -1,6 +1,6 @@
 ---
 title: Kiến trúc Triển khai (Deployment Architecture)
-description: Mô hình triển khai HieraChain, cấu hình mạng ZMQ, tài nguyên Kubernetes và giới hạn vận hành hiện tại.
+description: Mô hình triển khai HieraChain, cấu hình mạng, tài nguyên Kubernetes và giới hạn vận hành hiện tại.
 icon: material/server-network
 ---
 
@@ -8,7 +8,7 @@ icon: material/server-network
 
 ## Giới hạn runtime
 
-Một process API khởi tạo `HierarchyManager` gồm MainChain và các Sub-Chain đã đăng ký. Production dùng PoA với một writer cho mỗi chain. Cấu hình chia sẻ dưới quyền bên phát hành bằng `HRC_FEDERATION_CHANNEL`. [Thiết lập PoF](../consensus/pof.md) · [Phạm vi đồng thuận](../workflows/consensus_mechanisms.md)
+Một process API khởi tạo `HierarchyManager` gồm MainChain và các Sub-Chain đã đăng ký. Production dùng PoA với một writer cho mỗi chain, hoặc PoF khi nhiều node cùng giữ một MainChain ([Lớp liên kết PoF trên PoA](../consensus/pof-linking.md)). Cấu hình chia sẻ dưới quyền bên phát hành bằng `HRC_FEDERATION_CHANNEL`. [Thiết lập PoF](../consensus/pof.md) · [Phạm vi đồng thuận](../workflows/consensus_mechanisms.md)
 
 Với một ledger production, `docker/docker-compose.single-writer.yml` chạy một API writer cùng PostgreSQL và volume journal bền vững. Định tuyến lưu lượng ledger đến writer này. Hai môi trường stress Compose và Kubernetes bốn node dùng ledger riêng cho từng node.
 

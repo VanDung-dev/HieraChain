@@ -30,30 +30,12 @@ Generate an initial key and save its metadata outside the repository:
 
 ```bash
 export HRC_API_KEYS_SOURCE_FILE="$HOME/.config/hierachain/api-keys.json"
-python - <<'PY'
-import json
-import os
-from pathlib import Path
-from hierachain.security.key_manager import KeyManager
-
-path = Path(os.environ["HRC_API_KEYS_SOURCE_FILE"])
-path.parent.mkdir(parents=True, exist_ok=True)
-manager = KeyManager()
-api_key = manager.create_key(
-    user_id="operator",
-    permissions=["chains", "events", "proofs", "organizations:manage", "channels:manage"],
-)
-old_umask = os.umask(0o077)
-try:
-    path.write_text(json.dumps(manager.storage), encoding="utf-8")
-finally:
-    os.umask(old_umask)
-path.chmod(0o600)
-print(api_key)
-PY
+mkdir -p "$(dirname "$HRC_API_KEYS_SOURCE_FILE")"
+hrc key create-api-key --user-id operator --file "$HRC_API_KEYS_SOURCE_FILE" \
+  -p chains -p chains:manage -p events -p proofs -p organizations:manage -p channels:manage -p admin
 ```
 
-Store the printed key in the client's secret manager. For Docker Compose, set `HRC_API_KEYS_SOURCE_FILE` to this host file; Compose mounts it read-only at `/run/secrets/hrc_api_keys` on every node. For a direct process, set `HRC_API_KEYS_FILE` to the same absolute path. Keep `HRC_API_KEY_REVOCATIONS_DB` on persistent writable storage shared by workers on each host. To share revocations and lockouts across hosts, set the same `HRC_AUTH_STATE_REDIS_URL` on every node and enable Redis persistence. `KeyManager.revoke_key()` updates that shared state immediately; there is no administrative revocation endpoint. To change the key map, update the file and recreate every Compose node (or restart each direct process); the app does not reload the file while running.
+Store the printed key in the client's secret manager. For Docker Compose, set `HRC_API_KEYS_SOURCE_FILE` to this host file; Compose mounts it read-only at `/run/secrets/hrc_api_keys` on every node. For a direct process, set `HRC_API_KEYS_FILE` to the same absolute path. Keep `HRC_API_KEY_REVOCATIONS_DB` on persistent writable storage shared by workers on each host. To share revocations and lockouts across hosts, set the same `HRC_AUTH_STATE_REDIS_URL` on every node and enable Redis persistence. `hrc key revoke-api-key --user-id <user>` revokes every key of a user, and servers sharing that state reject the keys at once; run it with the same revocation settings as the server, for example inside the node container. There is no administrative revocation endpoint. A running server reads the key file again when it changes, so keys created with `hrc key create-api-key` work on the next request. If the changed file is unusable, the server logs an error and keeps the previous keys; to block a key, use `hrc key revoke-api-key` rather than emptying the file. On a Linux host, Compose keeps showing a container the file that existed when it started, because the command replaces the file: restart the nodes after creating a key there. A mounted directory does not have this limit, so nodes started with `docker/docker-compose.single-writer.yml` need no restart.
 The optional Compose `stress-test` profile also needs `HRC_API_KEY` set to one of the provisioned keys.
 
 Client needs to send the header:
@@ -92,7 +74,7 @@ Note: actual deployment should combine rate limiting at the reverse proxy (Nginx
 
 ## Ordering limits
 
-No `ResourceGuardMiddleware` or `security/resource_guard.py` exists in code. Actual DoS/limit protections are: `api/middleware.py:add_rate_limit` / `add_payload_limit`, and `HRC_EVENT_POOL_MAX_SIZE` checks in ordering/storage. Do not import a non-existent `ResourceGuardMiddleware`; combine app-level rate limiting with reverse-proxy limits.
+The API limits request bodies to 1 MiB (`add_payload_limit` in `hierachain/api/middleware.py`) and the ordering service accepts at most `HRC_EVENT_POOL_MAX_SIZE` pending events per Sub-Chain (default 10000). A full pool returns HTTP 503. Combine these limits with limits at the reverse proxy.
 
 ## Starting the service
 
@@ -116,13 +98,18 @@ Default serves at `http://localhost:2661`. Set `HRC_API_HOST`/`HRC_API_PORT` if 
     curl -i -H "X-API-Key: <your-secret-key>" http://localhost:2661/api/ledger/chains
     ```
 
-3. Inspect API payload/rate limits, Redis failures, ordering event-pool limits and storage error logs. The API has no CPU/RAM `ResourceGuardMiddleware`.
+3. Check `/api/ledger/ready`; it returns 200 when the database, disk, journals, ordering and recovery are all healthy:
+
+    ```bash
+    curl -i http://localhost:2661/api/ledger/ready
+    ```
 
 ## Secrets and configuration
 
 * Do not log secrets from the running service or CI. The provisioning command prints the initial key once to the operator terminal; store it in a client secret manager.
 * Use `python-dotenv` only in dev; production uses secrets systems (K8s Secret, Vault…).
-* Check `hierachain/security/secure_logging.py` and `security/sanitization.py` to avoid sensitive data leakage.
+* `hierachain/config/secure_logging.py` masks fields whose names look sensitive; it does not recognize secrets inside free text.
+* Keep `.env` owner-only (mode 0600); production startup refuses a `.env` file that others can read.
 
 ## Production checklist
 
@@ -133,9 +120,8 @@ Below is a quick checklist for deploying HieraChain in production:
 ```bash
 # Set production environment
 export HRC_ENV=production
+# proof_of_federation is also supported; see the PoF page for its extra settings
 export HRC_MAINCHAIN_CONSENSUS=proof_of_authority
-export HRC_ENABLE_ZK_PROOFS=false
-export HRC_ZK_REQUIRED_MAINCHAIN=false
 
 # Configure PostgreSQL explicitly when using the PostgreSQL storage backend
 export HRC_STORAGE_BACKEND=postgres
@@ -158,9 +144,6 @@ For persistent private collections, provision `HRC_PRIVATE_COLLECTION_KEY` throu
 ### Recommended
 
 ```bash
-# Use environment variable for master key
-export HRC_MASTER_KEY_SOURCE=env
-
 # Enable rate limiting
 export HRC_RATE_LIMIT=true
 export HRC_RATE_LIMIT_RPM=100
@@ -174,7 +157,7 @@ HSM, KMS and Vault are integrated externally through the application's `KeyProvi
 
 ### Configuration check
 
-Production startup rejects disabled authentication or missing/invalid API-key configuration, unknown environments, unsupported master-key sources and invalid storage configuration. Production also rejects the `proof_of_federation` per-chain consensus selector ([PoF Linking Layer over PoA](../consensus/pof-linking.md)), enabled P2P, and enabled or required ZK. Configure LDAP, HSM and SIEM integration in the host application or deployment.
+Production startup rejects disabled authentication, a missing or invalid API-key file, API keys in the query string, open or wildcard CORS, in-memory storage, PostgreSQL storage without a database URL, and a missing or readable-by-others identity file. A MainChain with `proof_of_federation` also needs a complete member configuration; see [PoF between nodes](../consensus/pof-linking.md). Unknown environment names and the former ZK flags are rejected in every environment. Configure LDAP, HSM and SIEM integration in the host application or deployment.
 
 ## Related
 

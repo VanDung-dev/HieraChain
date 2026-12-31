@@ -1,6 +1,6 @@
 ---
 title: "PoF Linking Layer over PoA"
-description: "PoF linking layer over PoA nodes: rotating leader by height and quorum endorsements across PoA-signed local blocks."
+description: "PoF for the MainChain: several nodes agree on every block, with a rotating leader that is replaced when it is unavailable."
 ---
 
 # PoF Linking Layer over PoA
@@ -9,15 +9,15 @@ PoA is the primary internal consensus of each node and chain: it covers local bl
 
 PoF is the linking layer on top of those PoA nodes. It connects PoA nodes to each other through a rotating leader by block height and quorum endorsements from the leader nodes. PoF endorsements are additive to the PoA creator signatures on blocks, never a replacement for them.
 
-PoF can also be selected as a chain's own consensus type through the `proof_of_federation` selector in development and test environments. PoF block production is experimental: a missed quorum, an idle period longer than one hour, or a node that missed a block can halt the chain until an operator intervenes. With `HRC_ENV=production`, API startup and MainChain or Sub-Chain construction reject the selector; use `proof_of_authority` with an [external witness](../modules/cluster.md).
+Selecting `proof_of_federation` for the MainChain makes the configured nodes keep one identical MainChain, in every environment including production. A block becomes final only after a quorum of nodes has voted for it, and another node takes over when the scheduled leader is unavailable. Sub-Chains always use PoA on their own node.
 
 The [PoF sharing workflow](./pof.md) is a separate, business-level use: an issuer publishes a version from a PoA Sub-Chain and grants time-limited access through a durable issuer channel enabled with `HRC_FEDERATION_CHANNEL`. Sharing decides who may use a published version; the PoF linking layer endorses blocks across nodes.
 
 ## Selector configuration
 
 * MainChain consensus is selected with `HRC_MAINCHAIN_CONSENSUS`, falling back to `HRC_CONSENSUS_TYPE`. Setting either to `proof_of_federation` selects PoF as the chain's own consensus type.
-* A Sub-Chain selects the same per-chain consensus type with `config={"consensus_type": "proof_of_federation"}` in its Python configuration.
-* `proof_of_authority` remains the default internal consensus selected when neither variable chooses PoF. The internal endorsement endpoint is registered in every environment and fails closed with HTTP 503 until a transport credential is configured.
+* Sub-Chains accept only `proof_of_authority`; any other `consensus_type` raises `ValueError`.
+* `proof_of_authority` remains the default internal consensus selected when neither variable chooses PoF. The peer endpoints `POST /internal/pof/status`, `/endorse`, `/vote` and `/append` are registered in every environment and return HTTP 503 until a transport credential is configured.
 
 ## Validator configuration
 
@@ -30,17 +30,62 @@ HRC_POF_TRANSPORT_TOKEN=<fallback transport credential>
 
 A validator public key is mandatory and unique per federation: a missing or invalid key is rejected rather than generated automatically, and registering the same public key under two validator IDs is rejected. Membership changes apply from an explicit height and do not rewrite the membership of earlier heights. When storage is bound to the chain, PoF persists its membership epochs with those effective heights, validator public keys, and per-height endorsed block hashes through the ledger storage state methods. On restart the node restores the stored epochs and endorsed hashes instead of rebuilding historical membership from the current environment, so a validator added during recovery only takes effect from a new height. Removing a validator keeps its public key metadata so historical heights remain verifiable, while only the latest epoch membership is active. If the durable consensus-state write fails while storage is bound, endorsement, validator changes, and finalization are refused rather than acknowledged in memory.
 
-The production runtime rejects PoF before it reaches this configuration. As a second guard, `build_configured_pof()` with production settings also fails unless at least three validators are configured, the node's own signing key matches a configured validator, every peer URL is HTTPS or loopback HTTP, and every peer with a URL has a transport credential either per-validator or through `HRC_POF_TRANSPORT_TOKEN`.
+The member list is stored with the ledger. A node refuses to start when the validator IDs in `HRC_POF_VALIDATORS` differ from the stored members. A node whose signing key is not in the list logs a warning and can neither propose nor vote.
+
+With `HRC_ENV=production`, startup also fails unless at least three validators are configured, the node's own signing key matches one of them, every other validator has a `base_url` using HTTPS or loopback HTTP, and every other validator has a transport credential, either its own or through `HRC_POF_TRANSPORT_TOKEN`. PoF needs durable ledger storage like every production MainChain.
+
+## Requirements for a federation
+
+* **Number of nodes**: a quorum is `floor(2n/3)+1`. Four nodes keep working with one node down. Three nodes need all three, so use at least four when an outage must not stop the MainChain.
+* **Clocks**: leader slots follow the clock. Keep every node synchronized with NTP.
+* **Trusted keys**: every node lists the block-signing keys of all members in its trusted block key map.
+* **Same version**: upgrade all members together. Members of an earlier version do not have the vote endpoints.
 
 ## Leader rotation and quorum
 
-The leader for a height is drawn from the membership effective at that height, following the sorted validator rotation. Endorsement by the height leader comes first. A valid quorum needs `floor(2n/3)+1` distinct valid endorsements from leader nodes over the membership epoch for that height, with one endorsement per leader per height, and the scheduled height leader's own endorsement must be valid. One invalid non-leader endorsement does not invalidate an otherwise valid quorum; forged endorsements are dropped during collection, and block assembly re-verifies every endorsement (leader membership, consensus type, round, block hash, and signature) before including it. `verify_quorum_signatures()` accepts a `block_index` so message-level checks use the membership epoch for that height rather than the current validator set. A second endorsement for a different block at the same height is refused, so a leader cannot endorse two different blocks at one height. Endorsements are collected concurrently from peers without holding the MainChain chain lock. Plain-HTTP peer URLs are refused, except for loopback URLs.
+Members are sorted by ID. The first slot of a height opens 5 seconds after the previous block, and each slot lasts 10 seconds (`view_seconds`). The leader is `members[(height + slot) % n]`, so when the scheduled leader does not finish a block in its slot, the next member proposes. Before the first block, slots are counted from the clock alone, so the nodes agree on them without a common genesis block. A slot without waiting events or an unfinished block produces nothing.
+
+The leader decides one block in these steps:
+
+1. **Status**: ask the other nodes for their latest block, and fetch missing blocks first.
+2. **Endorse**: collect signed endorsements for the proposed block from a quorum. The scheduled leader's endorsement comes first in the block.
+3. **Prepare**: collect a quorum of votes for the sealed block.
+4. **Commit**: send the prepare votes as a certificate. Each node stores the block as locked before it answers with a commit vote.
+5. **Append**: store the block and send it with the commit certificate to every node.
+
+A node that locked a block votes for a different block at the same height only when it is shown a prepare certificate from a later slot, and a new leader must continue with the highest locked block it finds. Two different blocks therefore cannot both become final while fewer than one third of the nodes are dishonest. Votes, locks and the latest commit certificate are stored with the ledger before a node answers, so a restart does not forget them.
+
+One endorsement per leader counts for each height and slot. Invalid endorsements and votes are dropped and do not invalidate an otherwise valid quorum. Peer requests run concurrently without holding the MainChain lock. Plain-HTTP peer URLs are refused, except for loopback URLs.
+
+## Waiting proofs and catching up
+
+Each node puts its own Sub-Chain registrations and proofs on the MainChain when it is the leader. With `n` nodes this can take about `n × 10` seconds. Until then `submit-proof` answers HTTP 202 without `main_chain_block_index`, and the proof stays queued on that node.
+
+A node that was offline fetches the missing blocks from the other nodes and checks every block and the commit certificate of the newest one before storing them. When the nodes start for the first time, they take the signed genesis block of the leader that finishes the first block. When fewer nodes than a quorum are reachable, no block is made, a warning is logged and the events wait.
+
+## Dishonest members
+
+With `n` nodes, up to `(n - 1) / 3` members, rounded down, may lie or sign conflicting votes without splitting the MainChain: one of four, two of seven. The automated tests run one such member of four. It signs every vote it is asked for, runs twice with the same key, forgets its earlier votes, hides locked blocks and sends false history.
+
+* **Dates**: a node does not endorse a block dated more than one slot (10 seconds) ahead of its own clock.
+* **History**: a node checks each page of blocks and its endorsements before it asks for the next page.
+* **Slow replies**: a node waits at most 5 seconds for a reply, reads at most 16 MiB, and keeps at most 8 requests open per member.
+
+A dishonest member can still waste its own leader slots, propose any event that passes validation, and load the other nodes with requests. Remove its transport token and stop accepting its connections when you find one.
 
 ## Block validation and finalization
 
-Block validation checks previous-hash linkage, height continuity, a maximum gap between block timestamps (3600 seconds by default), the minimum validator count, and a valid signature from the scheduled leader that other endorsements cannot replace. The block's PoA creator signature from local creation remains part of the block; PoF endorsements are added on top of it. Finalizing a block without a valid leader/key/quorum pathway raises an error instead of silently producing a block without the required endorsement pathway. MainChain treats a refused PoF finalization as a block that was not finalized and keeps the pending events for a later retry, while SubChain rejects the ordered block and keeps it out of storage. Leader rotation stays deterministic: if the scheduled leader for a height is unavailable, the height is not automatically skipped, and nodes fail loudly and wait for that leader rather than diverging on a different schedule. Endorsement signing and proposal endorsement also refuse when the federation is below the minimum validator count, and endorsement verification requires the `proof_of_federation` consensus type in the endorsement details.
+Block validation checks previous-hash linkage, height continuity, a timestamp at most 300 seconds ahead of the local clock (`max_clock_drift_seconds`), the minimum validator count, and a valid signature from the scheduled leader that other endorsements cannot replace. The block's PoA creator signature from local creation remains part of the block; PoF endorsements are added on top of it. Endorsement signing and proposal endorsement also refuse when the federation is below the minimum validator count, and endorsement verification requires the `proof_of_federation` consensus type in the endorsement details.
 
 Endorsement signatures use a versioned message format. Legacy-format signatures are rejected by default; set `HRC_POF_ALLOW_LEGACY_SIGNATURES=true` only while migrating historical blocks.
+
+## Try it locally
+
+```bash
+python -m scripts.verify_pof_failover
+```
+
+The script starts four production servers on `127.0.0.1` with temporary data, stops one leader, checks that the other three continue, starts it again and compares the four MainChains.
 
 ## Related
 

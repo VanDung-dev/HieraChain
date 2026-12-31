@@ -15,10 +15,9 @@ Dùng hướng dẫn này để cấu hình PoA hoặc tích hợp cơ chế đ�
     ```dotenv
     # .env (example)
     HRC_MAINCHAIN_CONSENSUS=proof_of_authority
-    HRC_ZK_REQUIRED_MAINCHAIN=false
     ```
 
-Sub-Chain mặc định dùng PoA. PoF cũng có thể được chọn làm loại đồng thuận riêng của chain qua `config={"consensus_type": "proof_of_federation"}`; lựa chọn này còn là thử nghiệm và bị từ chối ở production. Xem [Lớp liên kết PoF trên PoA](../consensus/pof-linking.md).
+Sub-Chain luôn dùng PoA. Để nhiều node cùng thống nhất một MainChain, đặt `HRC_MAINCHAIN_CONSENSUS=proof_of_federation` và cấu hình các thành viên. Xem [Lớp liên kết PoF trên PoA](../consensus/pof-linking.md).
 
 2. Khởi động API server và xác minh luồng cơ bản hoạt động:
 

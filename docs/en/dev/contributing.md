@@ -19,7 +19,7 @@ We use the standard Fork & Pull workflow:
 2. Clone your fork to your local machine:
 
     ```bash
-    git clone https://github.com/VanDung-dev/HieraChain.git
+    git clone https://github.com/<your-username>/HieraChain.git
     cd HieraChain
     ```
 

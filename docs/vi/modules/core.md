@@ -78,11 +78,11 @@ Chuỗi chọn chỉ mục theo entity hoặc loại event có tập bản ghi n
 
 ## Cơ chế khóa của Blockchain
 
-`Blockchain.lock` là khóa tái nhập, cho phép phương thức như `finalize_block()` gọi phương thức khác cũng dùng khóa trong cùng một luồng. Các khối `with self.lock` nội bộ chờ lấy khóa mà không đặt timeout. Lớp này không có `safe_lock(timeout)`, bộ phát hiện deadlock hay callback báo tranh chấp khóa. `get_events_by_filter()` duyệt chuỗi mà không lấy khóa; bên gọi cần phối hợp truy cập nếu muốn có góc nhìn nhất quán trong lúc ghi đồng thời.
+`Blockchain.lock` là khóa tái nhập, cho phép phương thức như `finalize_block()` gọi phương thức khác cũng dùng khóa trong cùng một luồng. Các khối `with self.lock` nội bộ chờ lấy khóa mà không đặt timeout. `get_events_by_filter()` giữ khóa trong lúc duyệt toàn bộ chuỗi, nên ưu tiên `get_event_page()` với chuỗi dài.
 
 ## Thực thi
 
-Phép tính hash khối và Merkle root chạy đồng bộ. Core không tạo worker pool. `verify_batch_signatures()` trong `hierachain/security/security_utils.py` dùng thread pool dùng chung cho lô từ bốn chữ ký; cơ chế này không làm phép băm khối hay kiểm tra toàn vẹn toàn chuỗi chạy song song.
+Phép tính hash khối và Merkle root chạy đồng bộ. Core không tạo worker pool. `verify_batch_signatures()` trong `hierachain/core/cryptographic.py` dùng thread pool dùng chung cho lô từ bốn chữ ký; cơ chế này không làm phép băm khối hay kiểm tra toàn vẹn toàn chuỗi chạy song song.
 
 ## Liên quan
 

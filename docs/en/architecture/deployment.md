@@ -1,6 +1,6 @@
 ---
 title: Deployment Architecture
-description: HieraChain deployment models, ZMQ network configuration, Kubernetes resources and current operational limitations.
+description: HieraChain deployment models, network configuration, Kubernetes resources and current operational limitations.
 icon: material/server-network
 ---
 
@@ -8,7 +8,7 @@ icon: material/server-network
 
 ## Runtime boundaries
 
-An API process initializes a `HierarchyManager` with MainChain and registered Sub-Chains. Production uses PoA with a single writer per chain. Configure issuer-controlled sharing with `HRC_FEDERATION_CHANNEL`. [PoF setup](../consensus/pof.md) · [Consensus scope](../workflows/consensus_mechanisms.md)
+An API process initializes a `HierarchyManager` with MainChain and registered Sub-Chains. Production uses PoA with a single writer per chain, or PoF when several nodes keep one MainChain ([PoF Linking Layer over PoA](../consensus/pof-linking.md)). Configure issuer-controlled sharing with `HRC_FEDERATION_CHANNEL`. [PoF setup](../consensus/pof.md) · [Consensus scope](../workflows/consensus_mechanisms.md)
 
 For one production ledger, `docker/docker-compose.single-writer.yml` runs one API writer with PostgreSQL and a persistent journal volume. Route ledger traffic to that writer. The four-node Compose and Kubernetes stress environments use independent ledgers per node.
 

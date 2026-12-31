@@ -12,12 +12,13 @@ The router is defined in `hierachain/api/admin/endpoints.py` with request/respon
 
 | Endpoint | Access and behavior |
 |:---------|:--------------------|
-| `POST /api/admin/verify-identity` | Requires `chains` scope when API-key authentication is enabled; signs a domain-prefixed 1–256 character hex challenge and is limited to 10 attempts per minute per client IP |
-| `GET /api/admin/status` | Exempt from global API-key authentication; reports node status when the hierarchy manager is available |
+| `POST /api/admin/verify-identity` | Requires `chains` and `admin` when API-key authentication is enabled; signs a domain-prefixed 1–256 character hex challenge and is limited to 10 attempts per minute per client IP |
+| `GET /api/admin/status` | Requires `admin` when API-key authentication is enabled; reports node status |
 | `GET /api/admin/reconciliation` | Requires `admin` permission when API-key authentication is enabled; returns the latest ledger reconciliation result. See [Automatic witness and reconciliation](../modules/cluster.md) |
+| `POST /api/admin/maintenance/run` | Requires `chains` and `chains:manage` when API-key authentication is enabled; submits due proofs of all Sub-Chains and finalizes pending MainChain events now |
 | `POST /api/admin/chains/{chain_name}/secure-events` | Requires `chains` scope when authenticated; verifies the event signature, trusted signer (when `HRC_BLOCK_TRUSTED_KEYS_FILE` is configured) and single-use nonce before submitting it to the chain |
 
-Protect public status access at the reverse proxy if the deployment requires it. The status route has no `require_chain_access` dependency.
+For probes without a key, use `/api/ledger/health` and `/api/ledger/ready`.
 
 ## Verify node identity
 
@@ -36,15 +37,16 @@ curl -X POST http://localhost:2661/api/admin/verify-identity \
   -d '{"challenge": "abcd1234"}'
 ```
 
-The dependency loads `LocalKeyProvider.from_file()` from `HRC_VALIDATOR_IDENTITY`. That provider reads the `private_key` field. The block-signing loader instead expects the complete node identity fields described in [Key Backup](../workflows/key-backup.md). If both loaders use one file, it must satisfy both formats and use the same signing key. A missing or unreadable key file returns HTTP 401; this endpoint does not generate temporary keys.
+The dependency loads `LocalKeyProvider.from_file()` from `HRC_VALIDATOR_IDENTITY`. It reads `signing_key` from a complete node identity, or `private_key` from a CLI key pair file; see [Key Backup](../workflows/key-backup.md). A missing or unreadable key file returns HTTP 401; this endpoint does not generate temporary keys.
 
 ## Node status
 
 ```bash
-curl -s http://localhost:2661/api/admin/status
+curl -s http://localhost:2661/api/admin/status \
+  -H "X-API-Key: <your-key>"
 ```
 
-`NodeStatusResponse` contains `status`, `version`, `chains_active`, `license_active` and `uptime`. Version comes from `hierachain/config/version.py`; uptime is formatted from the manager's start time. `license_active` is currently hardcoded to `True`, not the result of a license verification service.
+`NodeStatusResponse` contains `status`, `version`, `chains_active` and `uptime`. Version comes from `hierachain/config/version.py`; uptime is formatted from the manager's start time.
 
 ## Secure event submission
 

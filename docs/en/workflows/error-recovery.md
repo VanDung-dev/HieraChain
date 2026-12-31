@@ -8,8 +8,8 @@ icon: material/alert-decagram
 
 HieraChain keeps recovery responsibilities close to the component that owns the
 state: `EventJournal` protects pending events and `OrderingRecovery`
-replays them after restart. Snapshot and infrastructure recovery are deployment
-responsibilities, not automatic services in this package.
+replays them after restart. Infrastructure recovery is a deployment
+responsibility.
 
 ## Runtime flow
 
@@ -52,10 +52,11 @@ journal.log_event(event_dict)
 
 ## Operational recovery
 
-Database backups, filesystem snapshots, key recovery, and infrastructure
-scaling must be provided by the deployment environment. The repository does not
-claim automatic rollback, backup restoration, redundant network transport, or
-node autoscaling through `journal` classes.
+`hrc node backup` and `hrc node restore` copy the data directory and key files of
+a stopped node; see [Durability and disaster recovery](../how-to/disaster-recovery.md).
+PostgreSQL and Redis backups, off-site copies and infrastructure scaling must be
+provided by the deployment environment. Nothing rolls back or restores a node
+automatically.
 
 ## Related
 

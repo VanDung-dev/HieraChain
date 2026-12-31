@@ -1,6 +1,6 @@
 ---
 title: "Module bảo mật"
-description: "Tổng quan về hệ thống bảo mật đa tầng: xác thực API, quản lý khóa, làm sạch input và ZK proofs."
+description: "Tổng quan về hệ thống bảo mật đa tầng: xác thực API, quản lý khóa, làm sạch input và toàn vẹn ledger."
 icon: material/shield-lock
 ---
 
@@ -8,11 +8,11 @@ icon: material/shield-lock
 
 ## Tổng quan
 
-Module bảo mật cung cấp xác thực API key, quản lý khóa, sanitization và kiểm tra ledger có chữ ký. Kiểm tra scope HTTP và lời gọi Python trực tiếp có các luồng thực thi riêng. Giao diện ZK tùy chọn hiện cung cấp mock cho phát triển; ZK production chưa được triển khai.
+Module bảo mật cung cấp xác thực API key, quản lý khóa, sanitization và kiểm tra ledger có chữ ký. Kiểm tra scope HTTP và lời gọi Python trực tiếp có các luồng thực thi riêng.
 
-## Sáu nhóm bảo mật
+## Năm nhóm bảo mật
 
-Thiết kế gom các biện pháp bảo vệ thành sáu nhóm phối hợp với nhau:
+Thiết kế gom các biện pháp bảo vệ thành năm nhóm phối hợp với nhau:
 
 <div class="grid cards" markdown>
 
@@ -51,20 +51,13 @@ Thiết kế gom các biện pháp bảo vệ thành sáu nhóm phối hợp v�
     Provider khóa Ed25519, nạp node identity và mã hóa AES-GCM cho IPFS.
     [:octicons-arrow-right-24: Chi tiết](../security/encryption-keys.md)
 
-*   :material-brain:{ .lg .middle } __Zero-knowledge proofs__
-
-    ---
-
-    Mock phát triển để kiểm thử luồng proof ZK; tạo và xác minh production chưa được triển khai.
-    [:octicons-arrow-right-24: Chi tiết](../security/decentralized-zkp.md)
-
 </div>
 
 ## Cách các lớp kết nối
 
 Runtime áp dụng các kiểm tra sau ở từng luồng tương ứng:
 
-* Kiểm tra payload/rate limit của API, lỗi Redis, giới hạn event pool/RAM trong ordering và log lỗi storage. Không có `ResourceGuardMiddleware` CPU/RAM ở API.
+* API giới hạn kích thước và tần suất request, còn mỗi ordering service giới hạn số event đang chờ. Không có giới hạn CPU hay bộ nhớ; hãy đặt khi triển khai.
 * Block có chữ ký được kiểm tra bằng khóa creator do operator phê duyệt; kiểm tra thông điệp đồng thuận phụ thuộc vào thành phần được chọn.
 * Upload IPFS mặc định mã hóa. Kho ledger SQL không tự mã hóa mọi chi tiết sự kiện được lưu; hãy cấu hình mã hóa lưu trữ và kiểm soát truy cập tại môi trường triển khai.
 
@@ -73,12 +66,11 @@ Runtime áp dụng các kiểm tra sau ở từng luồng tương ứng:
 Các thiết lập chính nằm ở `hierachain/config/settings.py`:
 
 * `AUTH_ENABLED` bật hoặc tắt xác thực API.
-* `HRC_ENABLE_ZK_PROOFS` bật luồng xác thực ZK; nó không cung cấp backend production. Xem [phạm vi ZK](../security/decentralized-zkp.md).
 
 ## Liên quan
 
 *   [Kiến trúc bảo mật (Architecture)](../architecture/security.md)
-*   [Network](./network.md)
+*   [Neo proof từ xa](../workflows/proof-anchoring.md)
 
 ## Che bí mật theo field trong structured log
 

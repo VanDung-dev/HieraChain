@@ -12,7 +12,7 @@ Coordinator chuẩn bị cả hai participant `DomainChain`, sau đó fsync và 
 
 Trước khi COMMIT bền vững, coordinator yêu cầu cả hai participant abort. Coordinator chỉ báo `ROLLED_BACK` sau khi cả hai xác nhận và bản ghi rollback cuối cùng đã được đọc lại từ journal. Nếu thiếu xác nhận của một bên hoặc chưa xác nhận được lần ghi journal, giao dịch giữ `IN_DOUBT` và coordinator thử lại rollback.
 
-Khi khởi động, các bản ghi coordinator chưa hoàn tất xác định những chain đã lưu cần participant `DomainChain`. Các chain đã lưu khác vẫn là `SubChain` chung với lịch sử đã ký và event đang chờ nguyên vẹn. Đăng ký chỉ thực hiện một lần: `register_chain(name, kind, ...)` và `create_sub_chain()` từ chối tên đã đăng ký thay vì thay thế chain hiện có, và chain chung đã khôi phục vẫn giữ nguyên loại chung cho đến khi được tạo lại thành chain domain dưới một tên mới.
+Khi khởi động, chain được lưu dưới dạng domain chain và chain có tên trong bản ghi coordinator chưa hoàn tất được khôi phục thành participant `DomainChain`. Các chain đã lưu khác vẫn là `SubChain` chung với lịch sử đã ký và event đang chờ nguyên vẹn. Đăng ký chỉ thực hiện một lần: `register_chain(name, kind, ...)` và `create_sub_chain()` từ chối tên đã đăng ký thay vì thay thế chain hiện có, và chain chung đã khôi phục vẫn giữ nguyên loại chung cho đến khi được tạo lại thành chain domain dưới một tên mới.
 
 ## Luồng thành công
 
@@ -86,6 +86,7 @@ flowchart TD
 
 | Hành động | Method | File |
 |:----------|:-------|:-----|
+| Khởi tạo qua REST | `POST /api/ledger/cross-chain-operations` | `hierachain/api/ledger/operations/cross_chain.py` |
 | Khởi tạo | `HierarchyManager.initiate_cross_chain_transaction()` | `hierachain/hierarchical/hierarchy_manager/transaction_ops.py` |
 | Điều phối và phục hồi | `CrossChainTransactionManager.initiate_transaction()` / `retry_pending()` | `hierachain/hierarchical/transaction_manager.py` |
 | Chuẩn bị, commit hoặc abort | `DomainChain.prepare_transaction()` / `commit_transaction()` / `rollback_transaction()` | `hierachain/domains/chains/domain_chain.py` |

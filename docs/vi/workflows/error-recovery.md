@@ -8,8 +8,7 @@ icon: material/alert-decagram
 
 HieraChain giữ trách nhiệm phục hồi gần với component sở hữu trạng thái:
 `EventJournal` bảo vệ các sự kiện đang chờ, còn `OrderingRecovery` phát
-lại chúng sau restart. Snapshot và phục hồi hạ tầng thuộc về deployment, không
-phải các service tự động trong package này.
+lại chúng sau restart. Phục hồi hạ tầng thuộc về deployment.
 
 ## Luồng runtime
 
@@ -29,7 +28,7 @@ restart, ordering service có thể phát lại các entry trong journal và xá
 chúng trước khi đưa trở lại pipeline sự kiện.
 
 Ordering service ghi các quyết định từ chối vào journal riêng trước khi báo
-trạng thái `rejected`. Khi phục hồi, service nạp các quyết định này và bỏ qua
+trạng thái từ chối. Khi phục hồi, service nạp các quyết định này và bỏ qua
 những sự kiện tương ứng. Với bản ghi mới chưa có quyết định, recovery dùng
 thời điểm tiếp nhận đã lưu và ghi bền vững kết quả từ chối trước khi tiếp tục.
 Lỗi do thành phần xác thực phụ thuộc chưa sẵn sàng sẽ dừng recovery. Bản ghi cũ
@@ -52,12 +51,12 @@ journal.log_event(event_dict)
 
 ## Phục hồi vận hành
 
-Backup database, snapshot filesystem, khôi phục khóa và mở rộng hạ tầng phải do
-môi trường deployment cung cấp. Repository không tuyên bố có rollback tự động,
-khôi phục backup, transport mạng dự phòng hoặc autoscaling node thông qua các
-class trong `journal`.
+`hrc node backup` và `hrc node restore` sao chép thư mục dữ liệu và file khóa của
+node đã dừng; xem [Độ bền dữ liệu và phục hồi sau sự cố](../how-to/disaster-recovery.md).
+Backup PostgreSQL và Redis, bản sao ở nơi khác và mở rộng hạ tầng phải do môi
+trường deployment cung cấp. Không có cơ chế tự động rollback hoặc khôi phục node.
 
 ## Tài liệu liên quan
 
 - [Nạp lại trạng thái chuỗi](./chain-rehydration.md): Tải lại toàn bộ chuỗi từ DB
-- [Module Error Mitigation](../modules/journal.md): Ghi nhật ký bền vững
+- [Module Journal](../modules/journal.md): Ghi nhật ký bền vững

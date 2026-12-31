@@ -8,7 +8,7 @@ icon: material/anchor
 
 ## Overview
 
-Proof submission anchors the latest finalized Sub-Chain block by its hash. The Main Chain records the hash, the anchor metadata including the event Merkle root, and optional ZK proof bytes. The business events stay on the Sub-Chain. Submission succeeds after finalization of the signed MainChain block and verification on readback from SQLite, PostgreSQL or `RedisLedgerAdapter`. Startup verifies the stored chain and initializes a checkpoint. Later submissions verify that checkpoint block, the newly appended suffix and the requested anchor if it predates the checkpoint. SQLite uses WAL with `synchronous=FULL` for these commits. An unavailable or unsupported storage backend causes submission to fail.
+Proof submission anchors the latest finalized Sub-Chain block by its hash. The Main Chain records the hash and the anchor metadata, including the event Merkle root. The business events stay on the Sub-Chain. Submission succeeds after finalization of the signed MainChain block and verification on readback from SQLite, PostgreSQL or `RedisLedgerAdapter`. Startup verifies the stored chain and initializes a checkpoint. Later submissions verify that checkpoint block, the newly appended suffix and the requested anchor if it predates the checkpoint. SQLite uses WAL with `synchronous=FULL` for these commits. An unavailable or unsupported storage backend causes submission to fail.
 
 Automatic submission runs after a Sub-Chain block is finalized when the configured time interval has elapsed and a newer block has not yet been submitted. The authenticated REST endpoint can also trigger submission.
 
@@ -20,24 +20,13 @@ Automatic submission runs after a Sub-Chain block is finalized when the configur
 sequenceDiagram
     autonumber
     participant SC as 📦 SubChain
-    participant ZKP as 🔐 ZKProver
     participant MC as 🔗 MainChain
 
     SC->>SC: auto_submit_proof_if_needed()
     SC->>SC: Check: chain length > 1 AND block finalized
 
-    alt ZK Proofs Enabled (HRC_ENABLE_ZK_PROOFS=true)
-        SC->>ZKP: generate_proof(old_state_root, new_state_root, block_index, events)
-        ZKP->>ZKP: Compute proof (Mock SHA-256; production backend unavailable)
-        ZKP-->>SC: ProofResult { proof: bytes, success: bool }
-        SC->>SC: Retry up to 3× with exponential backoff on failure
-    else ZK Proofs Disabled
-        SC->>SC: zk_proof = None
-    end
-
-    SC->>SC: _generate_default_proof_metadata()
-    SC->>MC: add_proof(sub_chain_name, proof_hash, metadata, zk_proof)
-    MC->>MC: Verify ZK proof (if enabled)
+    SC->>SC: summary_metadata()
+    SC->>MC: add_proof(sub_chain_name, proof_hash, metadata)
     MC-->>SC: Proof queued
     SC->>MC: Finalize signed proof block, save and read back from storage
     MC-->>SC: Durable proof confirmed
@@ -53,19 +42,9 @@ sequenceDiagram
 | Step | Description |
 |:-----|:------------|
 | **1. Trigger check** | `auto_submit_proof_if_needed()` returns immediately unless automatic submission is enabled, then checks the elapsed interval and whether a newer finalized block exists. |
-| **2. ZK generation** | If `HRC_ENABLE_ZK_PROOFS=true`: ZKProver computes over `(old_state_root, new_state_root, events)`. Retries 3× with backoff |
-| **3. Proof metadata** | `_generate_default_proof_metadata()` builds summary metadata; MainChain rejects forbidden detail fields inside nested dictionaries or lists and sanitizes accepted containers recursively before recording them |
-| **4. Main Chain write** | `MainChain.add_proof()` verifies and queues the proof; the submission path finalizes and reads back the signed block from durable storage. |
-| **5. Record** | Only after durable readback, Sub-Chain logs a `proof_submitted` event with the deterministic ID `proof-submitted:<chain>:<index>:<hash>` and the block timestamp, then updates `last_proof_submission`. Re-recording the same proof reuses that event instead of failing the stable-ID content check. |
-
----
-
-## ZK proof modes
-
-| Mode | Mechanism | Use Case |
-|:-----|:----------|:---------|
-| `mock` | SHA-256 hash simulation | Development / Testing |
-| `production` | Unimplemented proving/verifying backend | Unavailable |
+| **2. Proof metadata** | `summary_metadata()` builds summary metadata; MainChain rejects forbidden detail fields inside nested dictionaries or lists and sanitizes accepted containers recursively before recording them |
+| **3. Main Chain write** | `MainChain.add_proof()` verifies and queues the proof; the submission path finalizes and reads back the signed block from durable storage. |
+| **4. Record** | Only after durable readback, Sub-Chain logs a `proof_submitted` event with the deterministic ID `proof-submitted:<chain>:<index>:<hash>` and the block timestamp, then updates `last_proof_submission`. Re-recording the same proof reuses that event instead of failing the stable-ID content check. |
 
 ---
 
@@ -73,11 +52,10 @@ sequenceDiagram
 
 | Setting | Default | Description |
 |:--------|:--------|:------------|
-| `HRC_ENABLE_ZK_PROOFS` | `false` | Toggle ZK verification |
-| `HRC_ZK_MODE` | `mock` | `mock` or `production` |
-| `HRC_ZK_REQUIRED_MAINCHAIN` | `false` | Block proof submission if ZK fails |
+| `HRC_AUTO_PROOF_SUBMISSION` | `true` | Submit due proofs automatically |
+| `HRC_PROOF_SUBMISSION_INTERVAL` | `60` | Minimum seconds between automatic submissions |
 
-Automatic submission is opt-in. `SubChain.auto_proof_submission` defaults to `false`; call `HierarchyManager.configure_auto_proof_submission(True, interval)` or set the flag on the chain. New chains added to the manager inherit the manager setting. Proofs can always be submitted explicitly through the proof endpoint.
+Automatic submission is on by default for chains managed by `HierarchyManager`; it needs durable ledger storage. Set `HRC_AUTO_PROOF_SUBMISSION=false` or call `HierarchyManager.configure_auto_proof_submission(False)` to turn it off. A standalone `SubChain` keeps `auto_proof_submission=False` until a manager or the caller sets it. Proofs can always be submitted explicitly through the proof endpoint or `hrc chain submit-proof`.
 
 ---
 
@@ -85,10 +63,9 @@ Automatic submission is opt-in. `SubChain.auto_proof_submission` defaults to `fa
 
 | Condition | Behavior |
 |:----------|:---------|
-| ZK proof generation fails | Retry up to 3× with exponential backoff; if `HRC_ZK_REQUIRED_MAINCHAIN=true`, abort |
 | Main Chain write fails | Exception logged, `last_proof_submission` not updated; retry on next block |
+| PoF MainChain, and it is another node's turn | The proof stays queued and is finalized in this node's slot; the endpoint returns HTTP 202 |
 | Durable storage is absent, unsupported, or readback fails | Submission returns `False`; a retry can persist an already queued or finalized proof without adding a duplicate. |
-| Required ZK proof is missing or verification fails | `MainChain.add_proof()` returns `False`; no proof is recorded |
 
 ---
 
@@ -96,11 +73,9 @@ Automatic submission is opt-in. `SubChain.auto_proof_submission` defaults to `fa
 
 | Step | Class / Method | File |
 |:-----|:--------------|:-----|
-| Trigger | `SubChain.auto_submit_proof_if_needed()` | `hierarchical/sub_chain/base.py` |
-| ZK generate | `ZKProver.generate_proof()` | `security/zk_prover.py` |
-| Proof metadata | `_generate_default_proof_metadata()` | `hierarchical/sub_chain/proof.py` |
+| Trigger | `SubChain.auto_submit_proof_if_needed()` | `hierarchical/sub_chain/anchoring.py` |
+| Proof metadata | `summary_metadata()` | `hierarchical/sub_chain/proof_payload.py` |
 | Anchor on Main | `MainChain.add_proof()` | `hierarchical/main_chain/base.py` |
-| ZK verify | `ZKVerifier.verify()` | `security/verify/zk_verifier.py` |
 
 ---
 

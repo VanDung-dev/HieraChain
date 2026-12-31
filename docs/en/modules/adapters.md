@@ -26,7 +26,7 @@ The shared adapter interfaces are defined in `contract.py`. `sql_types.py` descr
 An explicitly selected adapter for local deployments. PostgreSQL failure does not select SQLite automatically.
 
 * Technology: SQLite3 via `sqlite3` and `hierachain/adapters/database/base/sql_adapter.py` (`SQLBase`).
-* Schema: Initialized through `sqlite_schema.py`, creating tables for `chains`, `blocks`, `events`, `proofs`, and `chain_state`.
+* Schema: Initialized through `sqlite_schema.py`, creating tables for `chains`, `blocks`, `events`, `proofs`, `chain_state` and the channel ledgers.
 * Strengths: File-based storage and atomic writes without a separate database service.
 * Indexes: Cover event IDs, entity IDs, event types, timestamps, chain names, and block hashes. Blocks also have a uniqueness constraint on `(chain_name, index)`.
 
@@ -41,7 +41,7 @@ The relational database adapter for multi-node and enterprise deployments.
 * `__str__`/`__repr__` mask the password embedded in `database_url`.
 * Query support uses SQL event indexes; partitioning is not automatically configured by this adapter.
 
-### 2.3 Redis Database Adapter (`redis_adapter.py`)
+### 2.3 Redis Database Adapters (`redis_ledger.py`, `redis_adapter.py`)
 
 There are two Redis adapters. `RedisStorageAdapter` supports auxiliary lookup and registry operations. HieraChain selects `RedisLedgerAdapter` in `redis_ledger.py` for `HRC_STORAGE_BACKEND=redis`.
 
@@ -97,7 +97,7 @@ stats = adapter.get_chain_statistics("supply_chain_ledger")
 print(f"Total blocks: {stats['total_blocks']}")
 ```
 
-#### Using Redis
+#### Using the auxiliary Redis adapter
 
 ```python
 from hierachain.adapters.database.redis_adapter import RedisStorageAdapter
@@ -115,12 +115,12 @@ The chain-creation API restricts chain names to letters, digits, underscores, an
 
 ### Secure logging
 
-Adapters log queries and connection events through `SecureLogger`, redacting database credentials, auth tokens, and sensitive business details.
+The SQL adapters log errors through `SecureLogger`, which masks values in fields with sensitive names. It cannot recognize a secret inside free text.
 
 ## 6. Maintenance and retention
 
-* `HRC_SQL_RETENTION_DAYS` is not read by `hierachain/config/settings.py` and no runtime retention worker consumes it. No automatic event-history purge is wired to this name.
-* Logging and journals: Persistent binary journals and forensic error records use `hierachain/core/parquet_log.py` and `hierachain/journal/journal.py`, keeping chain persistence decoupled from diagnostic logging.
+* Adapters keep the full ledger. There is no automatic purge of old blocks or events.
+* Journals and diagnostic logs are separate from the database: pending events use `hierachain/journal/journal.py`, and the ordering service writes diagnostic dumps through `hierachain/core/parquet_log.py`.
 
 ## Related
 

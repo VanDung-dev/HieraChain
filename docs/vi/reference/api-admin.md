@@ -12,12 +12,13 @@ Router được định nghĩa trong `hierachain/api/admin/endpoints.py`; các m
 
 | Endpoint | Quyền truy cập và hành vi |
 |:---------|:--------------------|
-| `POST /api/admin/verify-identity` | Yêu cầu phạm vi `chains` khi bật xác thực bằng API key; ký thử thách hex 1–256 ký tự có tiền tố phân biệt miền và giới hạn 10 lần thử mỗi phút cho mỗi IP client |
-| `GET /api/admin/status` | Được miễn xác thực API key toàn cục; trả về trạng thái nút khi hierarchy manager khả dụng |
+| `POST /api/admin/verify-identity` | Yêu cầu `chains` và `admin` khi bật xác thực bằng API key; ký thử thách hex 1–256 ký tự có tiền tố phân biệt miền và giới hạn 10 lần thử mỗi phút cho mỗi IP client |
+| `GET /api/admin/status` | Yêu cầu `admin` khi bật xác thực bằng API key; trả về trạng thái nút |
 | `GET /api/admin/reconciliation` | Yêu cầu quyền `admin` khi bật xác thực bằng API key; trả về kết quả đối chiếu sổ cái gần nhất. Xem [Nhân chứng tự động và đối chiếu](../modules/cluster.md) |
+| `POST /api/admin/maintenance/run` | Yêu cầu `chains` và `chains:manage` khi bật xác thực bằng API key; gửi ngay proof đến hạn của mọi Sub-Chain và hoàn tất event đang chờ của MainChain |
 | `POST /api/admin/chains/{chain_name}/secure-events` | Yêu cầu phạm vi `chains` khi xác thực; kiểm tra chữ ký sự kiện, signer tin cậy (khi cấu hình `HRC_BLOCK_TRUSTED_KEYS_FILE`) và nonce dùng một lần trước khi gửi vào chuỗi |
 
-Nếu triển khai cần hạn chế truy cập công khai vào trạng thái, hãy bảo vệ endpoint này tại reverse proxy. Route trạng thái không có dependency `require_chain_access`.
+Với probe không có key, dùng `/api/ledger/health` và `/api/ledger/ready`.
 
 ## Xác minh danh tính nút
 
@@ -36,15 +37,16 @@ curl -X POST http://localhost:2661/api/admin/verify-identity \
   -d '{"challenge": "abcd1234"}'
 ```
 
-Dependency nạp `LocalKeyProvider.from_file()` từ `HRC_VALIDATOR_IDENTITY`. Provider này đọc trường `private_key`. Trong khi đó, bộ nạp khóa ký khối yêu cầu đầy đủ các trường danh tính nút được mô tả tại [Sao lưu khóa](../workflows/key-backup.md). Nếu cả hai bộ nạp dùng chung một tệp, tệp phải đáp ứng cả hai định dạng và dùng cùng khóa ký. Tệp khóa bị thiếu hoặc không đọc được trả về HTTP 401; endpoint này không tạo khóa tạm thời.
+Dependency nạp `LocalKeyProvider.from_file()` từ `HRC_VALIDATOR_IDENTITY`. Provider này đọc `signing_key` từ danh tính nút đầy đủ, hoặc `private_key` từ tệp cặp khóa của CLI; xem [Sao lưu khóa](../workflows/key-backup.md). Tệp khóa bị thiếu hoặc không đọc được trả về HTTP 401; endpoint này không tạo khóa tạm thời.
 
 ## Trạng thái nút
 
 ```bash
-curl -s http://localhost:2661/api/admin/status
+curl -s http://localhost:2661/api/admin/status \
+  -H "X-API-Key: <your-key>"
 ```
 
-`NodeStatusResponse` chứa `status`, `version`, `chains_active`, `license_active` và `uptime`. Phiên bản lấy từ `hierachain/config/version.py`; thời gian hoạt động được định dạng từ thời điểm khởi động manager. Hiện tại, `license_active` được gán cố định là `True`, không phải kết quả từ dịch vụ xác minh giấy phép.
+`NodeStatusResponse` chứa `status`, `version`, `chains_active` và `uptime`. Phiên bản lấy từ `hierachain/config/version.py`; thời gian hoạt động được định dạng từ thời điểm khởi động manager.
 
 ## Gửi sự kiện có chữ ký
 

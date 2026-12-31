@@ -78,11 +78,11 @@ The chain uses the narrowest available entity or event-type index. Reads without
 
 ## Blockchain locking
 
-`Blockchain.lock` is a reentrant lock, which allows methods such as `finalize_block()` to call other locked methods in the same thread. Internal `with self.lock` blocks wait for acquisition without a configured timeout. There is no `safe_lock(timeout)`, deadlock detector or contention callback in this class. `get_events_by_filter()` scans the chain without acquiring the lock; callers that need a consistent view during concurrent writes must coordinate access.
+`Blockchain.lock` is a reentrant lock, which allows methods such as `finalize_block()` to call other locked methods in the same thread. Internal `with self.lock` blocks wait for acquisition without a configured timeout. `get_events_by_filter()` scans the whole chain while holding the lock, so prefer `get_event_page()` on long chains.
 
 ## Execution
 
-Block hash and Merkle root calculations run synchronously. Core does not create a worker pool. `verify_batch_signatures()` in `hierachain/security/security_utils.py` uses a shared thread pool for batches of at least four signatures; this does not make block hashing or chain-wide integrity checks parallel.
+Block hash and Merkle root calculations run synchronously. Core does not create a worker pool. `verify_batch_signatures()` in `hierachain/core/cryptographic.py` uses a shared thread pool for batches of at least four signatures; this does not make block hashing or chain-wide integrity checks parallel.
 
 ## Related
 
