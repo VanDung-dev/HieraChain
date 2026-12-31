@@ -17,7 +17,6 @@ from hierachain.config.env_manager import (
     print_missing_config_warning,
     should_auto_config,
     status,
-    validate_no_conflict,
 )
 from hierachain.config.settings import (
     DevelopmentSettings,
@@ -38,7 +37,6 @@ __all__ = [
     "should_auto_config",
     "get_env_file_path",
     "status",
-    "validate_no_conflict",
     "print_missing_config_warning",
     # Settings
     "Settings",

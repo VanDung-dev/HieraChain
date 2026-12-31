@@ -67,12 +67,6 @@ def _first_nonblank_environment_value(*names: str, default: str = "") -> str:
     return default
 
 
-def _environment_csv(*names: str) -> list[str]:
-    """Read the first configured comma-separated environment value."""
-    value = _first_nonblank_environment_value(*names)
-    return [item.strip() for item in value.split(",") if item.strip()]
-
-
 def _current_env_name() -> str:
     env = (
         (os.getenv("HRC_ENV") or "").strip()
@@ -113,6 +107,10 @@ class Settings:
                 f"Unsupported master-key configuration ({names}); "
                 "the runtime does not provide a master-key source"
             )
+
+        for name in ("HRC_ENABLE_ZK_PROOFS", "HRC_ZK_REQUIRED_MAINCHAIN"):
+            if os.getenv(name, "").strip().lower() == "true":
+                raise ValueError(f"{name}=true is not supported: HieraChain has no zero-knowledge proof system")
 
         self.VERSION: str = get_version(VERSION)
         self.Ledger_NAME: str = "HieraChain"
@@ -187,16 +185,8 @@ class Settings:
 
         self.IPFS_ENABLED: bool = os.getenv("HRC_IPFS_ENABLED", "false").lower() == "true"
 
-        self.ENABLE_ZK_PROOFS: bool = os.getenv("HRC_ENABLE_ZK_PROOFS", "false").lower() == "true"
-        self.ZK_MODE: str = os.getenv("HRC_ZK_MODE", "mock")
-        self.ZK_VERIFICATION_KEY_PATH: str = os.getenv("HRC_ZK_VERIFICATION_KEY", "")
-        self.ZK_PROVING_KEY_PATH: str = os.getenv("HRC_ZK_PROVING_KEY", "")
-        self.ZK_CIRCUIT_PATH: str = os.getenv("HRC_ZK_CIRCUIT", "")
-        self.ZK_PROOF_REQUIRED_FOR_MAINCHAIN: bool = (
-            os.getenv("HRC_ZK_REQUIRED_MAINCHAIN", "false").lower() == "true"
-        )
         self.AUTO_PROOF_SUBMISSION: bool = (
-            os.getenv("HRC_AUTO_PROOF_SUBMISSION", "false").lower() == "true"
+            os.getenv("HRC_AUTO_PROOF_SUBMISSION", "true").lower() == "true"
         )
 
         self.CROSS_LEVEL_SYNC_ENABLED: bool = (
@@ -377,13 +367,6 @@ def validate_ledger_runtime(configuration: Settings, consensus_type: str) -> Non
         raise ValueError(f"Unsupported consensus type: {consensus_type!r}")
     if configuration.env != "production":
         return
-    if consensus_type == "proof_of_federation":
-        raise RuntimeError(
-            "proof_of_federation block production is experimental and unavailable in production; "
-            "use proof_of_authority"
-        )
-    if configuration.ENABLE_ZK_PROOFS or configuration.ZK_PROOF_REQUIRED_FOR_MAINCHAIN:
-        raise RuntimeError("Production ZK proving and verification are unavailable")
     if configuration.STORAGE_BACKEND == "memory":
         raise RuntimeError("Production ledger runtime requires durable storage, not memory")
 

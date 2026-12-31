@@ -52,9 +52,6 @@ HRC_IPFS_ENABLED=false
 # IPFS Daemon API Address (multiaddr format)
 HRC_IPFS_HOST=/ip4/127.0.0.1/tcp/5001
 
-# Automatic Pinning to prevent garbage collection
-HRC_IPFS_AUTO_PIN=true
-
 # IPFS Request Timeout (seconds)
 HRC_IPFS_TIMEOUT=120
 

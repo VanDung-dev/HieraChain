@@ -128,50 +128,35 @@ class SecureLogger:
         
         return dumps_json(log_entry)
     
-    def info(self, message: str, *args: object, **kwargs: object) -> None:
-        """Log info with sanitized data."""
+    def _log(
+        self, level: int, message: str, args: tuple[object, ...], kwargs: Mapping[str, object]
+    ) -> None:
         if args:
             try:
                 message = message % args
             except (TypeError, ValueError):
                 pass
-        self.logger.log(logging.INFO, self._format_structured("INFO", message, **kwargs))
+        self.logger.log(level, self._format_structured(logging.getLevelName(level), message, **kwargs))
+
+    def info(self, message: str, *args: object, **kwargs: object) -> None:
+        """Log info with sanitized data."""
+        self._log(logging.INFO, message, args, kwargs)
     
     def warning(self, message: str, *args: object, **kwargs: object) -> None:
         """Log warning with sanitized data."""
-        if args:
-            try:
-                message = message % args
-            except (TypeError, ValueError):
-                pass
-        self.logger.log(logging.WARNING, self._format_structured("WARNING", message, **kwargs))
+        self._log(logging.WARNING, message, args, kwargs)
     
     def error(self, message: str, *args: object, **kwargs: object) -> None:
         """Log error with sanitized data."""
-        if args:
-            try:
-                message = message % args
-            except (TypeError, ValueError):
-                pass
-        self.logger.log(logging.ERROR, self._format_structured("ERROR", message, **kwargs))
+        self._log(logging.ERROR, message, args, kwargs)
     
     def debug(self, message: str, *args: object, **kwargs: object) -> None:
         """Log debug with sanitized data."""
-        if args:
-            try:
-                message = message % args
-            except (TypeError, ValueError):
-                pass
-        self.logger.log(logging.DEBUG, self._format_structured("DEBUG", message, **kwargs))
+        self._log(logging.DEBUG, message, args, kwargs)
     
     def critical(self, message: str, *args: object, **kwargs: object) -> None:
         """Log critical with sanitized data."""
-        if args:
-            try:
-                message = message % args
-            except (TypeError, ValueError):
-                pass
-        self.logger.log(logging.CRITICAL, self._format_structured("CRITICAL", message, **kwargs))
+        self._log(logging.CRITICAL, message, args, kwargs)
     
     def security_event(
         self,

@@ -31,7 +31,7 @@ HRC_PREFIX = "HRC_"
 _WARNING_ENV_VAR = "HRC_WARNING_SHOWN"
 
 # Default Product configuration - loaded from .env.HRC.example file
-# PostgreSQL is the default; startup falls back to SQLite when it is unavailable.
+# PostgreSQL is the default; startup fails when it is unavailable.
 # See hierachain/adapters/database/ for available adapters.
 
 
@@ -106,23 +106,6 @@ def get_current_env_from_os() -> str | None:
         Current environment value or None if not set
     """
     return os.getenv('HRC_ENV') or os.getenv('ENV')
-
-
-def validate_no_conflict(env_file: Path) -> list[str]:
-    """
-    Validate that new config doesn't conflict with existing settings.
-    
-    Returns list of warnings (empty if no conflicts)
-    """
-    warnings = []
-    
-    current_env = get_current_env(env_file)
-    if current_env and current_env != 'product':
-        warnings.append(
-            f"Existing HRC_ENV='{current_env}' will be overridden to 'product'"
-        )
-    
-    return warnings
 
 
 def ensure_product_example(env_example_file: Path | None = ENV_EXAMPLE_FILE) -> bool:

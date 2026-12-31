@@ -66,12 +66,6 @@ def require_json_float(value: object) -> float:
     return result
 
 
-def require_json_bool(value: object) -> bool:
-    if type(value) is not bool:
-        raise TypeError("Expected a JSON boolean")
-    return value
-
-
 def require_json_list(value: object) -> list[JSONValue]:
     if not isinstance(value, list):
         raise TypeError("Expected a JSON array")
