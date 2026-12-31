@@ -395,10 +395,11 @@ icon: material/history
         * **Đồng thuận (Ordering Service)**: Giới hạn dung lượng hàng đợi `event_pool` bằng `Settings.EVENT_POOL_MAX_SIZE` trong `hierachain/consensus/ordering/service.py` nhằm chống tràn bộ nhớ, đồng thời bổ sung xử lý chế độ bảo trì trong `submit_event` để chờ kích hoạt (`wait_for_active()`) và từ chối gửi event khi dịch vụ không ở trạng thái hoạt động.
         * **API (Ledger Events)**: Cập nhật endpoint `add_event` tại `/api/ledger/events` (`hierachain/api/ledger/events.py`) để trả về `event_id` có thẩm quyền trực tiếp từ `sub_chain.add_event(event)` thay vì tạo mã định danh vị trí giả lập.
 
-??? warning "Fix (92)"
+??? warning "Fix (93)"
 
     * 2026-12-31
 
+        * **Phụ thuộc (Ngưỡng bảo mật PyArrow)**: `pyproject.toml` nâng `pyarrow` từ `>=25.0.0` lên `>=26.0.1`, vì các phiên bản trước kèm bộ giải mã Brotli có lỗi ghi ngoài vùng nhớ (GHSA-9v8h-qqgm-4m35) mà một tệp Parquet được tạo có chủ đích có thể kích hoạt.
         * **API Admin (Khởi động trên Python 3.11)**: API server import được trở lại trên Python 3.11; `GET /api/admin/reconciliation` không còn dựng response model từ `TypedDict`, kiểu mà Pydantic từ chối trước Python 3.12 (`hierachain/api/admin/endpoints.py`).
         * **Đồng thuận (Tiến triển của PoF)**: chain PoF không còn dừng sau một giờ không có block; chỉ timestamp vượt quá xa về tương lai bị từ chối. Khi block MainChain thiếu quorum, chính block đó được đề xuất lại trong lượt của leader nên các endorsement đã cấp vẫn có giá trị (`hierachain/consensus/proof_of_federation.py`, `hierachain/hierarchical/main_chain/base.py`).
         * **API Ledger (Tạo Chain Khi Tắt Xác thực)**: khi `HRC_AUTH_ENABLED=false`, `POST /api/ledger/chains/{chain_name}/create` hoạt động trở lại thay vì luôn trả 403; việc gán tổ chức vẫn cần key đã xác thực (`hierachain/api/ledger/chain_access.py`, `hierachain/api/ledger/chains.py`).

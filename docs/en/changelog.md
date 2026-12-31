@@ -395,10 +395,11 @@ icon: material/history
         * **Consensus (Ordering Service)**: Added capacity bounding for `event_pool` using `Settings.EVENT_POOL_MAX_SIZE` in `hierachain/consensus/ordering/service.py` to prevent unbounded memory growth, and added maintenance mode check in `submit_event` to wait for active status (`wait_for_active()`) and reject event submissions when not active.
         * **API (Ledger Events)**: Updated `/api/ledger/events` (`hierachain/api/ledger/events.py`) in `add_event` to return the authoritative `event_id` directly from `sub_chain.add_event(event)` instead of generating a synthetic positional identifier.
 
-??? warning "Fix (92)"
+??? warning "Fix (93)"
 
     * 2026-12-31
 
+        * **Dependencies (PyArrow Security Floor)**: `pyproject.toml` raises `pyarrow` from `>=25.0.0` to `>=26.0.1`, because earlier versions bundle a Brotli decoder with an out-of-bounds write (GHSA-9v8h-qqgm-4m35) that a crafted Parquet file can trigger.
         * **API Admin (Python 3.11 Startup)**: the API server imports on Python 3.11 again; `GET /api/admin/reconciliation` no longer builds a response model from a `TypedDict`, which Pydantic rejects before Python 3.12 (`hierachain/api/admin/endpoints.py`).
         * **Consensus (PoF Progress)**: a PoF chain no longer stops after one hour without blocks; only timestamps too far in the future are rejected. When a MainChain block misses its quorum, the same block is proposed again within the leader's slot, so endorsements already given still count (`hierachain/consensus/proof_of_federation.py`, `hierachain/hierarchical/main_chain/base.py`).
         * **API Ledger (Chain Creation without Authentication)**: with `HRC_AUTH_ENABLED=false`, `POST /api/ledger/chains/{chain_name}/create` works again instead of always returning 403; organization assignments still need an authenticated key (`hierachain/api/ledger/chain_access.py`, `hierachain/api/ledger/chains.py`).
