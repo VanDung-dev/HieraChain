@@ -95,18 +95,19 @@ def _pack_extra_fields(ev: dict[str, object], raw_data: Mapping[str, object]) ->
     else:
         data_value = _sanitize_json_value(data_value)
 
-    envelope: dict[str, object] = {_JOURNAL_DATA_MARKER: {
+    payload: dict[str, object] = {
         "data": data_value,
         "extra": _sanitize_json_value(extra_fields),
         "fields": [str(field) for field in raw_data],
-    }}
+    }
+    envelope = {_JOURNAL_DATA_MARKER: payload}
     if isinstance(original_details, dict):
-        envelope[_JOURNAL_DATA_MARKER]["details"] = _sanitize_json_value(original_details)
+        payload["details"] = _sanitize_json_value(original_details)
     try:
         ev["data"] = dumps_json(envelope).encode("utf-8")
     except (TypeError, ValueError, UnicodeDecodeError):
-        envelope[_JOURNAL_DATA_MARKER]["data"] = str(data_value)
-        envelope[_JOURNAL_DATA_MARKER]["extra"] = {
+        payload["data"] = str(data_value)
+        payload["extra"] = {
             str(key): str(value) for key, value in extra_fields.items()
         }
         ev["data"] = dumps_json(envelope).encode("utf-8")

@@ -80,6 +80,24 @@ class _BoundedReader:
         return getattr(self._handle, name)
 
 
+class _Append:
+    __slots__ = ("durable", "start")
+
+    def __init__(self, start: int) -> None:
+        self.start: int = start
+        self.durable: bool | None = None
+
+
+def _sync_error(journal_file: BinaryIO | None) -> Exception | None:
+    try:
+        if journal_file is None:
+            raise OSError("Journal writer closed before synchronization")
+        os.fsync(journal_file.fileno())
+    except (OSError, ValueError) as exc:
+        return exc
+    return None
+
+
 class EventJournal:
     """
     Append-only journal for durable event logging using Apache Arrow.
@@ -162,6 +180,10 @@ class EventJournal:
         self._lease_file: BinaryIO | None = None
         self._schema: pa.Schema = _EVENT_SCHEMA
         self._lock: LockType = threading.Lock()
+        self._sync_done: threading.Condition = threading.Condition(self._lock)
+        self._unsynced: list[_Append] = []
+        self._syncing: bool = False
+        self._prefix_durable: bool = False
         self._write_poisoned: bool = False
         self._synced_file_state: tuple[int, int, int, int, int] | None = None
 
@@ -286,24 +308,25 @@ class EventJournal:
             )
             return False
 
-    def _write_event_to_file(self, event_data: Mapping[str, object]) -> bool:
-        """Perform actual file write operations."""
+    def _append_event(self, event_data: Mapping[str, object]) -> _Append | None:
         with self._lock:
+            if self._should_rotate():
+                self._drain_appends()
             if self._write_poisoned:
                 logger.critical("Journal writer is poisoned; refusing append")
-                return False
+                return None
             if self._journal_file is None:
                 self._open_journal()
+            if not self._unsynced:
+                self._rotate_if_needed()
             if self._journal_file is None:
-                return False
-            self._rotate_if_needed()
-            if self._journal_file is None:
-                return False
+                return None
             try:
-                start_offset = os.fstat(self._journal_file.fileno()).st_size
+                state = _file_write_state(self._journal_file.fileno())
             except (OSError, ValueError) as e:
                 logger.critical("Could not inspect journal before append: %s", e)
-                return False
+                return None
+            start_offset = state[2]
             append_started: bool = False
             try:
                 batch = self._dict_to_arrow_batch(event_data)
@@ -318,25 +341,69 @@ class EventJournal:
                 for chunk in (header, payload):
                     remaining: memoryview[int] = memoryview(chunk)
                     while remaining:
-                        self._synced_file_state = None
                         append_started = True
                         written = self._journal_file.write(remaining)
                         if written is None or written <= 0:
                             raise OSError("Journal write made no progress")
                         remaining = remaining[written:]
                 self._journal_file.flush()
-                os.fsync(self._journal_file.fileno())
-                self._synced_file_state = _file_write_state(self._journal_file.fileno())
-                return True
             except (OSError, pa.ArrowException) as e:
                 logger.critical("CRITICAL: Failed to write to event journal: %s", e)
                 if append_started:
                     self._rollback_failed_append(start_offset)
-                return False
+                return None
+            if not self._unsynced:
+                self._prefix_durable = state == self._synced_file_state
+            self._synced_file_state = None
+            entry = _Append(start_offset)
+            self._unsynced.append(entry)
+            return entry
+
+    def _await_durable(self, entry: _Append) -> bool:
+        while True:
+            with self._lock:
+                while self._syncing and entry.durable is None:
+                    self._sync_done.wait()
+                if entry.durable is not None:
+                    return entry.durable
+                self._syncing = True
+                count = len(self._unsynced)
+                journal_file = self._journal_file
+            error: Exception | None = OSError("Journal synchronization was interrupted")
+            try:
+                error = _sync_error(journal_file)
+            finally:
+                with self._lock:
+                    self._syncing = False
+                    self._settle_appends(count, error)
+
+    def _settle_appends(self, count: int, error: Exception | None) -> None:
+        self._sync_done.notify_all()
+        if error is None and not self._write_poisoned:
+            for entry in self._unsynced[:count]:
+                entry.durable = True
+            del self._unsynced[:count]
+            self._prefix_durable = True
+            if not self._unsynced and self._journal_file is not None:
+                self._synced_file_state = _file_write_state(self._journal_file.fileno())
+        elif self._unsynced:
+            logger.critical("CRITICAL: Failed to write to event journal: %s", error)
+            if not self._write_poisoned:
+                self._rollback_failed_append(self._unsynced[0].start)
+            for entry in self._unsynced:
+                entry.durable = False
+            self._unsynced.clear()
+
+    def _drain_appends(self) -> None:
+        while self._syncing:
+            self._sync_done.wait()
+        if self._unsynced:
+            self._settle_appends(len(self._unsynced), _sync_error(self._journal_file))
 
     def flush(self) -> None:
         """Flush the journal file and synchronize it to disk."""
         with self._lock:
+            self._drain_appends()
             if self._journal_file is not None:
                 try:
                     self._journal_file.flush()
@@ -346,8 +413,12 @@ class EventJournal:
                     logger.debug("Error flushing journal on flush: %s", ex)
 
     def log_event(self, event_data: Mapping[str, object]) -> bool:
-        """Synchronously write and fsync an event before returning."""
-        return self._write_event_to_file(event_data)
+        """Write an event and return once an fsync covers it.
+
+        Concurrent callers share one fsync; a failed fsync rejects its whole group.
+        """
+        entry = self._append_event(event_data)
+        return entry is not None and self._await_durable(entry)
 
     def _get_journal_files(self) -> list[Path]:
         files: list[Path] = list(self.storage_path.glob(f"{self.active_log_file.stem}_*.parquet"))
@@ -400,6 +471,7 @@ class EventJournal:
         """
         handles: list[tuple[Path, BinaryIO, int]] = []
         with self._lock:
+            self._drain_appends()
             if self._journal_file is not None:
                 try:
                     self._journal_file.flush()
@@ -463,13 +535,17 @@ class EventJournal:
         during the initial scan; subsequent reads start at a verified Arrow boundary.
         ACKed writes already cover their file state with fsync. Read-back syncs
         again only if that state is unknown or has changed, and still reads disk.
+        Appends still waiting for their shared fsync are left for a later read.
         """
         with self._lock:
+            if self._unsynced and not self._prefix_durable:
+                self._drain_appends()
+            durable_size = self._unsynced[0].start if self._unsynced else None
             if self._journal_file is None:
                 raise RuntimeError("Cannot read a closed event journal")
             self._journal_file.flush()
             file_state = _file_write_state(self._journal_file.fileno())
-            if file_state != self._synced_file_state:
+            if durable_size is None and file_state != self._synced_file_state:
                 # ACKed appends already synchronized this exact state. Reopen,
                 # external changes, or uncertain writes require a fresh sync.
                 self._synced_file_state = None
@@ -498,19 +574,24 @@ class EventJournal:
                 with _open_safe_file(path, "rb") as handle:
                     if i == 0 and cursor is not None:
                         handle.seek(cursor[1])
-                    records.extend(_iterate_journal_batches(handle, self._schema))
+                    source: BinaryIO = handle
+                    if durable_size is not None and path == self.active_log_file:
+                        source = cast(BinaryIO, _BoundedReader(handle, durable_size))
+                    records.extend(_iterate_journal_batches(source, self._schema))
                     next_cursor = (path.stat().st_ino, handle.tell())
             return records, next_cursor
 
     def close(self) -> None:
         """Close the journal file handle."""
         with self._lock:
+            self._drain_appends()
             self._close_writer()
             self._release_writer_lease()
 
     def clear(self) -> None:
         """Clear the current journal."""
         with self._lock:
+            self._drain_appends()
             self._acquire_writer_lease()
             self._close_writer()
             try:
