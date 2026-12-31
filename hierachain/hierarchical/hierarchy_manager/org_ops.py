@@ -4,6 +4,7 @@ from collections.abc import Mapping
 from copy import deepcopy
 
 from hierachain.hierarchical.channel import Channel
+from hierachain.hierarchical.channel import Organization as ChannelOrganization
 from hierachain.hierarchical.hierarchy_manager.contracts import HierarchyHost
 from hierachain.hierarchical.hierarchy_manager.organization import (
     _build_channel_orgs,
@@ -100,6 +101,12 @@ class OrganizationOperationsMixin(HierarchyHost):
             channel.refresh_ledger()
             channel._schedule_finalization()
         return channel
+
+    def channel_organization(self, org_id: str) -> ChannelOrganization:
+        with self._registry_lock:
+            if org_id not in self.organizations:
+                raise KeyError(org_id)
+            return _build_channel_orgs([org_id], self.organizations)[0]
 
     def can_access_channel(self, channel_id: str, user_id: str | None) -> bool | None:
         with self._registry_lock:

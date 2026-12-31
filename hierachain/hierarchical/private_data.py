@@ -14,7 +14,7 @@ import threading
 import time
 from collections.abc import Callable, Mapping
 from contextlib import AbstractContextManager, nullcontext
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from enum import Enum
 from typing import NotRequired, TypedDict, cast
 
@@ -53,50 +53,6 @@ def _unwrap_collection_key(wrapped: str, channel_id: str, name: str) -> bytes:
         return _collection_key_cipher().decrypt(encoded[:12], encoded[12:], context)
     except (InvalidTag, TypeError, ValueError) as exc:
         raise RuntimeError("Could not authenticate the stored private collection key") from exc
-
-
-def _check_submitter(entry: "PrivateDataEntry", query_params: Mapping[str, object]) -> bool:
-    """Check if the submitter organization matches query parameters."""
-    return (
-        "submitter_org" not in query_params or
-        entry.submitted_by(query_params["submitter_org"])
-    )
-
-
-def _check_timestamp(entry: "PrivateDataEntry", query_params: Mapping[str, object]) -> bool:
-    """Check if the entry timestamp falls within query ranges."""
-    if (
-        "min_timestamp" in query_params and
-        entry.timestamp < cast(float, query_params["min_timestamp"])
-    ):
-        return False
-    if (
-        "max_timestamp" in query_params and
-        entry.timestamp > cast(float, query_params["max_timestamp"])
-    ):
-        return False
-    return True
-
-
-def _check_block_height(
-    entry: "PrivateDataEntry", query_params: Mapping[str, object]
-) -> bool:
-    """Check if the entry block height meets query criteria."""
-    return (
-        "min_block_height" not in query_params or
-        entry.block_height >= cast(int, query_params["min_block_height"])
-    )
-
-
-def _entry_matches_query(
-    entry: "PrivateDataEntry", query_params: Mapping[str, object]
-) -> bool:
-    """Check if a private data entry matches the query criteria."""
-    return (
-        _check_submitter(entry, query_params)
-        and _check_timestamp(entry, query_params)
-        and _check_block_height(entry, query_params)
-    )
 
 
 class CollectionStatus(Enum):
@@ -141,6 +97,20 @@ class PrivateEntrySnapshot(TypedDict):
     hash_value: str
 
 
+class PrivateValue(TypedDict):
+    value: JSONValue
+    value_hash: str
+    submitted_by: str
+    endorsements: list[str]
+    timestamp: float
+
+
+class PrivateDataRecord(TypedDict):
+    key: str
+    committed: PrivateValue | None
+    pending: list[PrivateValue]
+
+
 class PrivateCollectionSnapshot(TypedDict):
     config: dict[str, object]
     status: str
@@ -150,6 +120,7 @@ class PrivateCollectionSnapshot(TypedDict):
     data_store: dict[str, PrivateEntrySnapshot]
     statistics: CollectionStatistics
     organizations: list[str]
+    pending: NotRequired[list[PrivateEntrySnapshot]]
     encryption_key: NotRequired[str]
     wrapped_key: NotRequired[str]
 
@@ -225,6 +196,7 @@ class PrivateCollection:
 
         # Private data store
         self.data_store: dict[str, PrivateDataEntry] = {}
+        self.pending: list[PrivateDataEntry] = []
 
         # Collection metadata
         self.created_at: float = time.time()
@@ -287,9 +259,9 @@ class PrivateCollection:
                 True if data was successfully added
             """
             previous: PrivateDataEntry | None = None
-            previous_activity = self.last_activity
+            previous_activity: float = self.last_activity
             previous_statistics: CollectionStatistics | None = None
-            mutated = False
+            mutated: bool = False
             try:
                 # Verify submitter is a collection member
                 if submitter_org_id not in self.organizations:
@@ -366,6 +338,83 @@ class PrivateCollection:
                 logger.error("Failed to add private data: %s", e)
                 return False
 
+    def propose(self, key: str, value: object, org_id: str, user_id: str) -> PrivateDataRecord:
+        with self._persist_guard(), self._lock:
+            value_bytes = dumps_canonical_json(value)
+            value_hash = hashlib.sha256(value_bytes).hexdigest()
+            entry = self._pending_entry(key, value_hash) or PrivateDataEntry(
+                key=key,
+                encrypted_value=self.cipher_suite.encrypt(value_bytes),
+                metadata={"submitter_org": org_id, "collection_name": self.name, "endorsed_by": {}},
+                timestamp=time.time(),
+                block_height=self.current_block_height,
+                endorsements=[],
+                hash_value=value_hash,
+            )
+            others = [
+                item for item in self.pending
+                if item.key != key or (item.hash_value != value_hash and not item.submitted_by(org_id))
+            ]
+            return self._endorse_entry(entry, others, org_id, user_id)
+
+    def endorse(self, key: str, value_hash: str, org_id: str, user_id: str) -> PrivateDataRecord:
+        with self._persist_guard(), self._lock:
+            entry = self._pending_entry(key, value_hash)
+            if entry is None:
+                raise KeyError(key)
+            return self._endorse_entry(entry, [item for item in self.pending if item is not entry], org_id, user_id)
+
+    def read(self, key: str) -> PrivateDataRecord:
+        with self._lock:
+            stored = self.data_store.get(key)
+            committed = stored if stored is not None and not self._should_purge_entry(stored) else None
+            pending = [item for item in self.pending if item.key == key]
+            if committed is None and not pending:
+                raise KeyError(key)
+            return {
+                "key": key,
+                "committed": self._reveal(committed) if committed is not None else None,
+                "pending": [self._reveal(item) for item in pending],
+            }
+
+    def _pending_entry(self, key: str, value_hash: str) -> PrivateDataEntry | None:
+        return next((item for item in self.pending if item.key == key and item.hash_value == value_hash), None)
+
+    def _endorse_entry(
+        self, entry: PrivateDataEntry, others: list[PrivateDataEntry], org_id: str, user_id: str,
+    ) -> PrivateDataRecord:
+        endorsers = {**cast(dict[str, str], entry.metadata["endorsed_by"]), org_id: user_id}
+        endorsed_by = {org: user for org, user in endorsers.items() if org in self.organizations}
+        endorsed = replace(
+            entry, endorsements=list(endorsed_by), metadata={**entry.metadata, "endorsed_by": endorsed_by},
+        )
+        before = self.pending
+        saved: bool
+        if self._verify_endorsements(endorsed.endorsements):
+            self.pending = [item for item in others if item.key != endorsed.key]
+            saved = self.add_data(
+                endorsed.key,
+                loads_json(self.cipher_suite.decrypt(endorsed.encrypted_value)),
+                {**endorsed.metadata, "endorsements": endorsed.endorsements},
+                str(endorsed.metadata["submitter_org"]),
+            )
+        else:
+            self.pending = [*others, endorsed]
+            saved = self._persist is None or self._persist()
+        if not saved:
+            self.pending = before
+            raise RuntimeError("Private data could not be persisted")
+        return self.read(entry.key)
+
+    def _reveal(self, entry: PrivateDataEntry) -> PrivateValue:
+        return {
+            "value": loads_json(self.cipher_suite.decrypt(entry.encrypted_value)),
+            "value_hash": entry.hash_value,
+            "submitted_by": str(entry.metadata.get("submitter_org")),
+            "endorsements": entry.endorsements,
+            "timestamp": entry.timestamp,
+        }
+
     def get_data(self, key: str, requester_org_id: str) -> JSONValue:
         with self._lock:
             """
@@ -425,74 +474,6 @@ class PrivateCollection:
 
             return entry.hash_value
 
-    def get_metadata(self, key: str, requester_org_id: str) -> dict[str, object] | None:
-        with self._lock:
-            """
-            Get metadata for private data entry.
-
-            Args:
-                key: Data key
-                requester_org_id: Organization requesting metadata
-
-            Returns:
-                Metadata if authorized, None otherwise
-            """
-            if key not in self.data_store:
-                return None
-
-            entry = self.data_store[key]
-
-            # Check if data should be purged
-            if self._should_purge_entry(entry):
-                return None
-
-            # Return filtered metadata (remove sensitive fields)
-            filtered_metadata: dict[str, object] = {
-                "timestamp": entry.timestamp,
-                "block_height": entry.block_height,
-                "hash_value": entry.hash_value,
-                "endorsement_count": len(entry.endorsements)
-            }
-
-            # Members get additional metadata
-            if requester_org_id in self.organizations:
-                filtered_metadata.update({
-                    "submitter_org": entry.metadata.get("submitter_org"),
-                    "collection_name": entry.metadata.get("collection_name"),
-                    "endorsements": entry.endorsements
-                })
-
-            return filtered_metadata
-
-    def query_keys(
-        self, query_params: Mapping[str, object], requester_org_id: str
-    ) -> list[str]:
-        with self._lock:
-            """
-            Query private data keys based on criteria.
-
-            Args:
-                query_params: Query parameters for filtering
-                requester_org_id: Organization making the request
-
-            Returns:
-                List of matching keys if authorized
-            """
-            # Only collection members can query keys
-            if requester_org_id not in self.organizations:
-                return []
-
-            matching_keys = [
-                key
-                for key, entry in self.data_store.items()
-                if not self._should_purge_entry(entry)
-                and _entry_matches_query(entry, query_params)
-            ]
-
-            # Apply limit if specified
-            limit = cast(int, query_params.get("limit", len(matching_keys)))
-            return matching_keys[:limit]
-
     def update_block_height(self, new_height: int) -> None:
         with self._lock:
             """Update current block height for purging calculations"""
@@ -535,26 +516,13 @@ class PrivateCollection:
 
             # Remove organization
             self.organizations.pop(org_id)
+            self.pending = [item for item in self.pending if not item.submitted_by(org_id)]
 
             # Clean up statistics
             if org_id in self.statistics["entries_by_org"]:
                 del self.statistics["entries_by_org"][org_id]
 
             return True
-
-    def get_collection_info(self) -> dict[str, object]:
-        with self._lock:
-            """Get comprehensive collection information"""
-            return {
-                "name": self.name,
-                "status": self.status.value,
-                "members": list(self.organizations.keys()),
-                "created_at": self.created_at,
-                "last_activity": self.last_activity,
-                "current_block_height": self.current_block_height,
-                "configuration": self.metadata,
-                "statistics": self.statistics
-            }
 
     def _verify_endorsements(self, endorsements: list[str]) -> bool:
         """
@@ -630,6 +598,7 @@ class PrivateCollection:
         ]
         for key in keys_to_purge:
             del self.data_store[key]
+        self.pending = [item for item in self.pending if not self._should_purge_entry(item)]
         self.statistics["purged_entries"] += len(keys_to_purge)
         return len(keys_to_purge)
 
@@ -647,6 +616,7 @@ class PrivateCollection:
                 },
                 "statistics": self.statistics.copy(),
                 "organizations": list(self.organizations),
+                "pending": [entry.to_dict() for entry in self.pending],
             }
             if channel_id is None:
                 state["encryption_key"] = self.encryption_key.decode("ascii")
@@ -677,10 +647,14 @@ class PrivateCollection:
             key: PrivateDataEntry.from_dict(entry)
             for key, entry in snapshot.get("data_store", {}).items()
         }
+        collection.pending = [PrivateDataEntry.from_dict(entry) for entry in snapshot.get("pending", [])]
+        collection.pending = [
+            entry for entry in collection.pending if entry.metadata.get("submitter_org") in collection.organizations
+        ]
         if channel_id is not None and wrapped_key is None:
             _collection_key_cipher()
             legacy_cipher = Fernet(key)
-            for entry in collection.data_store.values():
+            for entry in (*collection.data_store.values(), *collection.pending):
                 entry.encrypted_value = collection.cipher_suite.encrypt(legacy_cipher.decrypt(entry.encrypted_value))
         else:
             collection.encryption_key = key

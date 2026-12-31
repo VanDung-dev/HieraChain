@@ -5,7 +5,7 @@ Behavior is composed from responsibility-specific mixins:
     - ``ChainOperationsMixin``        - sub-chain creation and registration
     - ``OrganizationOperationsMixin`` - organizations, channels, access control
     - ``StateOperationsMixin``        - durable registry and recovery state
-    - ``SystemOperationsMixin``       - system reports and maintenance
+    - ``SystemOperationsMixin``       - consistency checks and maintenance
     - ``TransactionCoordinationMixin`` - cross-chain coordinator plumbing
 """
 
@@ -22,11 +22,12 @@ from typing import TYPE_CHECKING
 from hierachain.cluster.cross_level_sync import CrossLevelSyncManager
 from hierachain.cluster.cross_level_sync_types import ConflictResolutionStrategy
 from hierachain.config.settings import settings
+from hierachain.consensus.pof_client import HttpFederationPeers
 from hierachain.hierarchical.chain_factory import make_domain_chain, make_sub_chain
 from hierachain.hierarchical.federation import Federation
 from hierachain.hierarchical.hierarchy_manager import storage_factory
 from hierachain.hierarchical.hierarchy_manager.chain_ops import ChainOperationsMixin
-from hierachain.hierarchical.hierarchy_manager.contracts import HierarchyRegistrySnapshot, SystemStatistics
+from hierachain.hierarchical.hierarchy_manager.contracts import HierarchyRegistrySnapshot
 from hierachain.hierarchical.hierarchy_manager.org_ops import (
     OrganizationOperationsMixin,
 )
@@ -37,7 +38,7 @@ from hierachain.hierarchical.hierarchy_manager.transaction_ops import (
     TransactionCoordinationMixin,
 )
 from hierachain.hierarchical.main_chain import MainChain
-from hierachain.hierarchical.main_chain.base import MainChain as _MainChainClass
+from hierachain.hierarchical.main_chain.federation import FederationRounds
 from hierachain.hierarchical.multi_org import MultiOrgNetwork
 from hierachain.network.remote_anchor import RemoteMainChainClient
 
@@ -59,7 +60,6 @@ def _build_cross_level_sync(
         node_id=getattr(node_identity, "node_id", "main-node"),
         hierarchy_level="mainchain",
         conflict_strategy=ConflictResolutionStrategy.MAINCHAIN_WINS,
-        proof_verifier=None,
     )
     sync.connect_mainchain(main_chain)
     return sync
@@ -103,25 +103,19 @@ class HierarchyManager(
     This class handles:
     - Creation and registration of sub-chains
     - Routing of inter-chain communication
-    - Aggregation of system-wide statistics
     - Coordination of cross-chain transactions (via TransactionManager)
     """
 
     def __init__(self, name: str = "MainChain", node_identity: NodeIdentity | None = None) -> None:
         """Initialize main chain."""
         self.main_chain: MainChain = MainChain(name, node_identity=node_identity)
+        self.federation_rounds: FederationRounds | None = self.main_chain.join_federation(HttpFederationPeers)
         self.sub_chains: dict[str, SubChain] = {}
         self.system_started_at: float = time.time()
         self.node_identity: NodeIdentity = self.main_chain.node_identity
 
         self.auto_proof_submission: bool = settings.AUTO_PROOF_SUBMISSION
         self.proof_submission_interval: int = settings.PROOF_SUBMISSION_INTERVAL
-
-        self.system_stats: SystemStatistics = {
-            "total_transactions": 0,
-            "total_blocks": 0,
-            "active_chains": 0,
-        }
 
         self.organizations: dict[str, Organization] = {}
         self.chain_access: dict[str, dict[str, list[str]]] = {}
@@ -146,6 +140,8 @@ class HierarchyManager(
         if self._transaction_manager is not None:
             self._transaction_manager.enable_recovery()
         self._reconciler.start()
+        if self.federation_rounds is not None:
+            self.federation_rounds.start()
 
     def _initialize(self, node_identity: NodeIdentity | None) -> None:
         _preflight_data_directory()
@@ -159,11 +155,13 @@ class HierarchyManager(
             )
 
             self.storage = self._create_storage()
-            if self.storage is not None:
+            if self.storage is None:
+                self.auto_proof_submission = False
+            else:
                 cleanup.callback(self.storage.close)
                 if not self.storage.store_chain(self.main_chain):
                     raise RuntimeError("Failed to persist main chain metadata")
-                _MainChainClass.bind_proof_storage(self.main_chain, self.storage)
+                self.main_chain.bind_proof_storage(self.storage)
                 self._restore_main_chain()
                 if self.cross_level_sync is not None:
                     self.cross_level_sync.storage = self.storage
@@ -186,6 +184,8 @@ class HierarchyManager(
             for channel in self.channels.values():
                 channel._stop_finalization()
             sub_chains = tuple(self.sub_chains.values())
+        if self.federation_rounds is not None:
+            self.federation_rounds.stop()
         self._reconciler.stop()
         with ExitStack() as cleanup:
             cleanup.callback(self.main_chain._close_journal)
@@ -216,9 +216,6 @@ class HierarchyManager(
     @staticmethod
     def _create_storage() -> StorageBackend | None:
         return storage_factory.create_storage_backend()
-
-    def set_main_chain(self, main_chain: MainChain) -> None:
-        self.main_chain = main_chain
 
     def __str__(self) -> str:
         return (

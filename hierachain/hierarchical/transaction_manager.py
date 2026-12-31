@@ -67,6 +67,10 @@ def _supports_2pc(chain: object) -> TypeGuard[TransactionParticipant]:
     return isinstance(chain, TransactionParticipant)
 
 
+class TransactionConflict(ValueError):
+    pass
+
+
 class CrossChainTransactionManager:
     """Coordinates cross-chain transactions using durable forward recovery."""
 
@@ -482,17 +486,24 @@ class CrossChainTransactionManager:
         source_chain_name: str,
         dest_chain_name: str,
         payload: Mapping[str, object],
+        tx_id: str | None = None,
     ) -> str:
         """Start a transaction and return its identifier."""
         self._prune_resolved()
-        tx_id = uuid.uuid4().hex
+        tx_id = tx_id or uuid.uuid4().hex
         transaction = CrossChainTransaction(
             transaction_id=tx_id,
             source_chain=source_chain_name,
             destination_chain=dest_chain_name,
             payload=copy.deepcopy(dict(payload)),
         )
-        self._transactions[tx_id] = transaction
+        existing = self._transactions.setdefault(tx_id, transaction)
+        if existing is not transaction:
+            if (existing.source_chain, existing.destination_chain, existing.payload) != (
+                transaction.source_chain, transaction.destination_chain, transaction.payload,
+            ):
+                raise TransactionConflict(f"Transaction {tx_id} already has different content")
+            return tx_id
         try:
             self._execute_2pc(transaction)
         finally:

@@ -10,6 +10,7 @@ if TYPE_CHECKING:
     from hierachain.cluster.cross_level_sync import CrossLevelSyncManager
     from hierachain.core.identity_loader import NodeIdentity
     from hierachain.hierarchical.channel import Channel
+    from hierachain.hierarchical.channel.governance import ChannelProposal
     from hierachain.hierarchical.hierarchy_manager.storage_factory import StorageBackend
     from hierachain.hierarchical.main_chain.base import MainChain
     from hierachain.hierarchical.multi_org import MSPConfig, MultiOrgNetwork, Organization, OrganizationMember
@@ -18,13 +19,6 @@ if TYPE_CHECKING:
     from hierachain.hierarchical.transaction_manager import CrossChainTransactionManager
 
 RegistryResult = TypeVar("RegistryResult")
-
-
-class SystemStatistics(TypedDict):
-    total_transactions: int
-    total_blocks: int
-    active_chains: int
-    system_uptime: NotRequired[float]
 
 
 class RegistryOrganization(TypedDict):
@@ -38,6 +32,7 @@ class RegistryChannel(TypedDict):
     status: str
     private_collections: dict[str, PrivateCollectionSnapshot]
     ledger: NotRequired[Mapping[str, object]]
+    proposals: NotRequired[dict[str, ChannelProposal]]
 
 
 class HierarchyRegistrySnapshot(TypedDict):
@@ -58,7 +53,6 @@ class HierarchyHost(Protocol):
     auto_proof_submission: bool
     proof_submission_interval: int
     system_started_at: float
-    system_stats: SystemStatistics
     cross_level_sync: CrossLevelSyncManager | None
     organizations: dict[str, Organization]
     channels: dict[str, Channel]

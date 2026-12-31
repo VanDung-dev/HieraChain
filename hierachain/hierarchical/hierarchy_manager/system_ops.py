@@ -1,9 +1,9 @@
-"""System-wide reporting and maintenance behavior for :class:`HierarchyManager`."""
+"""System-wide consistency checks and maintenance behavior for :class:`HierarchyManager`."""
 
 import logging
 import os
 import time
-from collections.abc import Iterator, Mapping
+from collections.abc import Iterator
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from contextlib import contextmanager
 from typing import Literal, TypedDict
@@ -13,32 +13,12 @@ from hierachain.hierarchical.hierarchy_manager.contracts import HierarchyHost
 from hierachain.hierarchical.hierarchy_manager.organization import _trace_entity_history
 from hierachain.hierarchical.hierarchy_manager.validation import (
     CrossChainConsistency,
-    ProofConsistency,
-    SystemIntegrityReport,
-    _compute_proof_consistency,
-    _compute_system_integrity_report,
     _validate_cross_chain_consistency,
 )
 
 logger = logging.getLogger(__name__)
 
 _SHARED_POOL = ThreadPoolExecutor(max_workers=os.cpu_count() or 4)
-
-
-class SystemOverview(TypedDict):
-    uptime_seconds: float
-    total_chains: int
-    main_chain_blocks: int
-    total_system_blocks: int
-    total_system_transactions: int
-    domain_distribution: dict[str, int]
-
-
-class CrossChainStatistics(TypedDict):
-    total_unique_entities: int
-    cross_chain_operations: int
-    total_proofs_submitted: int
-    domain_distribution: dict[str, int]
 
 
 class ProofSubmissionMaintenance(TypedDict):
@@ -66,38 +46,12 @@ def _shared_pool(max_workers: int | None = None) -> Iterator[ThreadPoolExecutor]
 
 
 class SystemOperationsMixin(HierarchyHost):
-    """Aggregation, proof batching and maintenance operations."""
-
-    def get_system_overview(self) -> SystemOverview:
-        total_tx: int = 0
-        total_blocks: int = len(self.main_chain.chain)
-        domain_distribution: dict[str, int] = {}
-
-        for chain in self.sub_chains.values():
-            stats = chain.get_domain_statistics()
-            legacy_stats: Mapping[str, object] = stats
-            total_operations = legacy_stats.get("total_operations")
-            total_tx += (total_operations if isinstance(total_operations, int) else 0) + stats.get("total_events", 0)
-            total_blocks += stats.get("total_blocks", 0)
-            d_type = chain.domain_type
-            domain_distribution[d_type] = domain_distribution.get(d_type, 0) + 1
-
-        return {
-            "uptime_seconds": time.time() - self.system_started_at,
-            "total_chains": len(self.sub_chains),
-            "main_chain_blocks": len(self.main_chain.chain),
-            "total_system_blocks": total_blocks,
-            "total_system_transactions": total_tx,
-            "domain_distribution": domain_distribution,
-        }
+    """Proof batching, consistency checks and maintenance operations."""
 
     def trace_entity_across_chains(
         self, entity_id: str
     ) -> dict[str, list[dict[str, object]]]:
         return _trace_entity_history(self.sub_chains, entity_id)
-
-    def get_system_integrity_report(self) -> SystemIntegrityReport:
-        return _compute_system_integrity_report(self)
 
     def submit_all_proofs(self) -> dict[str, bool]:
         names = list(self.sub_chains.keys())
@@ -118,29 +72,10 @@ class SystemOperationsMixin(HierarchyHost):
 
         return results
 
-
-
     def finalize_main_chain_block(self) -> Block | None:
         if hasattr(self.main_chain, "finalize_block"):
             return self.main_chain.finalize_block()
         return None
-
-    def get_cross_chain_statistics(self) -> CrossChainStatistics:
-        total_entities: int = 0
-        domain_dist: dict[str, int] = {}
-        for chain in self.sub_chains.values():
-            if hasattr(chain, "entity_registry"):
-                total_entities += len(chain.entity_registry)
-                domain_dist[chain.domain_type] = (
-                    domain_dist.get(chain.domain_type, 0) + len(chain.entity_registry)
-                )
-
-        return {
-            "total_unique_entities": total_entities,
-            "cross_chain_operations": 0,
-            "total_proofs_submitted": self.main_chain.proof_count,
-            "domain_distribution": domain_dist,
-        }
 
     def configure_auto_proof_submission(
         self, enabled: bool, interval: float = 60.0
@@ -167,12 +102,7 @@ class SystemOperationsMixin(HierarchyHost):
                 {"operation": "main_chain_finalization", "result": main_chain_result}
             )
 
-        self.system_stats["system_uptime"] = time.time() - self.system_started_at
-
         return maintenance_results
 
     def validate_cross_chain_consistency(self) -> CrossChainConsistency:
         return _validate_cross_chain_consistency(self)
-
-    def _check_proof_consistency(self) -> dict[str, ProofConsistency]:
-        return _compute_proof_consistency(self.main_chain, self.sub_chains)

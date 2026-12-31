@@ -7,6 +7,7 @@ from __future__ import annotations
 import logging
 import threading
 import time
+import uuid
 from _thread import RLock
 from collections.abc import Iterator, Mapping
 from contextlib import contextmanager
@@ -15,6 +16,15 @@ from typing import TYPE_CHECKING, Callable, Concatenate, ParamSpec, TypedDict, T
 
 from hierachain.core.block import Block
 from hierachain.core.event_contract import new_event_id
+from hierachain.hierarchical.channel.governance import (
+    MAX_PENDING_PROPOSALS,
+    ChannelAction,
+    ChannelConflict,
+    ChannelProposal,
+    OrganizationLookup,
+    check_change,
+    merged_policy,
+)
 from hierachain.hierarchical.channel.ledger import ChannelLedger, ChannelLedgerSnapshot
 from hierachain.hierarchical.channel.policy import ChannelPolicy
 from hierachain.hierarchical.channel.query import (
@@ -33,7 +43,7 @@ from hierachain.hierarchical.federation_records import FEDERATION_EVENT
 
 if TYPE_CHECKING:
     from hierachain.core.identity_loader import NodeIdentity
-    from hierachain.hierarchical.private_data import PrivateCollection
+    from hierachain.hierarchical.private_data import PrivateCollection, PrivateDataRecord
 
 logger = logging.getLogger(__name__)
 
@@ -52,11 +62,17 @@ def _registry_operation(
     @wraps(method)
     def wrapped(self: Channel, *args: _Params.args, **kwargs: _Params.kwargs) -> _Result:
         with self._registry_lock:
+            if self._in_registry_operation:
+                return method(self, *args, **kwargs)
             if self._refresh_registry is not None:
                 self._refresh_registry()
-            with self._lock:
-                self._refresh_ledger()
-                return method(self, *args, **kwargs)
+            self._in_registry_operation = True
+            try:
+                with self._lock:
+                    self._refresh_ledger()
+                    return method(self, *args, **kwargs)
+            finally:
+                self._in_registry_operation = False
     return wrapped
 
 
@@ -112,14 +128,6 @@ class ChannelInfo(TypedDict):
     statistics: ChannelEventStatistics
 
 
-class ChannelOrganizationInfo(TypedDict):
-    org_id: str
-    name: str
-    msp_id: str
-    roles: list[str]
-    events_submitted: int
-
-
 class Channel:
     def __init__(
         self,
@@ -141,6 +149,8 @@ class Channel:
         self._persist_registry: Callable[[], bool] | None = None
         self._refresh_registry: Callable[[], None] | None = None
         self._registry_lock: RLock = threading.RLock()
+        self._in_registry_operation: bool = False
+        self.proposals: dict[str, ChannelProposal] = {}
         self._finalization_timer: threading.Timer | None = None
         self._finalization_stopped: bool = False
 
@@ -233,6 +243,135 @@ class Channel:
         )
 
         return True
+
+    def _require_admin(self, org_id: str, user_id: str) -> None:
+        if not self._is_admin(org_id, user_id):
+            raise PermissionError("Only an administrator of a channel organization can manage the channel")
+
+    def _is_admin(self, org_id: str, user_id: str) -> bool:
+        organization = self.organizations.get(org_id)
+        return organization is not None and _member_role(organization, user_id) == "admin"
+
+    @_registry_operation
+    def propose_change(
+        self, action: ChannelAction, parameters: Mapping[str, object], org_id: str, user_id: str,
+        find_organization: OrganizationLookup,
+    ) -> tuple[ChannelProposal, bool]:
+        self._require_admin(org_id, user_id)
+        if any(item["action"] == action and item["parameters"] == parameters for item in self.proposals.values()):
+            raise ChannelConflict("The same change is already proposed")
+        if len(self.proposals) >= MAX_PENDING_PROPOSALS:
+            raise ChannelConflict("The channel has too many pending proposals")
+        return self._endorse_change({
+            "proposal_id": uuid.uuid4().hex,
+            "action": action,
+            "parameters": dict(parameters),
+            "proposed_by": org_id,
+            "endorsements": {},
+            "created_at": time.time(),
+        }, org_id, user_id, find_organization)
+
+    @_registry_operation
+    def endorse_change(
+        self, proposal_id: str, org_id: str, user_id: str, find_organization: OrganizationLookup,
+    ) -> tuple[ChannelProposal, bool]:
+        self._require_admin(org_id, user_id)
+        return self._endorse_change(self.proposals[proposal_id], org_id, user_id, find_organization)
+
+    @_registry_operation
+    def withdraw_change(self, proposal_id: str, org_id: str, user_id: str) -> None:
+        self._require_admin(org_id, user_id)
+        proposal = self.proposals[proposal_id]
+        if proposal["proposed_by"] != org_id and proposal["proposed_by"] in self.organizations:
+            raise PermissionError("Only the proposing organization can withdraw a proposal")
+        self._save_proposals({key: item for key, item in self.proposals.items() if key != proposal_id})
+
+    @_channel_operation
+    def pending_changes(self) -> list[ChannelProposal]:
+        return list(self.proposals.values())
+
+    def _endorse_change(
+        self, proposal: ChannelProposal, org_id: str, user_id: str, find_organization: OrganizationLookup,
+    ) -> tuple[ChannelProposal, bool]:
+        action, parameters = proposal["action"], proposal["parameters"]
+        check_change(
+            action, parameters, status=self.status, policy=self.policy, organizations=self.organizations,
+        )
+        joining = find_organization(str(parameters["organization_id"])) if action == "add_organization" else None
+        endorsed: ChannelProposal = {**proposal, "endorsements": {**proposal["endorsements"], org_id: user_id}}
+        eligible = set(self.organizations)
+        if action == "remove_organization":
+            eligible.discard(str(parameters["organization_id"]))
+        endorsers = [
+            endorser for endorser, endorser_user in endorsed["endorsements"].items()
+            if endorser in eligible and self._is_admin(endorser, endorser_user)
+        ]
+        if not endorsers or not self.policy.evaluate_endorsement(endorsers, len(eligible), eligible):
+            self._save_proposals({**self.proposals, proposal["proposal_id"]: endorsed})
+            return endorsed, False
+
+        before = self.proposals
+        self.proposals = {key: item for key, item in before.items() if key != proposal["proposal_id"]}
+        if not self._apply_change(action, parameters, endorsers, joining):
+            self.proposals = before
+            raise RuntimeError("Could not persist the channel change")
+        return endorsed, True
+
+    def _apply_change(
+        self, action: ChannelAction, parameters: Mapping[str, object], endorsers: list[str],
+        joining: Organization | None,
+    ) -> bool:
+        if joining is not None:
+            return self.add_organization(joining, endorsers)
+        if action == "remove_organization":
+            return self.remove_organization(str(parameters["organization_id"]), endorsers)
+        if action == "suspend":
+            return self.suspend_channel(str(parameters.get("reason", "")), endorsers)
+        if action == "resume":
+            return self.resume_channel(endorsers)
+        return self.update_channel_policy(merged_policy(self.policy, parameters), endorsers)
+
+    def _save_proposals(self, proposals: dict[str, ChannelProposal]) -> None:
+        before = self.proposals
+        self.proposals = proposals
+
+        def rollback() -> None:
+            self.proposals = before
+
+        if not self._persist_or_rollback(rollback):
+            raise RuntimeError("Could not persist the channel proposal")
+
+    @_registry_operation
+    def write_private_data(
+        self, collection: str, key: str, value: object, org_id: str, user_id: str,
+    ) -> PrivateDataRecord:
+        self._require_writer(org_id, user_id)
+        return self._member_collection(collection, org_id).propose(key, value, org_id, user_id)
+
+    @_registry_operation
+    def endorse_private_data(
+        self, collection: str, key: str, value_hash: str, org_id: str, user_id: str,
+    ) -> PrivateDataRecord:
+        self._require_writer(org_id, user_id)
+        return self._member_collection(collection, org_id).endorse(key, value_hash, org_id, user_id)
+
+    @_channel_operation
+    def read_private_data(self, collection: str, key: str, org_id: str, user_id: str) -> PrivateDataRecord:
+        organization = self.organizations.get(org_id)
+        role = _member_role(organization, user_id) if organization is not None else None
+        if organization is None or role is None or not self.policy.evaluate_read_access(organization, role):
+            raise PermissionError("Private data access is not permitted")
+        return self._member_collection(collection, org_id).read(key)
+
+    def _require_writer(self, org_id: str, user_id: str) -> None:
+        if not self._can_submit_event(org_id, user_id):
+            raise PermissionError("Private data access is not permitted")
+
+    def _member_collection(self, name: str, org_id: str) -> PrivateCollection:
+        collection = self.private_collections[name]
+        if org_id not in collection.organizations:
+            raise KeyError(name)
+        return collection
 
     @_registry_operation
     def create_private_collection(
@@ -450,9 +589,6 @@ class Channel:
     def organization_items(self) -> list[tuple[str, Organization]]:
         return list(self.organizations.items())
 
-    def organization_ids(self) -> list[str]:
-        return list(self.organizations.keys())
-
     def sole_organization_id(self) -> str | None:
         if len(self.organizations) != 1:
             return None
@@ -478,13 +614,7 @@ class Channel:
                 name: collection.snapshot(channel_id=channel_id if storage_present else None)
                 for name, collection in self.private_collections.items()
             },
-        }
-
-    def event_statistics_snapshot(self) -> ChannelEventStatistics:
-        return {
-            "total_events": self.event_statistics["total_events"],
-            "events_by_type": dict(self.event_statistics["events_by_type"]),
-            "events_by_org": dict(self.event_statistics["events_by_org"]),
+            "proposals": self.proposals,
         }
 
     def apply_registry_state(
@@ -496,6 +626,7 @@ class Channel:
         private_collections: dict[str, PrivateCollection],
         ledger: ChannelLedger | None,
         *,
+        proposals: dict[str, ChannelProposal],
         persist: Callable[[], bool] | None,
         registry_lock: RLock | None,
         refresh: Callable[[], None] | None,
@@ -512,6 +643,7 @@ class Channel:
                     org.org_id: counts.get(org.org_id, 0) for org in channel_orgs
                 }
             self.status = status
+            self.proposals = proposals
             self._set_private_collections(private_collections)
             if ledger is not None:
                 ledger.bind_lock(self._lock)
@@ -656,20 +788,6 @@ class Channel:
             "ledger_height": self.ledger.height,
             "configuration": self.configuration,
             "statistics": self.event_statistics,
-        }
-
-    @_channel_operation
-    def get_organization_info(self, org_id: str) -> ChannelOrganizationInfo | None:
-        if org_id not in self.organizations:
-            return None
-
-        org = self.organizations[org_id]
-        return {
-            "org_id": org.org_id,
-            "name": org.name,
-            "msp_id": org.msp_id,
-            "roles": list(org.roles),
-            "events_submitted": self.event_statistics["events_by_org"].get(org_id, 0),
         }
 
     @_registry_operation

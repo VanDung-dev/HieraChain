@@ -38,9 +38,10 @@ class TransactionCoordinationMixin(HierarchyHost):
 
     def initiate_cross_chain_transaction(
         self, source_chain_name: str, dest_chain_name: str, payload: Mapping[str, object],
-    ) -> str | None:
+        tx_id: str | None = None,
+    ) -> str:
         return self.transaction_manager.initiate_transaction(
-            source_chain_name, dest_chain_name, payload
+            source_chain_name, dest_chain_name, payload, tx_id
         )
 
     def start_operation(

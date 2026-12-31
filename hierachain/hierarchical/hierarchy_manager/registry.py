@@ -178,7 +178,10 @@ def _apply_hierarchy_registry(self: HierarchyHost, state: Mapping[str, object]) 
             raise RuntimeError("Invalid channel in hierarchy registry")
         org_ids = saved.get("organizations")
         policy = saved.get("policy")
-        if not isinstance(org_ids, list) or not isinstance(policy, dict):
+        if (
+            not isinstance(org_ids, list) or not isinstance(policy, dict)
+            or not isinstance(saved.get("proposals", {}), dict)
+        ):
             raise RuntimeError("Invalid channel in hierarchy registry")
         channel_orgs = _build_channel_orgs(org_ids, organizations)
         private_collections[channel_id] = _load_private_collections(
@@ -223,6 +226,7 @@ def _apply_hierarchy_registry(self: HierarchyHost, state: Mapping[str, object]) 
         channel.apply_registry_state(
             channel_orgs, policy, snapshot["channels"][channel_id]["policy"],
             channel_status, private_collections[channel_id], ledger,
+            proposals=deepcopy(snapshot["channels"][channel_id].get("proposals", {})),
             persist=self._persist_hierarchy_registry,
             registry_lock=self._registry_lock,
             refresh=self._restore_hierarchy_registry,

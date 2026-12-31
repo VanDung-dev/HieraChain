@@ -13,6 +13,7 @@ from hashlib import sha256
 from itertools import islice
 from typing import TypedDict
 
+import pyarrow as pa
 import pyarrow.compute as pc
 
 from hierachain.adapters.database.contract import ChannelLedgerStorage
@@ -395,5 +396,6 @@ class ChannelLedger:
         try:
             table = convert_events_to_arrow(events)
             return bool(table.filter(filter_expr).num_rows)
-        except Exception:
+        except (pa.ArrowException, TypeError, ValueError) as exc:
+            logger.warning("Channel filter does not apply to a pending event: %s", exc)
             return False

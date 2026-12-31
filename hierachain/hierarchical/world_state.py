@@ -96,10 +96,6 @@ class WorldState:
         ]
         return MerkleTree(leaves).get_root()
 
-    def state_count(self) -> int:
-        with self._lock:
-            return len(self._states)
-
     def restore(
         self, states: Mapping[str, EntityState], tip_index: int, tip_hash: str
     ) -> None:

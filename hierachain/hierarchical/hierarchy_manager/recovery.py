@@ -14,11 +14,6 @@ from hierachain.consensus.ordering.storage import (
     _verify_chain_links,
 )
 from hierachain.hierarchical.hierarchy_manager.contracts import HierarchyHost
-from hierachain.hierarchical.main_chain.base import MainChain
-
-
-def _refresh_durable_proofs(chain: MainChain) -> None:
-    MainChain.refresh_durable_proofs(chain)
 
 
 def _restore_main_chain(self: HierarchyHost) -> None:
@@ -35,7 +30,7 @@ def _restore_main_chain(self: HierarchyHost) -> None:
         if blocks[0].index != 0 or any(block.index != index for index, block in enumerate(blocks)):
             raise RuntimeError("Main chain block indices are incomplete")
         _verify_chain_links(blocks)
-        MainChain.restore_chain_blocks(main, blocks)
+        main.restore_chain_blocks(blocks)
     main._restore_pending_from_journal()
 
 

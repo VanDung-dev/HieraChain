@@ -180,11 +180,7 @@ class ChainOperationsMixin(HierarchyHost):
                     # A concurrent finalization made this registration durable.
                     return
 
-            main_chain.registered_sub_chains.discard(chain_name)
-            main_chain.sub_chain_metadata.pop(chain_name, None)
-            remove_authority = getattr(main_chain.consensus, "remove_authority", None)
-            if callable(remove_authority):
-                remove_authority(chain_name)
+            main_chain.forget_sub_chain(chain_name)
 
             new_pending = [
                 event
