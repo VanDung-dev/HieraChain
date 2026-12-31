@@ -13,7 +13,6 @@ from hierachain.config.secure_logging import (
 from hierachain.core.cryptographic import (
     CryptoError,
     KeyPair,
-    generate_key_pair_hex,
     verify_signature,
 )
 from hierachain.core.identity_loader import load_node_identity
@@ -22,16 +21,14 @@ from hierachain.core.identity_loader import load_node_identity
 from hierachain.security.brute_force_protector import BruteForceProtector
 
 # Key Management
-from hierachain.security.key_manager import KeyManager, initialize_default_keys
+from hierachain.security.key_manager import KeyManager
 from hierachain.security.key_provider import (
     FileVaultProvider,
     KeyProvider,
     LocalKeyProvider,
 )
 from hierachain.security.sanitization import (
-    ValidationError,
     is_safe_input,
-    safe_format,
     sanitize_dict,
     sanitize_error_message,
     sanitize_for_output,
@@ -42,33 +39,14 @@ from hierachain.security.sanitization import (
 # Verification
 from hierachain.security.verify import (
     APIKeyVerifier,
-    BlockVerificationError,
     BlockVerifier,
     ResourcePermissionChecker,
     SignatureVerifier,
     VerificationResult,
     VerificationStatus,
-    ZKPublicInputs,
-    ZKVerificationError,
-    ZKVerifier,
-    create_verify_api_key,
-    get_auth_dependency,
-    get_zk_verifier,
     require_chain_access,
     require_event_access,
     require_proof_access,
-    reset_zk_verifier,
-    verify_zk_proof,
-)
-
-# Zero Knowledge Proving
-from hierachain.security.zk_prover import (
-    ZKProofResult,
-    ZKProver,
-    ZKProvingError,
-    generate_zk_proof,
-    get_zk_prover,
-    reset_zk_prover,
 )
 
 __all__ = [
@@ -76,7 +54,6 @@ __all__ = [
 
     # Key Management
     "KeyManager",
-    "initialize_default_keys",
     "KeyProvider",
     "LocalKeyProvider",
     "FileVaultProvider",
@@ -89,27 +66,16 @@ __all__ = [
     "sanitize_for_output",
     "sanitize_error_message",
     "is_safe_input",
-    "safe_format",
-    "ValidationError",
 
     # Verification
     "BlockVerifier",
     "VerificationStatus",
     "VerificationResult",
-    "BlockVerificationError",
     "APIKeyVerifier",
     "ResourcePermissionChecker",
-    "create_verify_api_key",
-    "get_auth_dependency",
     "require_event_access",
     "require_chain_access",
     "require_proof_access",
-    "ZKPublicInputs",
-    "ZKVerifier",
-    "get_zk_verifier",
-    "verify_zk_proof",
-    "reset_zk_verifier",
-    "ZKVerificationError",
     "SignatureVerifier",
 
     # Security Utilities & Logging
@@ -118,13 +84,4 @@ __all__ = [
     "KeyPair",
     "CryptoError",
     "verify_signature",
-    "generate_key_pair_hex",
-
-    # Zero Knowledge Proving
-    "ZKProver",
-    "ZKProofResult",
-    "ZKProvingError",
-    "get_zk_prover",
-    "generate_zk_proof",
-    "reset_zk_prover",
 ]

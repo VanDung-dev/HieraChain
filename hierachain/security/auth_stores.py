@@ -6,6 +6,7 @@ import sqlite3
 import threading
 import time
 import uuid
+from _thread import LockType
 from contextlib import closing
 from pathlib import Path
 
@@ -19,8 +20,8 @@ class SQLiteRevocationStore:
         db_path = Path(path)
         db_path.parent.mkdir(parents=True, exist_ok=True)
         self.path: str = str(db_path)
-        self._lock = threading.Lock()
-        self._connection = sqlite3.connect(
+        self._lock: LockType = threading.Lock()
+        self._connection: sqlite3.Connection = sqlite3.connect(
             self.path, timeout=5, check_same_thread=False,
         )
         with self._lock:

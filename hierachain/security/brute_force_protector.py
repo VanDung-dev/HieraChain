@@ -198,14 +198,6 @@ class _FailureTracker:
         for ip in expired_ips:
             del self._failures[ip]
     
-    def cleanup_expired_lockouts(self, lockouts: dict[str, float], now: float) -> dict[str, float]:
-        """Remove expired lockouts and return cleaned dict."""
-        with self._lock:
-            return {
-                ip: expiry for ip, expiry in lockouts.items()
-                if now < expiry
-            }
-
 
 class BruteForceProtector:
     """

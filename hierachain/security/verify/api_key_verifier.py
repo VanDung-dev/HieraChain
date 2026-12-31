@@ -11,9 +11,9 @@ import asyncio
 import sys
 import threading
 import time
-from collections.abc import Callable, Mapping
+from collections.abc import Mapping
 from pathlib import Path
-from typing import TYPE_CHECKING, cast
+from typing import TYPE_CHECKING
 
 from fastapi import Depends, HTTPException, Request
 from fastapi.security import APIKeyHeader, APIKeyQuery
@@ -60,9 +60,7 @@ def get_security_counters() -> dict[str, int]:
         }
 
 
-# Different API key placement options
 api_key_header = APIKeyHeader(name="x-api-key", auto_error=False)
-api_key_query = APIKeyQuery(name="apikey", auto_error=False)
 
 
 def _get_system_context() -> dict[str, object]:
@@ -273,46 +271,6 @@ class APIKeyVerifier:
 
         return context
     
-    def check_resource_permission(self, api_key: str, resource: str) -> bool:
-        """
-        Check if API key has permission for a specific resource.
-        
-        Args:
-            api_key: The API key to check
-            resource: The resource/operation to check permission for
-            
-        Returns:
-            bool: True if key has permission, False otherwise
-        """
-        return self.key_manager.has_permission(api_key, resource)
-    
-    def require_permission(self, resource: str) -> Callable[[dict[str, object]], dict[str, object]]:
-        """
-        Decorator factory for requiring specific permissions.
-        
-        Args:
-            resource: The resource that requires permission
-            
-        Returns:
-            Decorator function that checks permissions
-        """
-        def permission_dependency(context: dict[str, object] = Depends(self)) -> dict[str, object]:  # noqa: B008
-            # Extract API key from context
-            api_key = context.get('_api_key')
-            
-            if api_key and not self.check_resource_permission(cast(str, api_key), resource):
-                raise HTTPException(
-                    status_code=403,
-                    detail=(
-                        "Insufficient permissions. "
-                        f"Access to '{resource}' requires additional permissions."
-                    )
-                )
-            
-            return context
-        
-        return permission_dependency
-
     @staticmethod
     def _log_security_event(event_type: str, details: Mapping[str, object]) -> None:
         """
@@ -329,17 +287,6 @@ class APIKeyVerifier:
                 "details": details, "source": "APIKeyVerifier", "Ledger": "hierachain"
             }
         )
-
-
-def get_auth_dependency() -> APIKeyVerifier | None:
-    """
-    Factory to get the configured APIKeyVerifier instance based on app settings.
-    If auth is disabled, returns a dummy dependency.
-    """
-    settings = get_settings()
-    if settings.AUTH_ENABLED:
-        return APIKeyVerifier(settings.get_auth_config())
-    return None
 
 
 def _get_active_verifier(connection: HTTPConnection) -> APIKeyVerifier | None:
@@ -441,21 +388,6 @@ async def require_proof_access(
     return auth_context
 
 
-def _has_event_permission(context: Mapping[str, object]) -> bool:
-    """Check if context has event permissions."""
-    return ResourcePermissionChecker.has_permission(context, 'events')
-
-
-def _has_chain_permission(context: Mapping[str, object]) -> bool:
-    """Check if context has chain permissions."""
-    return ResourcePermissionChecker.has_permission(context, 'chains')
-
-
-def _has_proof_permission(context: Mapping[str, object]) -> bool:
-    """Check if context has proof permissions."""
-    return ResourcePermissionChecker.has_permission(context, 'proofs')
-
-
 class ResourcePermissionChecker:
     """
     Helper class for checking resource-specific permissions.
@@ -463,7 +395,7 @@ class ResourcePermissionChecker:
     """
     
     @staticmethod
-    def _has_permission(context: Mapping[str, object], permission_type: str) -> bool:
+    def has_permission(context: Mapping[str, object], permission_type: str) -> bool:
         """
         Check if context has specific permission.
 
@@ -483,67 +415,3 @@ class ResourcePermissionChecker:
             and all(isinstance(permission, str) for permission in permissions)
             and (permission_type in permissions or 'all' in permissions)
         )
-
-    @staticmethod
-    def has_permission(context: Mapping[str, object], permission_type: str) -> bool:
-        """
-        Public wrapper for checking context permissions without accessing
-        the protected _has_permission method from outside the class.
-
-        Args:
-            context: The context containing app details
-            permission_type: The permission type to check for (events, chains, proofs)
-
-        Returns:
-            bool: True if context has the required permission, False otherwise
-        """
-        return ResourcePermissionChecker._has_permission(context, permission_type)
-
-    def __init__(self, verify_api_key: APIKeyVerifier) -> None:
-        """
-        Initialize with APIKeyVerifier instance.
-        
-        Args:
-            verify_api_key: APIKeyVerifier instance to use for permission checking
-        """
-        self.verify_api_key: APIKeyVerifier = verify_api_key
-
-
-# Factoryfunction for creating configured APIKeyVerifier instances
-def create_verify_api_key(config: AuthConfig) -> APIKeyVerifier:
-    """
-    Factory function to create configured VerifyAPIKey instance.
-    
-    Args:
-        config: Configuration dictionary
-        
-    Returns:
-        APIKeyVerifier: Configured instance
-    """
-    return APIKeyVerifier(config)
-
-
-# Example configurations for different use cases
-DEFAULT_CONFIG: AuthConfig = {
-    "enabled": True,
-    "key_location": "header",
-    "key_name": "x-api-key", 
-    "cache_ttl": 300,
-    "revocation_check": "daily"
-}
-
-QUERY_PARAM_CONFIG: AuthConfig = {
-    "enabled": True,
-    "key_location": "query",
-    "key_name": "apikey",
-    "cache_ttl": 300,
-    "revocation_check": "daily"
-}
-
-FORM_PARAM_CONFIG: AuthConfig = {
-    "enabled": True,
-    "key_location": "form",
-    "key_name": "api_key",
-    "cache_ttl": 300,
-    "revocation_check": "daily"
-}

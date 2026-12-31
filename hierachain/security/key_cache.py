@@ -20,7 +20,9 @@ class KeyCacheManager:
         key_cache: Callable[[], AdvancedCache[dict[str, object]]],
         permission_cache: Callable[[], AdvancedCache[bool]],
         cache_ttl: Callable[[], int],
+        enabled: bool = True,
     ) -> None:
+        self._enabled: bool = enabled
         self._key_cache = key_cache
         self._permission_cache = permission_cache
         self._cache_ttl = cache_ttl
@@ -47,7 +49,7 @@ class KeyCacheManager:
         Returns:
             dict | None: Cached key data or None if not found/expired
         """
-        cached = self.key_cache.get(_key_digest(api_key))
+        cached = self.key_cache.get(_key_digest(api_key)) if self._enabled else None
         if not cached:
             return None
         # Handle dict wrapper supporting manual expiration for tests
@@ -75,6 +77,8 @@ class KeyCacheManager:
             key_data: Key details
             ttl: TTL in seconds (optional)
         """
+        if not self._enabled:
+            return
         ttl = ttl or self.cache_ttl
         self.key_cache.set(_key_digest(api_key), {
             'data': key_data,
@@ -107,7 +111,7 @@ class KeyCacheManager:
             bool | None: The permission result or None
         """
         cache_key = f"{_key_digest(api_key)}:{resource}"
-        return self.permission_cache.get(cache_key)
+        return self.permission_cache.get(cache_key) if self._enabled else None
 
     def set_permission(self, api_key: str, resource: str, result: bool) -> None:
         """
@@ -118,6 +122,8 @@ class KeyCacheManager:
             resource: The resource checked
             result: The boolean permission result
         """
+        if not self._enabled:
+            return
         cache_key = f"{_key_digest(api_key)}:{resource}"
         self.permission_cache.set(cache_key, result, ttl=self.cache_ttl)
 

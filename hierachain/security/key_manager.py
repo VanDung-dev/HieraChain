@@ -5,10 +5,8 @@ This module handles API key management for the HieraChain Ledger,
 ensuring secure access control without cryptocurrency concepts.
 """
 
-import os
-import warnings
 from collections.abc import Mapping, MutableMapping
-from typing import TypedDict, cast
+from typing import cast
 
 from hierachain.config.secure_logging import SecureLogger
 from hierachain.core.cache import AdvancedCache
@@ -18,6 +16,7 @@ from hierachain.security.auth_stores import (
     _key_digest,
 )
 from hierachain.security.key_cache import KeyCacheManager
+from hierachain.security.key_file import KeyFile
 from hierachain.security.key_records import (
     build_key_record,
     generate_api_key,
@@ -40,7 +39,6 @@ class KeyManager:
     def __init__(
         self,
         storage_backend: Mapping[str, object] | RedisKeyBackend | None = None,
-        config: Mapping[str, object] | None = None,
         revocation_store: SQLiteRevocationStore | RedisRevocationStore | None = None,
     ) -> None:
         """
@@ -48,22 +46,7 @@ class KeyManager:
 
         Args:
             storage_backend: Optional storage backend (Redis, database, etc.)
-            config: Optional configuration dict with security settings.
-                    - verify_signatures: bool, default True.
-                      Set to False for testing only!
         """
-        if config is None:
-            config = {}
-
-        if not config.get("verify_signatures", True):
-            from hierachain.config.settings import settings
-            if settings.env in ("product", "production"):
-                raise RuntimeError("Security Exception: verify_signatures cannot be disabled in production mode!")
-            warnings.warn(
-                "Security: verify_signatures=False is insecure! Use only for testing!",
-                category=UserWarning
-            )
-
         self.storage: Mapping[str, object] | RedisKeyBackend
         if storage_backend is None:
             self.storage = HashedKeyStorage()
@@ -90,7 +73,8 @@ class KeyManager:
         self._revocation_policy: RevocationPolicy = RevocationPolicy(self.revoked_keys, revocation_store)
         self._storage_helper: KeyStorage = KeyStorage(self.storage)
         self._cache_helper: KeyCacheManager = KeyCacheManager(
-            lambda: self.key_cache, lambda: self.permission_cache, lambda: self.cache_ttl
+            lambda: self.key_cache, lambda: self.permission_cache, lambda: self.cache_ttl,
+            enabled=not isinstance(self.storage, KeyFile),
         )
 
     def is_valid(self, api_key: str | None) -> bool:
@@ -289,48 +273,3 @@ class KeyManager:
         if not isinstance(key_data, dict) or not has_valid_permissions(key_data):
             return None
         return key_data
-
-
-class _DefaultKeys(TypedDict):
-    demo_key: str
-    admin_key: str
-    key_manager: KeyManager
-
-
-# Example usage and initialization
-def initialize_default_keys() -> _DefaultKeys:
-    """Initialize some default API keys for testing and development only."""
-    import sys
-
-    from hierachain.config.settings import Settings
-
-    if (
-        os.environ.get("PYTEST_CURRENT_TEST") is None
-        and "pytest" not in sys.modules
-        and Settings().env == "production"
-    ):
-        logger.critical("Attempted to create default API keys in production environment!")
-        raise RuntimeError("Default keys cannot be created in production environment")
-
-    key_manager = KeyManager()
-
-    # Create demo keys for development only
-    demo_key = key_manager.create_key(
-        user_id="demo_user",
-        permissions=["events", "chains", "proofs"],
-        app_details={"name": "Demo Application", "version": "1.0", "environment": "development"}
-    )
-
-    admin_key = key_manager.create_key(
-        user_id="admin_user",
-        permissions=["all"],
-        app_details={"name": "Admin Console", "version": "1.0", "environment": "development"}
-    )
-
-    logger.warning("Default development API keys created. This should NEVER happen in production!")
-
-    return {
-        "demo_key": demo_key,
-        "admin_key": admin_key,
-        "key_manager": key_manager
-    }

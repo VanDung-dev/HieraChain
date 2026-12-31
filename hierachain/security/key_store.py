@@ -101,11 +101,9 @@ class KeyStorage:
             # Redis-like storage
             try:
                 cast(RedisKeyBackend, storage).set(f"api_key:{_key_digest(api_key)}", dumps_json(data))
-            # Keep the in-memory fallback for backend-specific storage errors.
-            except Exception as e:  # noqa: BLE001
+            except Exception as e:
                 logger.error("Error storing key to storage", error=str(e))
-                # Fallback to memory
-                cast(MutableMapping[str, object], storage)[api_key] = data
+                raise
         else:
             # Dict-like storage (in-memory fallback)
             cast(MutableMapping[str, object], storage)[api_key] = data

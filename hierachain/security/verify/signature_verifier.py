@@ -89,16 +89,6 @@ class SignatureVerifier:
         message_bytes = self._get_signable_event_content(event)
         return self._verify_any(public_key, message_bytes, signature)
 
-    def verify_event_with_key(self, event: Mapping[str, object], public_key: str) -> bool:
-        """
-        Verify event with an explicitly provided public key.
-        """
-        signature = event.get("signature")
-        if not isinstance(signature, str) or not signature:
-            return False
-        message_bytes = self._get_signable_event_content(event)
-        return self._verify_any(public_key, message_bytes, signature)
-
     def batch_verify(self, items: Sequence[Mapping[str, object]]) -> list[bool]:
         """
         Batch verify multiple items (events or transactions).
@@ -212,7 +202,6 @@ class SignatureVerifier:
             )
             return False
 
-
     @staticmethod
     def _canonicalize_value(v: object) -> object:
         """Recursively canonicalize values for consistent hashing."""
@@ -249,5 +238,3 @@ class SignatureVerifier:
             del event_copy['signature']
 
         return SignatureVerifier.get_canonical_bytes(event_copy)
-
-

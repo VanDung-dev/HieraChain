@@ -12,7 +12,6 @@ and sanitize output before returning to clients to prevent:
 import html
 import logging
 import re
-import time
 from collections.abc import Mapping, Sequence
 from typing import TypeVar, overload
 
@@ -28,15 +27,6 @@ TEMPLATE_PATTERNS = [
     r"#\{.*?\}",         # Ruby ERB: #{...}
     r"<%.*?%>",          # JSP/ASP/ERB: <%...%>
     r"\{\%.*?\%\}",      # Jinja2 blocks: {%...%}
-]
-
-SCRIPT_PATTERNS = [
-    r"<script[^>]*>.*?</script>",
-    r"javascript:",
-    r"on\w+\s*=",        # Event handlers: onclick=, onerror=, etc.
-    r"<iframe[^>]*>",
-    r"<object[^>]*>",
-    r"<embed[^>]*>",
 ]
 
 LOG_INJECTION_CHARS = ["\n", "\r", "\x1b", "\x00"]
@@ -244,150 +234,3 @@ def is_safe_input(value: str, max_length: int = 10000) -> tuple[bool, str]:
             return False, f"Input rejected: {reason}"
     
     return True, "Input accepted"
-
-
-def safe_format(template: str, **kwargs: object) -> str:
-    """
-    Safe string formatting that prevents injection.
-    Uses sanitized values for formatting.
-    
-    Args:
-        template: Format string template
-        **kwargs: Values to format into template
-        
-    Returns:
-        Safely formatted string
-    """
-    safe_kwargs = {
-        key: sanitize_string(str(value)) if isinstance(value, str) else value
-        for key, value in kwargs.items()
-    }
-    return template.format(**safe_kwargs)
-
-
-class ValidationError(ValueError):
-    """Custom exception for validation failures."""
-
-
-def validate_numeric_bounds(
-    value: float,
-    min_val: float | None = None,
-    max_val: float | None = None,
-    field_name: str = "value"
-) -> int | float:
-    """
-    Validate that a numeric value is within specified bounds.
-
-    Args:
-        value: The numeric value to validate.
-        min_val: Minimum allowed value (inclusive). None means no lower bound.
-        max_val: Maximum allowed value (inclusive). None means no upper bound.
-        field_name: Name of the field for error messages.
-
-    Returns:
-        The validated value if within bounds.
-
-    Raises:
-        ValidationError: If value is outside bounds or not a number.
-    """
-    if not isinstance(value, (int, float)):
-        raise ValidationError(
-            f"{field_name} must be numeric, got {type(value).__name__}"
-        )
-
-    if min_val is not None and value < min_val:
-        raise ValidationError(f"{field_name} must be >= {min_val}, got {value}")
-
-    if max_val is not None and value > max_val:
-        raise ValidationError(f"{field_name} must be <= {max_val}, got {value}")
-
-    return value
-
-
-def validate_timestamp(
-    timestamp: float, max_drift_seconds: float = 300.0
-) -> float:
-    """
-    Validate that a timestamp is within acceptable drift from current time.
-
-    Prevents replay attacks and clock-skew manipulation.
-
-    Args:
-        timestamp: Unix timestamp to validate.
-        max_drift_seconds: Maximum allowed drift from current time (default 5 min).
-
-    Returns:
-        The validated timestamp.
-
-    Raises:
-        ValidationError: If timestamp is too far from current time.
-    """
-    current_time = time.time()
-
-    if timestamp < 0:
-        raise ValidationError(f"Timestamp must be positive, got {timestamp}")
-
-    drift = abs(current_time - timestamp)
-    if drift > max_drift_seconds:
-        raise ValidationError(
-            f"Timestamp drift {drift:.1f}s exceeds max {max_drift_seconds}s"
-        )
-
-    return timestamp
-
-
-def validate_block_index(block_index: int, max_index: int | None = None) -> int:
-    """
-    Validate that a block index is valid.
-
-    Args:
-        block_index: Block index to validate.
-        max_index: Maximum allowed block index (optional, for chain-aware validation).
-
-    Returns:
-        The validated block index.
-
-    Raises:
-        ValidationError: If block index is invalid.
-    """
-    if not isinstance(block_index, int):
-        raise ValidationError(
-            f"block_index must be int, got {type(block_index).__name__}"
-        )
-
-    if block_index < 0:
-        raise ValidationError(f"block_index must be >= 0, got {block_index}")
-
-    if max_index is not None and block_index > max_index:
-        raise ValidationError(
-            f"block_index {block_index} exceeds max allowed {max_index}"
-        )
-
-    return block_index
-
-
-def validate_value(
-    value: float,
-    min_value: float = 0.0,
-    max_value: float | None = None
-) -> int | float:
-    """
-    Validate that a numeric value is within bounds.
-
-    Args:
-        value: The value to validate.
-        min_value: Minimum allowed value (default 0, no negative values).
-        max_value: Maximum allowed value (optional, for overflow prevention).
-
-    Returns:
-        The validated value.
-
-    Raises:
-        ValidationError: If value is invalid.
-    """
-    return validate_numeric_bounds(
-        value,
-        min_val=min_value,
-        max_val=max_value,
-        field_name="value"
-    )
